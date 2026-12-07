@@ -193,11 +193,60 @@ export function extractNew(input: ExtractInput): { entries: NewEntry[]; leftOut:
     const [theirArray] = nodeArray(levelQb.data, levelQb.file);
     const theirs = new Map<number, Struct>();
     for (const n of theirArray as QbValue[]) if (n instanceof Struct && nameOf(n) !== null) theirs.set(nameOf(n)!, n);
-    const scripts = new Map<number, { file: string; code: Buffer }>();
+    const scripts = new Map<number, { file: string; code: Buffer; archive?: string }>();
     const theirGlobals = new Map<number, QbValue>();
+    const globalFile = new Map<number, string>(); // (the file a global is in)
     for (const f of qbFiles) {
         for (const [k, code] of scriptBytes(f.data)) if (!scripts.has(k)) scripts.set(k, { file: f.file, code });
-        for (const [k, v] of new qb.QbFile(f.data, f.file, true).globals) theirGlobals.set(k.value, v);
+        for (const [k, v] of new qb.QbFile(f.data, f.file, true).globals) {
+            theirGlobals.set(k.value, v);
+            globalFile.set(k.value, f.file);
+        }
+    }
+    // TP-71: the host's option list `<level>_option_items` and what its toggle scripts call of THUGPRO's own helpers
+    // (THUGPRO_SafeKill...: thugpro_qb.prx's scripts, which use THUG2's commands only) - brought for those scripts
+    const optionsKey = qb.checksum(`${level}_option_items`);
+    const optionItems = theirGlobals.get(optionsKey);
+    const optionScripts = new Set<number>();
+    for (const item of Array.isArray(optionItems) ? optionItems : []) {
+        const ts = item instanceof Struct ? item.get("toggle_script") : undefined;
+        if (!(ts instanceof Struct)) continue;
+        for (const key of ["on_script", "off_script"]) {
+            const v = ts.get(key);
+            if (v instanceof Name) optionScripts.add(v.value);
+        }
+    }
+    const helperOk = new Set<number>(); // helpers THUGPRO's scripts the options need
+    if (optionScripts.size > 0) {
+        const pool = new Map<number, { file: string; code: Buffer }>();
+        const qbPrx = findPath(thugpro, "data", "pre", "thugpro_qb.prx");
+        if (qbPrx !== null) {
+            for (const [n, d] of prx.entries(qbPrx, (x) => x.toLowerCase().endsWith(".qb"))) {
+                try {
+                    const q = new qb.QbFile(d, n, true);
+                    for (const [k, code] of scriptBytes(d)) if (!pool.has(k)) pool.set(k, { file: n, code });
+                    for (const [k, v] of q.names) if (!names.has(k)) names.set(k, v);
+                } catch {
+                    // (a file our reader doesn't take: its scripts aren't offered)
+                }
+            }
+        }
+        const adaptNames = new Set(Object.keys(ADAPT).map((x) => qb.checksum(x)));
+        const todo = [...optionScripts];
+        while (todo.length) {
+            const at = todo.pop()!;
+            const code = scripts.get(at)?.code ?? pool.get(at)?.code;
+            if (code === undefined) continue;
+            for (const c of scriptNames(code).calls) {
+                const h = pool.get(c);
+                if (h === undefined || helperOk.has(c) || adaptNames.has(c)) continue;
+                if (thug2.scripts.has(c) || input.globalScripts.has(c) || scripts.has(c)) continue;
+                if (!text(c).toLowerCase().startsWith("thugpro_")) continue;
+                helperOk.add(c);
+                scripts.set(c, { file: h.file, code: h.code, archive: "thugpro_qb.prx" });
+                todo.push(c);
+            }
+        }
     }
     const classOf = (n: Struct): string => {
         const c = n.get("Class");
@@ -618,8 +667,10 @@ export function extractNew(input: ExtractInput): { entries: NewEntry[]; leftOut:
             target: { level, name: text(k) },
             why: replaces
                 ? "THUGPRO's version of a THPS3 script, using its new nodes or scripts (replaces ours)"
-                : "THUGPRO's own script - in no THPS3 file",
-            archive: scriptsArchive,
+                : s.archive !== undefined
+                  ? "THUGPRO's own helper script (its thugpro_qb), called by the level's host option toggles"
+                  : "THUGPRO's own script - in no THPS3 file",
+            archive: s.archive ?? scriptsArchive,
             file: s.file,
             crc32: itemCrc(s.code),
             ...(replaces ? { replaces: true } : {}),
@@ -631,6 +682,19 @@ export function extractNew(input: ExtractInput): { entries: NewEntry[]; leftOut:
                       ),
                   }
                 : {}),
+        });
+    }
+    // the option list itself, by reference (TP-71)
+    if (optionItems !== undefined && globalFile.has(optionsKey)) {
+        entries.push({
+            op: "add",
+            id: REGISTER_ID,
+            kind: "global",
+            target: { level, name: `${level}_option_items` },
+            why: "THUGPRO's host option list: what the host's menu shows and the pro-set bits (messages 155-159) number",
+            archive: scriptsArchive,
+            file: globalFile.get(optionsKey)!,
+            crc32: itemCrc(Buffer.from(qb.toNs(optionItems, names))),
         });
     }
     for (const e of entries) e.id = rowId(e.kind, e.op);

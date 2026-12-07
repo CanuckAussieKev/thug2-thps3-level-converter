@@ -47,11 +47,11 @@ export const ROWS = {
 export function rowId(kind: string, op: string): string {
     if (kind === "sector" || kind === "collision") return ROWS.geometry;
     if (kind === "node") return op === "set" ? ROWS.nodesSet : ROWS.nodesAdded;
-    if (kind === "script") return op === "set" ? ROWS.scriptsSet : ROWS.scriptsAdded;
+    if (kind === "script" || kind === "global") return op === "set" ? ROWS.scriptsSet : ROWS.scriptsAdded;
     return ROWS.models;
 }
 
-export type Kind = "sector" | "collision" | "node" | "script" | "model";
+export type Kind = "sector" | "collision" | "node" | "script" | "model" | "global";
 
 export interface NewEntry extends compat.Entry {
     kind: Kind;
@@ -429,6 +429,21 @@ export function loadNew(entries: readonly NewEntry[], thugpro: string): LevelNew
                     });
                     count("nodes set");
                 }
+            } else if (e.kind === "global") {
+                // (TP-71: the host's option list, as the level's own global)
+                const q = qbOf(e.archive, e.file);
+                const g = q?.globals.get(target(e.target.name));
+                if (!q || g === undefined) {
+                    skip(e, `not in ${e.archive} ${e.file}`);
+                    continue;
+                }
+                if (itemCrc(Buffer.from(qb.toNs(g, q.names))) !== e.crc32) {
+                    skip(e, "differs from the register (CRC)");
+                    continue;
+                }
+                for (const [k, v] of q.names) out.names.set(k, v);
+                out.globals.set(target(e.target.name), g);
+                count("globals");
             } else if (e.kind === "script") {
                 const q = qbOf(e.archive, e.file);
                 const code = q?.scripts.get(target(e.target.name));

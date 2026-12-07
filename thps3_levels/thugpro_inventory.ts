@@ -439,6 +439,11 @@ export function appliedCheck(
                 const mine = ourScripts.get(target);
                 const ok = theirs && mine?.equals(thugproNew.adaptScript(theirs.code, e.replace_calls));
                 check(label, e.target.name, ok, mine ? "ours differs" : "not in ours");
+            } else if (e.kind === "global") {
+                const has =
+                    fs.existsSync(qbFile) &&
+                    new qb.QbFile(fs.readFileSync(qbFile), qbFile).globals.some(([k]) => k.value === target);
+                check(label, e.target.name, has, "not in ours");
             } else if (e.kind === "model") {
                 const missing = Object.keys(e.files ?? {}).filter(
                     (f) => !fs.existsSync(path.join(models, ...f.replace(/^models\\/i, "").split(/[\\/]/))),

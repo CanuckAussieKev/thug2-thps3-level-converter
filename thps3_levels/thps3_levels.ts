@@ -57,6 +57,7 @@ import {
 } from "thug2-level-converter-core/lib/numbers.ts";
 import { StructError, unpackNumbers } from "thug2-level-converter-core/lib/struct.ts";
 import { compareStr, decodeLatin1, hex8, valueText } from "thug2-level-converter-core/lib/text.ts";
+import * as handEdits from "thug2-thugpro-compat/hand_edits.ts";
 import * as compat from "thug2-thugpro-compat/profile.ts";
 import * as collfix from "./collfix.ts";
 import * as thps3 from "./thps3.ts";
@@ -200,12 +201,6 @@ export function drawnSectors(world: thps3.World): Set<number> {
         }
     }
     return out;
-}
-
-export function withoutMissingTrickObjects(text: string, scenePath: string): [string, number] {
-    // (nodes.stripMissingTrickObjects with the converted scene's sectors: THPS3 Airport crashed loading)
-    const sectors = new Set(thug2Scene.readScene(read(scenePath)).sectors.map((s) => s.checksum));
-    return nodes.stripMissingTrickObjects(text, sectors);
 }
 
 export function usableNormals(sec: thps3.Sector): number[][] | null {
@@ -611,14 +606,40 @@ export function faceFlags(flags: number): number {
 // its 0x10 non-collidable -> 0x2550: no shadow, not taggable, a trigger), every other bit (the camera's 0x80, the
 // shadow bits, 0x2000...) left out; the result is final (the trigger bit is not taken off by keepTriggers).
 // Empty (as before TP-60): setCollisionFormat with --compat none.
-export const COLLISION: { format: geometry.ColFormat; bits: [number, number][] } = { format: {}, bits: [] };
+// TP-63 (`terrain_off_flags`): a face of a material with one of these Neversoft-material flag bits (THPS3's 0x2: the
+// collision-only materials, CR_Collision) has terrain 0, as THUGPRO's.
+export const COLLISION: {
+    format: geometry.ColFormat;
+    bits: [number, number][];
+    terrainOff: number;
+    edits: Record<string, unknown>; // TP-37 / 38 / 39: hand_edits by level (hand_edits.levelColEdits)
+    goalObjects: boolean; // TP-69: goal pick-ups kept as nodes without a model
+    ungrounded: Map<string, Set<string>>; // TP-68: network spawns kept whatever is under them, by level
+} = {
+    format: {},
+    bits: [],
+    terrainOff: 0,
+    edits: {},
+    goalObjects: false,
+    ungrounded: new Map(),
+};
 
 export function setCollisionFormat(profile: compat.Profile): void {
     const data = profile.file("thps3_levels").collision_format as
-        | { fixed_point?: boolean; small_faces?: boolean; bits?: Record<string, number> }
+        | { fixed_point?: boolean; small_faces?: boolean; bits?: Record<string, number>; terrain_off_flags?: number }
         | undefined;
     COLLISION.format = {};
     COLLISION.bits = [];
+    COLLISION.terrainOff = data?.terrain_off_flags ?? 0;
+    COLLISION.edits = profile.section("thps3_levels", "hand_edits");
+    COLLISION.goalObjects =
+        (profile.file("thps3_levels").goal_objects as { kept?: boolean } | undefined)?.kept === true;
+    COLLISION.ungrounded = new Map(
+        Object.entries(profile.section("thps3_levels", "ungrounded_spawns")).map(([level, list]) => [
+            level.toLowerCase(),
+            new Set(list as string[]),
+        ]),
+    );
     if (data === undefined) return;
     COLLISION.format = { fixedPoint: data.fixed_point !== false, smallFaces: data.small_faces !== false };
     COLLISION.bits = Object.entries(data.bits ?? {}).map(([bit, made]) => [Number(bit), made]);
@@ -668,7 +689,7 @@ export function collisionObjects(
             const [material, a, b, c] = sec.triangles[i]!;
             const m = materials[material + sec.materialBase];
             if (m === undefined) throw new RangeError("list index out of range");
-            const terrain = m.ns ? m.ns.terrain : 0;
+            const terrain = m.ns && !(m.ns.flags & COLLISION.terrainOff) ? m.ns.terrain : 0; // (TP-63)
             const gone = removing.findIndex((corners) => sameCorners(sec, [a, b, c], corners));
             if (gone >= 0) {
                 removing.splice(gone, 1);
@@ -799,6 +820,14 @@ export function convertWorld(
         tpNew !== undefined && (tpNew.sectors.length || tpNew.collision.length)
             ? thugproNew.applyGeometry(scene, textures, col, tpNew, warnings)
             : null;
+    // (after thugproNew: its objects are among the ones the edits name)
+    const colEdits = col === null ? undefined : handEdits.levelColEdits(COLLISION.edits, name);
+    if (col !== null && colEdits !== undefined) {
+        // (TP-37 / TP-38 / TP-39: THUGPRO's per-face edits of this level's collision, hand_edits.ts)
+        const [edited, lines] = handEdits.applyColEdits(col, colEdits, name);
+        col = edited;
+        report.push(...lines);
+    }
     // (THPS3's materials have no z bias: the layers on other surfaces get one, or they shimmer - level_port/overlay_bias.ts)
     const biased = overlayBias.biasOverlays(scene);
     if (biased) report.push(`  ${biased} layer materials given a z bias over the surfaces under them`);
@@ -1290,6 +1319,24 @@ export class PortedNodes {
         );
     }
 
+    private goalObject(node: Struct): Struct {
+        // A goal pick-up (letter, stat point, deck icon, tape) THUG2 has no model of: the node stays, model "none", with
+        // its type, flags and trigger script (TP-69).
+        const n = this.names;
+        this.count("goal objects kept without a model (model none)");
+        const type = node.get("Type");
+        return this.made(
+            [
+                ...this.base(node, "GameObject"),
+                ...(type instanceof Name ? ([[key(n, "Type"), type]] as qb.Entry[]) : []),
+                ...this.flags(node),
+                [key(n, "Model"), "none"],
+            ],
+            node,
+            scriptPort.OBJECT,
+        );
+    }
+
     private leftOut(what: string): Struct {
         this.count(what);
         return new Struct([[key(this.names, "Class"), key(this.names, "LeftOut")]]);
@@ -1306,8 +1353,11 @@ export class PortedNodes {
             return this.levelObject(node, what);
         }
         if (typeof model === "string") {
-            if (GOAL_MODELS.some((g) => model.toLowerCase().startsWith(g)))
+            if (GOAL_MODELS.some((g) => model.toLowerCase().startsWith(g))) {
+                // (TP-69: THUGPRO's ports keep the goal pick-ups as nodes without a model, with their trigger scripts)
+                if (COLLISION.goalObjects) return this.goalObject(node);
                 return this.leftOut(`goal objects left out (${GOAL_MODELS.join("/")}...)`);
+            }
             if (this.port?.model(model)) {
                 this.port.vehicles.set(name, model);
                 return this.levelObject(node, what);
@@ -3114,15 +3164,21 @@ export function cmdConvert(args: Args): void {
             solid: port !== null ? port.solid : new Set(),
             hd,
         });
-        const [withoutTricks, cleared] = withoutMissingTrickObjects(text, path.join(levelDir, `${name}.scn.xbx`));
+        // (TrickObject / Cluster stay on every node as THPS3 has them and THUGPRO keeps them: the graffiti code
+        // tolerates one without a scene sector - PC-THPS3-6 retired, round TPPASS2-GEO)
+        const withoutTricks = text;
         // (restarts over nothing or over a kill zone: no network spawns, no kill targets - nodes.groundRestarts)
         const [grounded, groundReport] = pc.on("PC-THPS3-7")
-            ? nodes.groundRestartsAt(withoutTricks, levelDir, name)
+            ? nodes.groundRestartsAt(
+                  withoutTricks,
+                  levelDir,
+                  name,
+                  COLLISION.ungrounded.get(name.toLowerCase()) ?? new Set(),
+              )
             : [withoutTricks, [] as string[]];
         text = grounded;
-        if (cleared || groundReport.length)
+        if (groundReport.length)
             writeLevelQb(args.ns, text, qbPath, scripts, port, tpNew, null, pc.on("PC-THPS3-4"), pc.on("PC-THPS3-18"));
-        if (cleared) report.push(`  ${cleared} geometry nodes without a scene sector: TrickObject / Cluster dropped`);
         report.push(...groundReport);
         report.push(`  ${nodeReport}`);
         report.push(...qbReport);

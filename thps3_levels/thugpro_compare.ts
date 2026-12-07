@@ -558,7 +558,14 @@ export function nodeEdits(
             const remove = EDIT_FLAGS.filter((f) => o.hasFlag(f) && !t.hasFlag(f));
             if (add.length || remove.length) {
                 if (sameKind(o, t)) edits.flags[text(nm)] = { add, remove };
-                else edits.notes.push(`flags of ${text(nm)}: class ${classText(o)} -> ${classText(t)} (translation)`);
+                else {
+                    // (a node THUGPRO made another class: the class is its toolchain's form, but AbsentInNetGames
+                    // still says whether the object exists in a network game - TP-14, round TPPASS2-GEO)
+                    const absent = (list: readonly string[]): string[] => list.filter((f) => f === "AbsentInNetGames");
+                    if (absent(add).length || absent(remove).length)
+                        edits.flags[text(nm)] = { add: absent(add), remove: absent(remove) };
+                    edits.notes.push(`flags of ${text(nm)}: class ${classText(o)} -> ${classText(t)} (translation)`);
+                }
             }
         }
         const to = terrainOf(o);

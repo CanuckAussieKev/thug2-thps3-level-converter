@@ -605,6 +605,34 @@ export function faceFlags(flags: number): number {
     return (flags ^ FACE_CAMERA) & FACE_KEEP;
 }
 
+// TP-60: THUGPRO's THPS3 collision file (thug2-thugpro-compat/thugpro/thps3_levels.json `collision_format`, measured
+// on all 9 shared levels): exact float vertices and large faces only (no fixed-point grid, no small faces), and its own
+// translation of the face flags - each THPS3 flag bit makes the bits listed (`bits`: THPS3's 0x2 -> THUG2's 0x6,
+// its 0x10 non-collidable -> 0x2550: no shadow, not taggable, a trigger), every other bit (the camera's 0x80, the
+// shadow bits, 0x2000...) left out; the result is final (the trigger bit is not taken off by keepTriggers).
+// Empty (as before TP-60): setCollisionFormat with --compat none.
+export const COLLISION: { format: geometry.ColFormat; bits: [number, number][] } = { format: {}, bits: [] };
+
+export function setCollisionFormat(profile: compat.Profile): void {
+    const data = profile.file("thps3_levels").collision_format as
+        | { fixed_point?: boolean; small_faces?: boolean; bits?: Record<string, number> }
+        | undefined;
+    COLLISION.format = {};
+    COLLISION.bits = [];
+    if (data === undefined) return;
+    COLLISION.format = { fixedPoint: data.fixed_point !== false, smallFaces: data.small_faces !== false };
+    COLLISION.bits = Object.entries(data.bits ?? {}).map(([bit, made]) => [Number(bit), made]);
+    if (COLLISION.bits.length) COLLISION.format.flagsFinal = true;
+}
+
+// A THPS3 face's flags in THUG2's meaning: faceFlags, or TP-60's bit table when the profile has one.
+export function collisionFlags(flags: number): number {
+    if (!COLLISION.bits.length) return faceFlags(flags);
+    let out = 0;
+    for (const [bit, made] of COLLISION.bits) if (flags & bit) out |= made;
+    return out;
+}
+
 // Whether a face's corners are `corners` in the same turning order (any first corner) - TP-19's faces are THPS3's own
 // vertices, so equal but for the JSON round trip.
 function sameCorners(sec: thps3.Sector, face: readonly number[], corners: readonly (readonly number[])[]): boolean {
@@ -764,7 +792,7 @@ export function convertWorld(
             source.objects.push(...ours);
             report.push(`  PC-THPS3-15: ${ours.length} moving objects' collision made from their drawn geometry`);
         }
-        col = geometry.convertCol(source, keepTriggers, warnings, faceFlags);
+        col = geometry.convertCol(source, keepTriggers, warnings, collisionFlags, COLLISION.format);
     }
     const tpNew = options.thugproNew;
     const newLine =
@@ -2899,6 +2927,7 @@ export function cmdConvert(args: Args): void {
     const lightsQ = new qb.QbFile(read(path.join(scriptsDir, "lights.qb")), "lights.qb");
     // the compatibility profile (thug2-level-converter-core/compat: thugpro - TP-10 / TP-11 - or none)
     const profile = compat.load(args.compat);
+    setCollisionFormat(profile);
     // (TP-41: THUGPRO's edits of THPS3's scripts, written into them before anything reads them)
     const scriptEdits = freeSkateEdits(profile);
     const edit = (data: Buffer): Buffer => editScripts(data, scriptEdits);

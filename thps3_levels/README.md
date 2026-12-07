@@ -106,7 +106,7 @@ start of offline free skate (start_state.ts: node flags, then the start scripts 
   animations: thps3_skin.ts, thps3_peds.ts; `--thug2-peds`: THUG2's people)
   driven by THUG2's ped AI, pros and crowds as THUG2's people, resting birds and
   sharks as THUG2's animals, traffic as THUG2's cars (Car_Generic01), other vehicles and moving game objects as
-  LevelObjects of their THPS3 models, proximity nodes as ghosts watching their radius - what's brought and what's
+  LevelObjects of their THPS3 models, proximity nodes as THUG2's own ProximNodes (their `if inside` THUG2's Inside) - what's brought and what's
   left out per level. Obj_RotX / Y / Z with `deceleration` (a drag in THPS3, "slow
   down to `speed`" in THUG2 - as is, the turn runs away) are rewritten to what THPS3 does: thps3_rotation.ts. Kill zones: trigger scripts that call SK3_KillSkater(_Water) or a
   level script that does (CJR_Foun_Kill_Skater_Molten...) become THUG2's SK3_KillSkater(_Water) with the call's

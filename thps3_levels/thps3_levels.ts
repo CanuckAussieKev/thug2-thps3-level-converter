@@ -46,19 +46,12 @@ import { exitWith, isMain, print, runMain } from "thug2-level-converter-core/lib
 import { resolveInstall } from "thug2-level-converter-core/lib/install.ts";
 import { truthy } from "thug2-level-converter-core/lib/json.ts";
 import { requireNs } from "thug2-level-converter-core/lib/neverscript.ts";
-import {
-    Float,
-    floatText,
-    floorMod,
-    maxOf,
-    minOf,
-    roundHalfEven,
-    roundTo,
-} from "thug2-level-converter-core/lib/numbers.ts";
+import { Float, floorMod, maxOf, minOf, roundHalfEven, roundTo } from "thug2-level-converter-core/lib/numbers.ts";
 import { StructError, unpackNumbers } from "thug2-level-converter-core/lib/struct.ts";
 import { compareStr, decodeLatin1, hex8, valueText } from "thug2-level-converter-core/lib/text.ts";
 import * as handEdits from "thug2-thugpro-compat/hand_edits.ts";
 import * as compat from "thug2-thugpro-compat/profile.ts";
+import * as thugproGoals from "thug2-thugpro-compat/thugpro_goals.ts";
 import * as collfix from "./collfix.ts";
 import * as thps3 from "./thps3.ts";
 import { Thps3Peds } from "./thps3_peds.ts";
@@ -1134,7 +1127,6 @@ function key(names: Names, text: string): Name {
 
 const nameOf = (node: Struct): number => (node.get("Name") as Name).value;
 const isNumberValue = (v: QbValue | undefined): v is number | Float => typeof v === "number" || v instanceof Float;
-const numberValue = (v: number | Float): number => (v instanceof Float ? v.value : v);
 
 // The made peds' trigger scripts (THUG2's ped AI), in every level's .qb.
 export const PED_WALK = "thps3_ped_walk";
@@ -1233,7 +1225,7 @@ export class PortedNodes {
     readonly animals = new Set<string>(); // THUG2 animal skeletons used (their animations loaded: loadAnimsNs)
     readonly ownSets = new Map<string, Set<string>>(); // THPS3's people: animation set -> its models the level has
     readonly ownProfiles = new Set<number>();
-    readonly proxims: [number, number, number][] = []; // [node name, THPS3 script, radius] - proximScriptsNs
+    readonly proxims: [number, number][] = []; // [node name, THPS3 script] - their TriggerScript set by portScripts
     readonly counts = new Map<string, number>();
     private index: Map<QbValue, number> | null = null;
 
@@ -1613,27 +1605,26 @@ export class PortedNodes {
     }
 
     proxim(node: Struct): Struct {
-        // A THPS3 proximity node (a sphere round the node: its script runs with `inside` when the camera comes within
-        // `radius`, without when it leaves - Airport's escalators swap static and moving steps, Canada's chimneys
-        // smoke): a ghost game object of the same name (Create / Kill of it still work) whose own script watches the
-        // radius (THUG2's ObjectInRadius / ObjectOutOfRadius exceptions) and spawns the THPS3 script
-        // (proximScriptsNs, once the script is known to be brought along).
+        // A THPS3 proximity node (a sphere round the node: its script runs when the camera comes within `radius`, and
+        // when it leaves - Airport's escalators swap static and moving steps, Canada's chimneys smoke): THUG2's own
+        // ProximNode, as THPS3 has it (Type - Camera when THPS3 gives none -, radius in the level's units, flags). THUG2
+        // runs its script on the way in and out with its Inside command telling which, so THPS3's `if inside` - in the
+        // script or one it calls - is THUG2's own (the translator's proximInside), as in THUGPRO's THPS3 levels. Its
+        // TriggerScript is set by portScripts once the script is known to be brought along.
         const n = this.names;
         const script = node.get("TriggerScript");
         const radius = node.get("radius");
         if (!(script instanceof Name) || !isNumberValue(radius))
             return this.leftOut("proximity nodes without a script / radius left out");
-        this.proxims.push([nameOf(node), script.value, numberValue(radius)]);
+        this.proxims.push([nameOf(node), script.value]);
         this.scripts.add(script.value);
         this.count("proximity nodes");
+        const type = node.get("Type");
         const s = new Struct([
-            ...this.base(node, "GameObject"),
-            [key(n, "Type"), key(n, "Ghost")],
+            ...this.base(node, "ProximNode"),
+            [key(n, "Type"), type instanceof Name ? type : key(n, "Camera")],
             ...this.flags(node),
-            [null, key(n, "NeverSuspend")],
-            [key(n, "model"), "none"],
-            [key(n, "lod_dist1"), 400],
-            [key(n, "lod_dist2"), 401],
+            [key(n, "radius"), radius],
         ]);
         this.ids.add(s);
         return s;
@@ -1648,35 +1639,6 @@ export function loadAnimsNs(animals: Iterable<string>, own: readonly [string, st
     all.push(...own.map(([name]) => name));
     const scripts = own.map(([, text]) => text).join("");
     return `${scripts}script load_level_anims {\n${all.map((a) => `    ${a} \n`).join("")}}\n`;
-}
-
-export function proximScriptsNs(name: number, script: number, radius: number, names: Names): [string, string] {
-    // A proximity node's ghost's scripts (PortedNodes.proxim): THPS3's radius is in inches, THUG2's Obj_Set...Radius
-    // in feet; the way out 2 feet further (no flicker on the edge). THPS3's script is spawned (run by no object, as
-    // THPS3 ran it), with `inside` on the way in.
-    const b = `thps3_proxim_${hex8(name)}`;
-    const inner = roundTo(radius / 12.0, 2);
-    const s = qb.nameText(script, names);
-    const r = floatText(inner);
-    const o = floatText(inner + 2.0);
-    const text = `script ${b} {
-    Obj_ClearExceptions
-    Obj_SetInnerRadius ${r}
-    Obj_SetException Ex=ObjectInRadius Scr=${b}_in
-}
-script ${b}_in {
-    Obj_ClearExceptions
-    SpawnScript ${s} params={inside}
-    Obj_SetOuterRadius ${o}
-    Obj_SetException Ex=ObjectOutOfRadius Scr=${b}_out
-}
-script ${b}_out {
-    Obj_ClearExceptions
-    SpawnScript ${s}
-    GoTo ${b}
-}
-`;
-    return [text, b];
 }
 
 export function portScripts(
@@ -1722,7 +1684,10 @@ export function portScripts(
         allNames,
         names,
         // (THPS3's rotation deceleration in THUG2's terms - thps3_rotation.ts)
-        { provided, inheritParams: true, undrawn, collisionOnly, rewrites: ROTATION_REWRITES, shownPrefixes: shown },
+        // (THPS3's ProximNodes are THUG2's: their scripts' `if inside` is THUG2's Inside command - proximInside; a
+        // script called without arguments gets none, as THPS3 and THUGPRO call them - no inherited parameters since
+        // round TPGOALS)
+        { provided, proximInside: true, undrawn, collisionOnly, rewrites: ROTATION_REWRITES, shownPrefixes: shown },
     );
     const roots: [number, scriptPort.Context][] = [];
     for (const node of converted) {
@@ -1736,7 +1701,7 @@ export function portScripts(
         }
     }
     for (const [, script, context] of made.triggers) roots.push([script, context]);
-    for (const [, script] of made.proxims) roots.push([script, scriptPort.NONE]);
+    for (const [, script] of made.proxims) roots.push([script, scriptPort.SKATER]); // (THUG2 runs it on the skater)
     const starts: number[] = [];
     for (const [command] of statements(port.levelsQ, qb.checksum(`Load_${base}`))) {
         if (tr.canBring(command)) starts.push(command);
@@ -1772,17 +1737,18 @@ export function portScripts(
         const node = byName.get(nodeName);
         if (node !== undefined && available(script)) node.entries.push([new Name(trigger), new Name(script)]);
     }
-    // the proximity nodes' ghosts: watching their radius when their THPS3 script is brought along and does something
-    let proximText = "";
+    // the proximity nodes: their script when it's brought along and does something; without one, left out (a
+    // placeholder keeps the Links)
     let proxims = 0;
-    for (const [nodeName, script, radius] of made.proxims) {
+    for (const [nodeName, script] of made.proxims) {
         const node = byName.get(nodeName);
+        if (node === undefined) continue;
         const code = out.get(script);
-        if (node !== undefined && code !== undefined && scriptPort.doesSomething(code)) {
-            const [text, wrapper] = proximScriptsNs(nodeName, script, radius, names);
-            proximText += text;
-            node.entries.push([new Name(trigger), key(names, wrapper)]);
+        if (code !== undefined && scriptPort.doesSomething(code)) {
+            node.entries.push([new Name(trigger), new Name(script)]);
             proxims += 1;
+        } else {
+            node.entries.splice(0, node.entries.length, [key(names, "Class"), key(names, "LeftOut")]);
         }
     }
     let setup: string | null = null;
@@ -1809,7 +1775,7 @@ export function portScripts(
         for (const k of extra.tp.thps3Globals) if (!port.thug2.globals.has(k)) tr.usedGlobals.add(k);
         tpGlobals = thugproNew.globalsNs(extra.tp, names, port.thug2.globals);
     }
-    return [out, setup, tr.globalsNs() + tpGlobals + proximText, report];
+    return [out, setup, tr.globalsNs() + tpGlobals, report];
 }
 
 // TPN-THPS3: what portScripts takes from THUGPRO's new content - the script names it adds to the file (a trigger script
@@ -2760,6 +2726,7 @@ export function writeLevelQb(
     report: string[] | null = null,
     netRestarts = true,
     share = true,
+    moreNames: Names = new Map(), // (TP-70: the names of THUGPRO's goal scripts' checksums)
 ): void {
     // The node array's NeverScript text compiled, the brought scripts added (scriptPort.appendScripts); `tpNew`:
     // THUGPRO's new scripts too (TPN-THPS3: those whose name the file has already are left out and reported).
@@ -2786,6 +2753,7 @@ export function writeLevelQb(
             for (const [k, v] of s.names) names.set(k, v);
         }
         if (tpNew !== null) for (const [k, v] of tpNew.names) if (!names.has(k)) names.set(k, v);
+        for (const [k, v] of moreNames) if (!names.has(k)) names.set(k, v);
         const data = scriptPort.appendScripts(read(file), all, names);
         fs.writeFileSync(file, data);
     }
@@ -2981,6 +2949,7 @@ export function cmdConvert(args: Args): void {
     // the compatibility profile (thug2-level-converter-core/compat: thugpro - TP-10 / TP-11 - or none)
     const profile = compat.load(args.compat);
     setCollisionFormat(profile);
+    const goalSettings = thugproGoals.goalSettings(profile.file("thps3_levels")); // (TP-70)
     // (TP-41: THUGPRO's edits of THPS3's scripts, written into them before anything reads them)
     const scriptEdits = freeSkateEdits(profile);
     const edit = (data: Buffer): Buffer => editScripts(data, scriptEdits);
@@ -2997,6 +2966,8 @@ export function cmdConvert(args: Args): void {
             !args.thug2Peds,
         );
     }
+    // TP-70: THUGPRO's goal scripts, read from its install (none there: no goals_script, as before)
+    const tpGoals = port !== null && goalSettings.enabled ? thugproGoals.openThugpro(args.thugpro) : null;
     const master = masterLevels(levelsQ);
     const thug2Names = thug2LevelNames(args.thug2);
     const teams = flagTeams(globalQbs);
@@ -3114,6 +3085,50 @@ export function cmdConvert(args: Args): void {
         const qbPath = path.join(levelDir, `${name}.qb`);
         const qbReport: string[] = [];
         writeLevelQb(args.ns, text, qbPath, scripts, port, tpNew, qbReport, pc.on("PC-THPS3-4"), pc.on("PC-THPS3-18"));
+        // TP-70: THUGPRO's goal scripts - its goals_script, the level scripts it reaches that ours hasn't, THUGPRO's
+        // global ones / values they need (thug2-thugpro-compat/thugpro_goals.ts); ours of the same names out
+        let goals: thugproGoals.GoalScripts | null = null;
+        if (tpGoals !== null && port !== null) {
+            const compiled = new qb.QbFile(read(qbPath), qbPath, true);
+            const nodeNames = new Set<number>();
+            const array = compiled.get(`${name}_NodeArray`);
+            if (Array.isArray(array))
+                for (const n of array)
+                    if (n instanceof Struct && n.get("Name") instanceof Name)
+                        nodeNames.add((n.get("Name") as Name).value);
+            goals = thugproGoals.goalScripts({
+                thugpro: tpGoals,
+                key: name,
+                thug2: port.thug2,
+                ours: { scripts: new Set(compiled.scripts.keys()), nodes: nodeNames },
+                engineOnly: goalSettings.engineOnly,
+            });
+            if (goals !== null) {
+                for (const [k, v] of goals.scripts) {
+                    if (tpNew.scripts.has(k)) continue; // (TPN-THPS3 brings it already: THUGPRO's same script)
+                    if (compiled.scripts.has(k) && !scripts.has(k))
+                        throw new FormatError(
+                            `${name}: TP-70's ${goals.names.get(k) ?? k} is in the node array's text`,
+                        );
+                    scripts.set(k, v);
+                }
+                text += goals.globalsNs;
+                qbReport.push(...goals.report);
+                writeLevelQb(
+                    args.ns,
+                    text,
+                    qbPath,
+                    scripts,
+                    port,
+                    tpNew,
+                    null,
+                    pc.on("PC-THPS3-4"),
+                    pc.on("PC-THPS3-18"),
+                    goals.names,
+                );
+            }
+        }
+        const goalNames: Names = goals?.names ?? new Map();
         const tdxFile = files.get("tdx")!;
         let tdx = thps3.readTdx(read(tdxFile), tdxFile);
         let objects: [thps3.Sector[], ObjectMaterial[]] | null = null;
@@ -3181,7 +3196,18 @@ export function cmdConvert(args: Args): void {
             : [withoutTricks, [] as string[]];
         text = grounded;
         if (groundReport.length)
-            writeLevelQb(args.ns, text, qbPath, scripts, port, tpNew, null, pc.on("PC-THPS3-4"), pc.on("PC-THPS3-18"));
+            writeLevelQb(
+                args.ns,
+                text,
+                qbPath,
+                scripts,
+                port,
+                tpNew,
+                null,
+                pc.on("PC-THPS3-4"),
+                pc.on("PC-THPS3-18"),
+                goalNames,
+            );
         report.push(...groundReport);
         report.push(`  ${nodeReport}`);
         report.push(...qbReport);
@@ -3242,6 +3268,7 @@ export function cmdConvert(args: Args): void {
             lighting: lighting(lightsQ, lightsScript),
         };
         if (hasSetup) entry.setup_script = `${name}_setup`;
+        if (goals !== null) entry.goals_script = goals.goalsScript; // (TP-70)
         manifest.levels.push(entry);
     }
     // THPS3's own people the levels use: models, skeletons, animations, peds.json (thug2-level-converter-core/level_port/ped_models.ts)

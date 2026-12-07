@@ -1410,7 +1410,10 @@ export class PortedNodes {
         if (cls === "proximnode") return this.proxim(node);
         if (cls === "waypoint") {
             const links = this.linksToWaypoints(node);
-            const flags: qb.Entry[] = node.hasFlag("CreatedAtStart") ? [[null, key(n, "CreatedAtStart")]] : [];
+            // (THPS3's AbsentInNetGames kept with CreatedAtStart, as THUGPRO's waypoints have them - Rio's 106 car
+            // path points, Suburbia's ped look-at points; THUGPRO's own removals - Tokyo's car paths - are the
+            // register's node flags, applied to THPS3's array before - round TPGEO3)
+            const flags = this.flags(node);
             this.count("waypoints");
             let ped: qb.Entry[] = [];
             const index = this.indexOf(node);

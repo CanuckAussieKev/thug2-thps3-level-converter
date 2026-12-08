@@ -52,6 +52,7 @@ import { compareStr, decodeLatin1, hex8, valueText } from "thug2-level-converter
 import * as handEdits from "thug2-thugpro-compat/hand_edits.ts";
 import * as compat from "thug2-thugpro-compat/profile.ts";
 import * as thugproGoals from "thug2-thugpro-compat/thugpro_goals.ts";
+import * as thugproKills from "thug2-thugpro-compat/thugpro_kills.ts";
 import * as collfix from "./collfix.ts";
 import * as thps3 from "./thps3.ts";
 import { Thps3Peds } from "./thps3_peds.ts";
@@ -2598,11 +2599,18 @@ export function convertNodeArray(
         wanted,
         ctfCompat.spawns === undefined && pc.on("PC-THPS3-9"),
     );
-    kills = nodes.addKillRestarts(converted, kills, names);
+    // (the kill zones' restarts from THPS3's own links - the sector nodes' Links are dropped above)
+    kills = nodes.addKillRestarts(converted, kills, names, array);
     // TPN-THPS3: THUGPRO's new nodes appended (their Links by name) and its `set` fields written into ours - before the
     // scripts are brought along (their trigger scripts count) and before TP-18's rails (Foundry's wires find their
     // foun_wire cluster)
     const newReport = tpNew.nodes.length || tpNew.sets.length ? thugproNew.applyNodes(converted, names, tpNew) : [];
+    // TP-76: the kill zones as THUGPRO's (thug2-thugpro-compat/thugpro_kills.ts; its install set by cmdConvert)
+    // (TP-12's spawns, added below, count as our restarts)
+    const laterRestarts = Object.keys(ctfCompat.spawns?.changed ?? {}).map((s) =>
+        s.startsWith("#") ? Number.parseInt(s.slice(1), 16) >>> 0 : qb.checksum(s),
+    );
+    kills = thugproKills.killZones(name, kills, converted, names, newReport, laterRestarts);
     // PC-THPS3-15: plain moving props (Foundry's bucket, Tokyo's bullet trains) solid as THUG2 builds them: our
     // LevelObjects with CollisionMode=Geometry - their collision made in convertWorld (Port.solid) from THPS3's drawn
     // model; THUGPRO's Vehicle `set` and its collision of the name (TPN-THPS3-1: the bucket's) are left out for them
@@ -2968,6 +2976,12 @@ export function cmdConvert(args: Args): void {
     }
     // TP-73: THUGPRO's goal scripts, read from its install (none there: no goals_script, as before)
     const tpGoals = port !== null && goalSettings.enabled ? thugproGoals.openThugpro(args.thugpro) : null;
+    // TP-76: THUGPRO's kill zones, read from its install (none there: ours as they are)
+    thugproKills.useInstall(
+        thugproKills.killSettings(profile.file("thps3_levels")).enabled
+            ? (tpGoals ?? thugproGoals.openThugpro(args.thugpro))
+            : null,
+    );
     const master = masterLevels(levelsQ);
     const thug2Names = thug2LevelNames(args.thug2);
     const teams = flagTeams(globalQbs);

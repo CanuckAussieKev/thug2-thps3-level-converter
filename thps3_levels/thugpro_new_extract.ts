@@ -203,7 +203,7 @@ export function extractNew(input: ExtractInput): { entries: NewEntry[]; leftOut:
             globalFile.set(k.value, f.file);
         }
     }
-    // TP-71: the host's option list `<level>_option_items` and what its toggle scripts call of THUGPRO's own helpers
+    // TP-70: the host's option list `<level>_option_items` and what its toggle scripts call of THUGPRO's own helpers
     // (THUGPRO_SafeKill...: thugpro_qb.prx's scripts, which use THUG2's commands only) - brought for those scripts
     const optionsKey = qb.checksum(`${level}_option_items`);
     const optionItems = theirGlobals.get(optionsKey);
@@ -690,7 +690,7 @@ export function extractNew(input: ExtractInput): { entries: NewEntry[]; leftOut:
                 : {}),
         });
     }
-    // the option list itself, by reference (TP-71)
+    // the option list itself, by reference (TP-70)
     if (optionItems !== undefined && globalFile.has(optionsKey)) {
         entries.push({
             op: "add",

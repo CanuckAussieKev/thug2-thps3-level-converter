@@ -430,7 +430,7 @@ export function loadNew(entries: readonly NewEntry[], thugpro: string): LevelNew
                     count("nodes set");
                 }
             } else if (e.kind === "global") {
-                // (TP-71: the host's option list, as the level's own global)
+                // (TP-70: the host's option list, as the level's own global)
                 const q = qbOf(e.archive, e.file);
                 const g = q?.globals.get(target(e.target.name));
                 if (!q || g === undefined) {

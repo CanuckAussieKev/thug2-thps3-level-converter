@@ -2726,7 +2726,7 @@ export function writeLevelQb(
     report: string[] | null = null,
     netRestarts = true,
     share = true,
-    moreNames: Names = new Map(), // (TP-70: the names of THUGPRO's goal scripts' checksums)
+    moreNames: Names = new Map(), // (TP-73: the names of THUGPRO's goal scripts' checksums)
 ): void {
     // The node array's NeverScript text compiled, the brought scripts added (scriptPort.appendScripts); `tpNew`:
     // THUGPRO's new scripts too (TPN-THPS3: those whose name the file has already are left out and reported).
@@ -2949,7 +2949,7 @@ export function cmdConvert(args: Args): void {
     // the compatibility profile (thug2-level-converter-core/compat: thugpro - TP-10 / TP-11 - or none)
     const profile = compat.load(args.compat);
     setCollisionFormat(profile);
-    const goalSettings = thugproGoals.goalSettings(profile.file("thps3_levels")); // (TP-70)
+    const goalSettings = thugproGoals.goalSettings(profile.file("thps3_levels")); // (TP-73)
     // (TP-41: THUGPRO's edits of THPS3's scripts, written into them before anything reads them)
     const scriptEdits = freeSkateEdits(profile);
     const edit = (data: Buffer): Buffer => editScripts(data, scriptEdits);
@@ -2966,7 +2966,7 @@ export function cmdConvert(args: Args): void {
             !args.thug2Peds,
         );
     }
-    // TP-70: THUGPRO's goal scripts, read from its install (none there: no goals_script, as before)
+    // TP-73: THUGPRO's goal scripts, read from its install (none there: no goals_script, as before)
     const tpGoals = port !== null && goalSettings.enabled ? thugproGoals.openThugpro(args.thugpro) : null;
     const master = masterLevels(levelsQ);
     const thug2Names = thug2LevelNames(args.thug2);
@@ -3085,7 +3085,7 @@ export function cmdConvert(args: Args): void {
         const qbPath = path.join(levelDir, `${name}.qb`);
         const qbReport: string[] = [];
         writeLevelQb(args.ns, text, qbPath, scripts, port, tpNew, qbReport, pc.on("PC-THPS3-4"), pc.on("PC-THPS3-18"));
-        // TP-70: THUGPRO's goal scripts - its goals_script, the level scripts it reaches that ours hasn't, THUGPRO's
+        // TP-73: THUGPRO's goal scripts - its goals_script, the level scripts it reaches that ours hasn't, THUGPRO's
         // global ones / values they need (thug2-thugpro-compat/thugpro_goals.ts); ours of the same names out
         let goals: thugproGoals.GoalScripts | null = null;
         if (tpGoals !== null && port !== null) {
@@ -3108,7 +3108,7 @@ export function cmdConvert(args: Args): void {
                     if (tpNew.scripts.has(k)) continue; // (TPN-THPS3 brings it already: THUGPRO's same script)
                     if (compiled.scripts.has(k) && !scripts.has(k))
                         throw new FormatError(
-                            `${name}: TP-70's ${goals.names.get(k) ?? k} is in the node array's text`,
+                            `${name}: TP-73's ${goals.names.get(k) ?? k} is in the node array's text`,
                         );
                     scripts.set(k, v);
                 }
@@ -3268,7 +3268,7 @@ export function cmdConvert(args: Args): void {
             lighting: lighting(lightsQ, lightsScript),
         };
         if (hasSetup) entry.setup_script = `${name}_setup`;
-        if (goals !== null) entry.goals_script = goals.goalsScript; // (TP-70)
+        if (goals !== null) entry.goals_script = goals.goalsScript; // (TP-73)
         manifest.levels.push(entry);
     }
     // THPS3's own people the levels use: models, skeletons, animations, peds.json (thug2-level-converter-core/level_port/ped_models.ts)

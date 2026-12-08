@@ -434,13 +434,12 @@ export function extractNew(input: ExtractInput): { entries: NewEntry[]; leftOut:
         if (t instanceof Name && isCar(n)) carScripts.add(t.value);
     }
     const adapt = new Map(Object.entries(ADAPT).map(([from, to]) => [qb.checksum(from), qb.checksum(to)]));
-    const adapted = (
-        code: Buffer,
-        k: number,
-    ): { calls: Set<number>; refs: Set<number>; replaced: Set<number> } => {
+    const adapted = (code: Buffer, k: number): { calls: Set<number>; refs: Set<number>; replaced: Set<number> } => {
         const { calls, refs } = scriptNames(code);
         const forceCreate = qb.checksum("THUGPRO_ForceCreate");
-        const replaced = new Set([...calls].filter((c) => adapt.has(c) && !(c === forceCreate && optionClosure.has(k))));
+        const replaced = new Set(
+            [...calls].filter((c) => adapt.has(c) && !(c === forceCreate && optionClosure.has(k))),
+        );
         return { calls: new Set([...calls].map((c) => (replaced.has(c) ? (adapt.get(c) ?? c) : c))), refs, replaced };
     };
     const overrides = new Set<number>();

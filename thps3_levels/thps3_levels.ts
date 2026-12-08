@@ -2979,6 +2979,7 @@ export function cmdConvert(args: Args): void {
     // TP-76: THUGPRO's kill zones, read from its install (none there: ours as they are)
     // (the THUG2 sounds a kill's DeathSound may name - nodes.thug2Sound; round TPRULES)
     nodes.useThug2Sounds(args.thug2);
+    thugproKills.useThug2(port?.thug2 ?? null); // (the scripts THUGPRO's kill-free trigger scripts call that THUG2 has)
     thugproKills.useInstall(
         thugproKills.killSettings(profile.file("thps3_levels")).enabled
             ? (tpGoals ?? thugproGoals.openThugpro(args.thugpro))

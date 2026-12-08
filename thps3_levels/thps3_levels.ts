@@ -1696,7 +1696,7 @@ export function portScripts(
         if (
             script instanceof Name &&
             !kills.has(script.value) &&
-            ["levelgeometry", "railnode"].includes(nodes.classOf(node, names))
+            ["levelgeometry", "railnode", "restart"].includes(nodes.classOf(node, names))
         ) {
             roots.push([script.value, scriptPort.SKATER]);
         }
@@ -2566,22 +2566,22 @@ export function convertNodeArray(
         }
         kept.push(node);
     }
-    const restarts = new Set<number>();
-    for (const n of kept) {
-        if (n instanceof Struct && nodes.classOf(n, names) === "restart" && n.get("Name") instanceof Name)
-            restarts.add(nameOf(n));
-    }
-    let kills = nodes.killCommands([q, ...globalQbs], restarts, names);
+    // (the nodes a kill may name: any kept one - addKillRestarts drops a name the converted level hasn't; round TPRULES)
+    const targets = new Set<number>();
+    for (const n of kept) if (n instanceof Struct && n.get("Name") instanceof Name) targets.add(nameOf(n));
+    let kills = nodes.killCommands([q, ...globalQbs], targets, names);
     const wanted = new Set<number>();
     if (made !== null) {
-        // the trigger scripts of the sectors and rails (run by the skater) and of the made nodes
+        // the trigger scripts of the sectors and rails (run by the skater), of the restarts (THUG2 runs one on the
+        // skater put there - Suburbia's TRG_Restart15 sends it into its FlailingFall, the restarts' MakeSkaterGoto
+        // StartSkating1 / DropIn; THUGPRO's ports keep them - round TPRULES) and of the made nodes
         for (const node of kept) {
             if (!(node instanceof Struct)) continue;
             const script = node.get("TriggerScript");
             if (
                 script instanceof Name &&
                 !kills.has(script.value) &&
-                ["levelgeometry", "railnode"].includes(nodes.classOf(node, names))
+                ["levelgeometry", "railnode", "restart"].includes(nodes.classOf(node, names))
             ) {
                 wanted.add(script.value);
             }
@@ -2977,6 +2977,8 @@ export function cmdConvert(args: Args): void {
     // TP-73: THUGPRO's goal scripts, read from its install (none there: no goals_script, as before)
     const tpGoals = port !== null && goalSettings.enabled ? thugproGoals.openThugpro(args.thugpro) : null;
     // TP-76: THUGPRO's kill zones, read from its install (none there: ours as they are)
+    // (the THUG2 sounds a kill's DeathSound may name - nodes.thug2Sound; round TPRULES)
+    nodes.useThug2Sounds(args.thug2);
     thugproKills.useInstall(
         thugproKills.killSettings(profile.file("thps3_levels")).enabled
             ? (tpGoals ?? thugproGoals.openThugpro(args.thugpro))

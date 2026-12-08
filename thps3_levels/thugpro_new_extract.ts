@@ -217,6 +217,7 @@ export function extractNew(input: ExtractInput): { entries: NewEntry[]; leftOut:
         }
     }
     const helperOk = new Set<number>(); // helpers THUGPRO's scripts the options need
+    const optionClosure = new Set<number>(); // the toggle scripts and the scripts they call
     if (optionScripts.size > 0) {
         const pool = new Map<number, { file: string; code: Buffer }>();
         const qbPrx = findPath(thugpro, "data", "pre", "thugpro_qb.prx");
@@ -231,15 +232,16 @@ export function extractNew(input: ExtractInput): { entries: NewEntry[]; leftOut:
                 }
             }
         }
-        const adaptNames = new Set(Object.keys(ADAPT).map((x) => qb.checksum(x)));
         const todo = [...optionScripts];
         while (todo.length) {
             const at = todo.pop()!;
             const code = scripts.get(at)?.code ?? pool.get(at)?.code;
-            if (code === undefined) continue;
+            if (code === undefined || optionClosure.has(at)) continue;
+            // (the toggles and what they call keep THUGPRO_ForceCreate: THUGPRO's helper comes along, not our Create)
+            optionClosure.add(at);
             for (const c of scriptNames(code).calls) {
                 const h = pool.get(c);
-                if (h === undefined || helperOk.has(c) || adaptNames.has(c)) continue;
+                if (h === undefined || helperOk.has(c)) continue;
                 if (thug2.scripts.has(c) || input.globalScripts.has(c) || scripts.has(c)) continue;
                 if (!text(c).toLowerCase().startsWith("thugpro_")) continue;
                 helperOk.add(c);
@@ -432,10 +434,14 @@ export function extractNew(input: ExtractInput): { entries: NewEntry[]; leftOut:
         if (t instanceof Name && isCar(n)) carScripts.add(t.value);
     }
     const adapt = new Map(Object.entries(ADAPT).map(([from, to]) => [qb.checksum(from), qb.checksum(to)]));
-    const adapted = (code: Buffer): { calls: Set<number>; refs: Set<number>; replaced: Set<number> } => {
+    const adapted = (
+        code: Buffer,
+        k: number,
+    ): { calls: Set<number>; refs: Set<number>; replaced: Set<number> } => {
         const { calls, refs } = scriptNames(code);
-        const replaced = new Set([...calls].filter((c) => adapt.has(c)));
-        return { calls: new Set([...calls].map((c) => adapt.get(c) ?? c)), refs, replaced };
+        const forceCreate = qb.checksum("THUGPRO_ForceCreate");
+        const replaced = new Set([...calls].filter((c) => adapt.has(c) && !(c === forceCreate && optionClosure.has(k))));
+        return { calls: new Set([...calls].map((c) => (replaced.has(c) ? (adapt.get(c) ?? c) : c))), refs, replaced };
     };
     const overrides = new Set<number>();
     for (const [k, s] of scripts) {
@@ -450,7 +456,7 @@ export function extractNew(input: ExtractInput): { entries: NewEntry[]; leftOut:
         let changed = false;
         for (const k of [...candidates, ...overrides]) {
             if (excluded.has(k)) continue;
-            const { calls, refs } = adapted(scripts.get(k)!.code);
+            const { calls, refs } = adapted(scripts.get(k)!.code, k);
             const unknown = [...calls].filter(
                 (c) =>
                     !thug2.cfuncs.has(c) &&
@@ -659,7 +665,7 @@ export function extractNew(input: ExtractInput): { entries: NewEntry[]; leftOut:
             continue;
         }
         const replaces = overrides.has(k);
-        const { replaced } = adapted(s.code);
+        const { replaced } = adapted(s.code, k);
         entries.push({
             op: replaces ? "set" : "add",
             id: REGISTER_ID,

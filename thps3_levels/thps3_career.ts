@@ -531,6 +531,13 @@ export interface CareerQb {
 // The career's .qb of a level: its goals script, `<level>_career_nodes` (the custom skater's letters and the tape -
 // PickupRule - as THPS3's nodes have them, with THPS3's own models, no trigger script: THUG2's goals make and pick
 // them up), and `extra` (the career's scripts).
+// The trick spot and the scripted goals of a level: those its goal parameters have a text for (a goals level's; the
+// competitions' have none of their own).
+export function flagGoalsOf(level: CareerLevel): FlagGoal[] {
+    if (level.competition !== null) return [];
+    return FLAG_GOALS.filter((kind) => level.texts.has(FLAG_GOAL_TEXT[kind]));
+}
+
 export function careerLevelQb(
     level: CareerLevel,
     thug2Level: string,

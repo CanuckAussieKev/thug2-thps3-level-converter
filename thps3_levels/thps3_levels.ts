@@ -56,6 +56,7 @@ import * as thugproKills from "thug2-thugpro-compat/thugpro_kills.ts";
 import * as collfix from "./collfix.ts";
 import * as thps3 from "./thps3.ts";
 import * as thps3Career from "./thps3_career.ts";
+import * as careerScripts from "./thps3_career_scripts.ts";
 import { Thps3Peds } from "./thps3_peds.ts";
 import { ROTATION_REWRITES } from "./thps3_rotation.ts";
 import * as thugproNew from "./thugpro_new.ts";
@@ -1110,6 +1111,17 @@ export class Port {
     sectors = new Set<number>(); // all its atomic sectors (each a collision object)
     solid = new Set<number>(); // moving LevelObjects made solid (PC-THPS3-15): their sectors get collision
     copies = new Map<number, number>(); // node name -> clump checksum (game objects drawn with another clump of the level: model=)
+    // THPS3's career (thps3_career_scripts.ts): the script files with the career's decided conditions, the level's
+    // (null: not a career level), its career goal ids; what portScripts made of them - the scripts the career's .qb
+    // replaces or adds, the globals they use, a report line
+    careerSources: scriptPort.Source[] = [];
+    careerLevel: scriptPort.Source | null = null;
+    careerGoals = new Set<string>();
+    careerScripts = new Map<number, Buffer>();
+    careerGlobals = "";
+    careerReport = "";
+    careerProvided: number[] = []; // (the counters' scripts every career copy may call - careerScripts.varHelperNames)
+    careerVarsNs = ""; // (the level's counters' scripts - careerScripts.CareerVars)
     private readonly models = new Map<string, Model | null>();
     readonly assets: pedsCars.Thug2Assets;
     // THPS3's own people (thps3_peds.ts); null: THUG2's people on THPS3's peds' places, as before (--thug2-peds)
@@ -1753,6 +1765,46 @@ export function portScripts(
     // (TPN-THPS3: the THPS3 scripts THUGPRO's new nodes and scripts use)
     for (const [s, context] of extra.roots) if (tr.canBring(s)) roots.push([s, context]);
     const out = tr.run(roots);
+    // THPS3's career: the same roots through the career's copy of the scripts (thps3_career_scripts.ts) - the scripts
+    // that come out different or new go into the career's .qb only (cmdConvert), the level's stay as they are
+    port.careerScripts = new Map();
+    port.careerGlobals = "";
+    port.careerReport = "";
+    port.careerVarsNs = "";
+    if (port.careerLevel !== null) {
+        const careerNames = new Map(names);
+        const vars = new careerScripts.CareerVars((v) => careerNames.get(v) ?? `#${hex8(v)}`);
+        const careerTr = new scriptPort.Translator(
+            [...port.careerSources, port.careerLevel],
+            port.thug2,
+            (label) => allowed.has(label),
+            nodeNames,
+            allNames,
+            careerNames,
+            {
+                provided: [...provided, ...careerScripts.CAREER_PROVIDED, ...port.careerProvided],
+                proximInside: true,
+                undrawn,
+                collisionOnly,
+                rewrites: careerScripts.careerRewrites(
+                    level,
+                    port.careerGoals,
+                    new Map([...ROTATION_REWRITES, ...vars.rewrites()]),
+                ),
+                shownPrefixes: shown,
+            },
+        );
+        const careerOut = careerTr.run(roots);
+        // (TPN-THPS3's replacements of ours: kept - THUGPRO's version stays the level's)
+        for (const [k, code] of careerOut)
+            if (!extra.replacing.has(k) && !out.get(k)?.equals(code)) port.careerScripts.set(k, code);
+        port.careerGlobals = careerTr.globalsNs();
+        port.careerVarsNs = vars.helpersNs();
+        const careerLeft = [...careerTr.leftOut].sort((a, b) => b[1] - a[1] || compareStr(a[0], b[0]));
+        port.careerReport =
+            `career copy: ${port.careerScripts.size} scripts the career's .qb replaces or adds (left out: ` +
+            `${careerLeft.map(([k, v]) => `${k} x${v}`).join(", ")})`;
+    }
     // (TPN-THPS3 `set` scripts: THUGPRO's versions of THPS3 scripts ours brings - a script ours hasn't is reported)
     const missing: string[] = [];
     for (const [s, code] of extra.replacing) {
@@ -3044,6 +3096,12 @@ export function cmdConvert(args: Args): void {
     // THPS3's career (thps3_career.ts): each career level's goals script in its .qb, the career in careers/thps3.json
     const career = thps3Career.readCareer(globalQbs);
     const pickupRule = thps3Career.readPickupRule(globalQbs);
+    if (port !== null) {
+        port.careerSources = sortedGlobQb(scriptsDir).map(
+            (p) => new scriptPort.Source(careerScripts.careerEdit(edit(read(p))), path.win32.basename(p).toLowerCase()),
+        );
+        port.careerProvided = careerScripts.varHelperNames(port.careerSources);
+    }
     const careerLevels = new Map<string, thps3Career.PortedLevel>();
     const goalModels = new Set<string>();
     for (const folderName of wanted) {
@@ -3084,6 +3142,23 @@ export function cmdConvert(args: Args): void {
             port.vehicles = new Map();
             port.copies = new Map();
             port.solid = new Set();
+            // (THPS3's career: its copy of this level's scripts - thps3_career_scripts.ts)
+            const careerOf = career.levels.find((l) => l.loadScript.toLowerCase() === `load_${base}`.toLowerCase());
+            port.careerLevel = null;
+            port.careerGoals = new Set();
+            if (careerOf !== undefined && careerOf.competition === null) {
+                port.careerLevel = new scriptPort.Source(careerScripts.careerEdit(edit(read(qbFile))), "level");
+                port.careerProvided = [
+                    ...new Set([...port.careerProvided, ...careerScripts.varHelperNames([port.careerLevel])]),
+                ];
+                port.careerGoals = new Set(
+                    thps3Career.goalIds(careerOf, name, {
+                        skate: [],
+                        tape: "",
+                        flags: thps3Career.flagGoalsOf(careerOf),
+                    }),
+                );
+            }
         }
         const compatData = levelCompat(profile, name);
         // TPN-THPS3: THUGPRO's own content, read from its install (--thugpro; --no-thugpro-new or --compat none: none)
@@ -3341,14 +3416,52 @@ export function cmdConvert(args: Args): void {
             const qbNames: Names = new Map();
             for (const g of globalQbs) for (const [k, v] of g.names) qbNames.set(k, v);
             for (const [k, v] of q.names) qbNames.set(k, v);
+            // (the career copy's scripts: not those TP-73 / TPN-THPS3 put in place of ours - those stay the level's)
+            const ownScripts = new Map<number, Buffer>();
+            const replaced: string[] = [];
+            for (const [k, code] of port?.careerScripts ?? []) {
+                if (goals?.scripts.has(k) || tpNew.scripts.has(k)) replaced.push(qbNames.get(k) ?? `#${hex8(k)}`);
+                else ownScripts.set(k, code);
+            }
+            const flags = port !== null ? thps3Career.flagGoalsOf(careerLevel) : [];
             const c = thps3Career.careerLevelQb(
                 careerLevel,
                 name,
                 port !== null ? q.get("NodeArray") : undefined,
                 qbNames,
                 pickupRule,
+                flags,
+                port !== null && careerLevel.competition === null
+                    ? careerScripts.careerScriptsNs(name, flags) + port.careerVarsNs + port.careerGlobals
+                    : "",
             );
-            common.nsCompile(args.ns, c.text, path.join(levelDir, `${name}_career.qb`));
+            const careerPath = path.join(levelDir, `${name}_career.qb`);
+            common.nsCompile(args.ns, c.text, careerPath);
+            if (ownScripts.size && port !== null) {
+                const scriptNamesAll: Names = new Map(qbNames);
+                for (const s of [...port.careerSources, port.careerLevel])
+                    if (s !== null) for (const [k, v] of s.names) if (!scriptNamesAll.has(k)) scriptNamesAll.set(k, v);
+                for (const id of port.careerGoals) scriptNamesAll.set(qb.checksum(id), id);
+                for (const t of ["GoalManager_HasWonGoal", careerScripts.START_GAP_TRICK])
+                    scriptNamesAll.set(qb.checksum(t), t);
+                fs.writeFileSync(careerPath, scriptPort.appendScripts(read(careerPath), ownScripts, scriptNamesAll));
+            }
+            if (port !== null && careerLevel.competition === null) {
+                const calls = careerScripts.gotCalls(ownScripts);
+                c.report.push(
+                    `${port.careerReport}; goals' calls: ${flags
+                        .map(
+                            (k) =>
+                                `${k} ${
+                                    calls
+                                        .get(k)
+                                        ?.map((n) => qbNames.get(n) ?? hex8(n))
+                                        .join("/") ?? "NONE"
+                                }`,
+                        )
+                        .join(", ")}` + (replaced.length ? `; kept THUGPRO's: ${replaced.join(", ")}` : ""),
+                );
+            }
             for (const m of c.models) goalModels.add(m);
             report.push(...c.report.map((l) => `  ${l}`));
             careerLevels.set(careerLevel.loadScript.toLowerCase(), {

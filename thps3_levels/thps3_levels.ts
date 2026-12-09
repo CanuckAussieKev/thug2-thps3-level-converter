@@ -1783,6 +1783,7 @@ export function portScripts(
     port.careerPeds = [];
     port.careerPedReport = "";
     port.careerGapReport = "";
+    let careerAll = new Map<number, Buffer>(); // (the career copy's scripts, when the level has one)
     port.careerGapNodes = [];
     if (port.careerLevel !== null) {
         const careerLevel = port.careerLevel;
@@ -1919,34 +1920,7 @@ export function portScripts(
                         : ""),
             );
         }
-        // (round CAREER3d: the gaps that end by their start node's link - careerScripts.linkGapEnds. The level's sector
-        // nodes lose THPS3's Links (convertNodeArray), so such a gap never ends: Foundry's trick spot - TC's rail - and
-        // the other link gaps' points. The career copies the start nodes - the converted node with THPS3's links, by
-        // name; PortedCareer_AddNodes, career-framework R7, puts it in place of the level's)
-        const gapEnds = careerScripts.linkGapEnds(new Map([...out, ...careerOut]));
-        const gapLines: string[] = [];
-        port.careerGapNodes = [];
-        for (const n of array) {
-            if (!(n instanceof Struct) || !(n.get("Name") instanceof Name)) continue;
-            const node = convertedByName.get(nameOf(n));
-            const links = n.get("Links");
-            if (node === undefined || node.get("Links") !== undefined || !Array.isArray(links)) continue;
-            if (nodes.classOf(node, names) !== "levelgeometry") continue;
-            const linked = links.flatMap((v) => {
-                const to = typeof v === "number" ? array[v] : undefined;
-                return to instanceof Struct && to.get("Name") instanceof Name && nodeNames.has(nameOf(to)) ? [to] : [];
-            });
-            const ends = linked.some((to) => {
-                const script = convertedByName.get(nameOf(to))?.get("TriggerScript");
-                return script instanceof Name && gapEnds.has(script.value);
-            });
-            if (!ends) continue;
-            const entries: qb.Entry[] = node.entries.filter(([k]) => k === null || k.value !== qb.checksum("Links"));
-            entries.push([key(names, "Links"), linked.map((to) => to.get("Name") as Name)]);
-            port.careerGapNodes.push(qb.toNs(new Struct(entries), names, 1));
-            gapLines.push(qb.nameText(nameOf(n), names));
-        }
-        port.careerGapReport = `career gap starts (their links end a gap): ${gapLines.length}`;
+        careerAll = careerOut;
         port.careerPedReport =
             `career peds (their own THPS3 scripts reach a goal): ${pedLines.join(", ") || "none"}` +
             (pedConflicts ? `; ${pedConflicts} scripts run by the skater too (theirs kept)` : "") +
@@ -1963,6 +1937,36 @@ export function portScripts(
             `career copy: ${port.careerScripts.size} scripts the career's .qb replaces or adds (left out: ` +
             `${careerLeft.map(([k, v]) => `${k} x${v}`).join(", ")})`;
     }
+    // (round CAREER3d: the gaps that end by their start node's link - careerScripts.linkGapEnds. The level's sector
+    // nodes lose THPS3's Links (convertNodeArray), so such a gap never ends: Foundry's trick spot - TC's rail - and
+    // the other link gaps' points. The career copies the start nodes - the converted node with THPS3's links, by
+    // name; PortedCareer_AddNodes, career-framework R7, puts it in place of the level's)
+    const nodeByName = new Map<number, Struct>();
+    for (const n of converted) if (n.get("Name") instanceof Name) nodeByName.set(nameOf(n), n);
+    const gapEnds = careerScripts.linkGapEnds(new Map([...out, ...careerAll]));
+    const gapLines: string[] = [];
+    port.careerGapNodes = [];
+    for (const n of array) {
+        if (!(n instanceof Struct) || !(n.get("Name") instanceof Name)) continue;
+        const node = nodeByName.get(nameOf(n));
+        const links = n.get("Links");
+        if (node === undefined || node.get("Links") !== undefined || !Array.isArray(links)) continue;
+        if (nodes.classOf(node, names) !== "levelgeometry") continue;
+        const linked = links.flatMap((v) => {
+            const to = typeof v === "number" ? array[v] : undefined;
+            return to instanceof Struct && to.get("Name") instanceof Name && nodeNames.has(nameOf(to)) ? [to] : [];
+        });
+        const ends = linked.some((to) => {
+            const script = nodeByName.get(nameOf(to))?.get("TriggerScript");
+            return script instanceof Name && gapEnds.has(script.value);
+        });
+        if (!ends) continue;
+        const entries: qb.Entry[] = node.entries.filter(([k]) => k === null || k.value !== qb.checksum("Links"));
+        entries.push([key(names, "Links"), linked.map((to) => to.get("Name") as Name)]);
+        port.careerGapNodes.push(qb.toNs(new Struct(entries), names, 1));
+        gapLines.push(qb.nameText(nameOf(n), names));
+    }
+    port.careerGapReport = `career gap starts (their links end a gap): ${gapLines.length}`;
     // (TPN-THPS3 `set` scripts: THUGPRO's versions of THPS3 scripts ours brings - a script ours hasn't is reported)
     const missing: string[] = [];
     for (const [s, code] of extra.replacing) {

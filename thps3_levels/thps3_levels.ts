@@ -1124,13 +1124,12 @@ export class Port {
     careerVarsNs = ""; // (the level's counters' scripts - careerScripts.CareerVars)
     // (round CAREER3c: the peds that keep their own THPS3 scripts in the career - careerScripts.goalPeds - with the
     // animations those scripts play; careerPedNodes: their career copies as NeverScript, careerPedReport a line;
-    // round CAREER3d: careerGapNodes, the link gaps' start nodes' copies, careerGapReport)
+    // linkGapReport: the link gaps' start nodes, their Links kept - round CAREER3e)
     careerPeds: { name: number; script: number; anims: Set<number> }[] = [];
     careerPedNodes: string[] = [];
-    careerGapNodes: string[] = [];
     careerPedAnims = "";
     careerPedReport = "";
-    careerGapReport = "";
+    linkGapReport = "";
     private readonly models = new Map<string, Model | null>();
     readonly assets: pedsCars.Thug2Assets;
     // THPS3's own people (thps3_peds.ts); null: THUG2's people on THPS3's peds' places, as before (--thug2-peds)
@@ -1782,9 +1781,8 @@ export function portScripts(
     port.careerVarsNs = "";
     port.careerPeds = [];
     port.careerPedReport = "";
-    port.careerGapReport = "";
+    port.linkGapReport = "";
     let careerAll = new Map<number, Buffer>(); // (the career copy's scripts, when the level has one)
-    port.careerGapNodes = [];
     if (port.careerLevel !== null) {
         const careerLevel = port.careerLevel;
         const careerNames = new Map(names);
@@ -1937,36 +1935,31 @@ export function portScripts(
             `career copy: ${port.careerScripts.size} scripts the career's .qb replaces or adds (left out: ` +
             `${careerLeft.map(([k, v]) => `${k} x${v}`).join(", ")})`;
     }
-    // (round CAREER3d: the gaps that end by their start node's link - careerScripts.linkGapEnds. The level's sector
-    // nodes lose THPS3's Links (convertNodeArray), so such a gap never ends: Foundry's trick spot - TC's rail - and
-    // the other link gaps' points. The career copies the start nodes - the converted node with THPS3's links, by
-    // name; PortedCareer_AddNodes, career-framework R7, puts it in place of the level's)
+    // (the gaps that end by their start node's link - careerScripts.linkGapEnds: their start nodes, and whether the
+    // converted node kept THPS3's Links - convertNodeArray keeps the sector nodes' since round CAREER3e)
     const nodeByName = new Map<number, Struct>();
     for (const n of converted) if (n.get("Name") instanceof Name) nodeByName.set(nameOf(n), n);
     const gapEnds = careerScripts.linkGapEnds(new Map([...out, ...careerAll]));
-    const gapLines: string[] = [];
-    port.careerGapNodes = [];
+    let gapStarts = 0;
+    const gapLost: string[] = [];
     for (const n of array) {
         if (!(n instanceof Struct) || !(n.get("Name") instanceof Name)) continue;
         const node = nodeByName.get(nameOf(n));
         const links = n.get("Links");
-        if (node === undefined || node.get("Links") !== undefined || !Array.isArray(links)) continue;
-        if (nodes.classOf(node, names) !== "levelgeometry") continue;
-        const linked = links.flatMap((v) => {
+        if (node === undefined || !Array.isArray(links)) continue;
+        const ends = links.some((v) => {
             const to = typeof v === "number" ? array[v] : undefined;
-            return to instanceof Struct && to.get("Name") instanceof Name && nodeNames.has(nameOf(to)) ? [to] : [];
-        });
-        const ends = linked.some((to) => {
+            if (!(to instanceof Struct) || !(to.get("Name") instanceof Name)) return false;
             const script = nodeByName.get(nameOf(to))?.get("TriggerScript");
             return script instanceof Name && gapEnds.has(script.value);
         });
         if (!ends) continue;
-        const entries: qb.Entry[] = node.entries.filter(([k]) => k === null || k.value !== qb.checksum("Links"));
-        entries.push([key(names, "Links"), linked.map((to) => to.get("Name") as Name)]);
-        port.careerGapNodes.push(qb.toNs(new Struct(entries), names, 1));
-        gapLines.push(qb.nameText(nameOf(n), names));
+        gapStarts += 1;
+        if (node.get("Links") === undefined) gapLost.push(qb.nameText(nameOf(n), names));
     }
-    port.careerGapReport = `career gap starts (their links end a gap): ${gapLines.length}`;
+    port.linkGapReport =
+        `link gap starts (their links end a gap): ${gapStarts}` +
+        (gapLost.length ? `; without their Links: ${gapLost.join(", ")}` : "; all keep their Links");
     // (TPN-THPS3 `set` scripts: THUGPRO's versions of THPS3 scripts ours brings - a script ours hasn't is reported)
     const missing: string[] = [];
     for (const [s, code] of extra.replacing) {
@@ -2806,9 +2799,13 @@ export function convertNodeArray(
             }
         }
         let links = node.get("Links");
-        if (links !== undefined && nodes.classOf(node, names) !== "railnode") {
-            // (sector nodes link to restarts and each other for THPS3's scripts: nothing for THUG2 - its node
-            // loader follows non-rail links as paths)
+        // (the sector nodes keep THPS3's Links, as THUGPRO's ports do - every one of its LevelGeometry nodes has
+        // THPS3's links, round CAREER3e; THUG2's own LevelGeometry nodes have Links too: a gap whose EndGap names no
+        // GapID ends only at a node its start node LINKS to - RiderGapTracker::end_gap 0x00512770 - so without them
+        // Foundry's trick spot rail and the other link gaps never ended. The kill zones' sectors link their restarts:
+        // nodes.addKillRestarts leaves KillSkater to pick the linked one, as THUGPRO's. Other classes still lose theirs.)
+        const sector = nodes.classOf(node, names);
+        if (links !== undefined && sector !== "railnode" && sector !== "levelgeometry") {
             node = new Struct([...node.entries]);
             node.remove("Links");
             links = undefined;
@@ -2853,7 +2850,7 @@ export function convertNodeArray(
         wanted,
         ctfCompat.spawns === undefined && pc.on("PC-THPS3-9"),
     );
-    // (the kill zones' restarts from THPS3's own links - the sector nodes' Links are dropped above)
+    // (the kill zones' restarts from THPS3's own links - the converted sector nodes keep them since round CAREER3e)
     kills = nodes.addKillRestarts(converted, kills, names, array);
     // TPN-THPS3: THUGPRO's new nodes appended (their Links by name) and its `set` fields written into ours - before the
     // scripts are brought along (their trigger scripts count) and before TP-18's rails (Foundry's wires find their
@@ -3513,6 +3510,7 @@ export function cmdConvert(args: Args): void {
             );
         report.push(...groundReport);
         report.push(`  ${nodeReport}`);
+        if (port?.linkGapReport) report.push(`  ${port.linkGapReport}`);
         report.push(...qbReport);
         // (z-fighting: the scene's coplanar overlaps resolved, once its qb says what is drawn - zfight_resolve.ts)
         common.resolveZFight(levelDir, name, report);
@@ -3602,9 +3600,7 @@ export function cmdConvert(args: Args): void {
                           port.careerGlobals +
                           port.careerPedAnims
                     : "",
-                port === null
-                    ? []
-                    : [...(careerLevel.competition === null ? port.careerPedNodes : []), ...port.careerGapNodes],
+                port === null ? [] : careerLevel.competition === null ? port.careerPedNodes : [],
             );
             const careerPath = path.join(levelDir, `${name}_career.qb`);
             common.nsCompile(args.ns, c.text, careerPath);
@@ -3617,7 +3613,6 @@ export function cmdConvert(args: Args): void {
                     scriptNamesAll.set(qb.checksum(t), t);
                 fs.writeFileSync(careerPath, scriptPort.appendScripts(read(careerPath), ownScripts, scriptNamesAll));
             }
-            if (port?.careerGapReport) c.report.push(port.careerGapReport);
             if (port !== null && careerLevel.competition === null) {
                 const calls = careerScripts.gotCalls(ownScripts);
                 if (port.careerPedReport) c.report.push(port.careerPedReport);

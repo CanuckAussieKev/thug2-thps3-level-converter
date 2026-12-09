@@ -3259,8 +3259,11 @@ export function cmdConvert(args: Args): void {
     const career = thps3Career.readCareer(globalQbs);
     const pickupRule = thps3Career.readPickupRule(globalQbs);
     if (port !== null) {
+        // (THPS3's own scripts, not TP-41's free-skate edits: those make THPS3's free skate THUGPRO's - goal-done
+        // branches taken, e.g. Subway's ALF_SUB_Status `GetGoal Goal=GOAL_SCRIPTED1` decided true, which killed the
+        // Thin Man's axe in the career - round CAREER3d)
         port.careerSources = sortedGlobQb(scriptsDir).map(
-            (p) => new scriptPort.Source(careerScripts.careerEdit(edit(read(p))), path.win32.basename(p).toLowerCase()),
+            (p) => new scriptPort.Source(careerScripts.careerEdit(read(p)), path.win32.basename(p).toLowerCase()),
         );
         port.careerProvided = careerScripts.varHelperNames(port.careerSources);
     }
@@ -3309,7 +3312,7 @@ export function cmdConvert(args: Args): void {
             port.careerLevel = null;
             port.careerGoals = new Set();
             if (careerOf !== undefined && careerOf.competition === null) {
-                port.careerLevel = new scriptPort.Source(careerScripts.careerEdit(edit(read(qbFile))), "level");
+                port.careerLevel = new scriptPort.Source(careerScripts.careerEdit(read(qbFile)), "level"); // (not TP-41's: as careerSources)
                 port.careerProvided = [
                     ...new Set([...port.careerProvided, ...careerScripts.varHelperNames([port.careerLevel])]),
                 ];

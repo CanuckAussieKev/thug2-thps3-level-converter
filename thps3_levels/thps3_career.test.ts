@@ -1,0 +1,165 @@
+// NOT ORIGINAL - tests of THPS3's career as a ported career (thps3_career.ts): the goals script in THUG2's classic goal
+// set, the competition goal, the unlocks as goal counts. The game-data test is skipped when THPS3 isn't installed; its
+// values were read by hand from THPS3's scripts (goal_scripts.qb StartRunScript, comp_scripts.qb SIScoreParams /
+// RioCompParams, mainmenu.qb UnlockRequirements).
+
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import { test } from "node:test";
+import * as career from "./thps3_career.ts";
+import { scriptNames } from "./thps3_levels.ts";
+
+const level = (over: Partial<career.CareerLevel>): career.CareerLevel => ({
+    title: "Foundry",
+    loadScript: "Load_Foun",
+    levelNum: "LevelNum_Foundry",
+    unlockFlag: null,
+    scores: [],
+    texts: new Map(),
+    competition: null,
+    ...over,
+});
+
+test("goal texts: THPS3's | line break read as a space", () => {
+    assert.equal(career.goalText("Get a HIGH SCORE:| 10,000 Points"), "Get a HIGH SCORE: 10,000 Points");
+    assert.equal(career.goalText("Cannonball Over the | Half Pipe"), "Cannonball Over the Half Pipe");
+});
+
+test("a goals level: classic score goals with THPS3's scores and texts", () => {
+    const l = level({
+        scores: [
+            { kind: "HighScore", score: 10000, text: "Get a HIGH SCORE:| 10,000 Points" },
+            { kind: "SickScore", score: 60000, text: 'A "SICK" one' },
+        ],
+    });
+    assert.equal(
+        career.goalsScript(l, "foun_career_goals"),
+        [
+            "script foun_career_goals {",
+            '    AddGoal_HighScore unlimited_time classic_mode_goal score=10000 goal_text="Get a HIGH SCORE: 10,000 Points" view_goals_text="Get a HIGH SCORE: 10,000 Points"',
+            '    AddGoal_SickScore unlimited_time classic_mode_goal score=60000 goal_text="A \\"SICK\\" one" view_goals_text="A \\"SICK\\" one"',
+            "}",
+            "",
+        ].join("\n"),
+    );
+    assert.deepEqual(career.goalIds(l, "foun"), ["foun_classic_goal_HighScore", "foun_classic_goal_SickScore"]);
+});
+
+test("a competition level: THUG2's Competition goal with THPS3's medal rules and 60-second runs", () => {
+    // (SIScoreParams: Bronze 85 Silver 90 Gold 93 Bail 0.35 - a 32-bit float in the qb)
+    const l = level({
+        competition: {
+            params: "SICompParams",
+            scoreParams: "SIScoreParams",
+            bronze: 85,
+            silver: 90,
+            gold: 93,
+            bronzeScore: 45000,
+            silverScore: 80000,
+            goldScore: 150000,
+            bail: Math.fround(0.35),
+            restartNode: "TRG_Restart_Player1",
+        },
+    });
+    const text = career.goalsScript(l, "si_career_goals");
+    assert.match(text, /GoalManager_CreateGoalName goal_type="Competition" classic_mode_goal/);
+    assert.match(text, /params=\{Goal_Comp_GenericParams/);
+    assert.match(text, /time=60\n/);
+    assert.match(text, /bronze=85 silver=90 gold=93\n/);
+    assert.match(text, /bronze_score=45000 silver_score=80000 gold_score=150000\n/);
+    assert.match(text, /bail=0\.35\n/);
+    assert.match(text, /restart_node=TRG_Restart_Player1\n/);
+    assert.deepEqual(career.goalIds(l, "si"), ["si_classic_goal_Competition"]);
+});
+
+test("unlocks: goals in the goal levels, medals as goals in the competition levels, nested ones all", () => {
+    const c: career.Career = {
+        levels: [
+            level({}),
+            level({ title: "Rio", loadScript: "load_rio", levelNum: "LevelNum_Rio", unlockFlag: "R" }),
+            level({ title: "Suburbia", loadScript: "Load_Sub", levelNum: "LevelNum_Suburbia", unlockFlag: "S" }),
+            level({ title: "Gone", loadScript: "Load_Gone", levelNum: "LevelNum_Gone", unlockFlag: "G" }),
+        ],
+        unlocks: new Map([
+            ["R", [{ what: "goals" as const, greaterThan: 9 }]],
+            [
+                "S",
+                [
+                    { what: "goals" as const, greaterThan: 2 },
+                    { what: "goals" as const, greaterThan: 9 },
+                    { what: "medals" as const, greaterThan: 0 },
+                ],
+            ],
+        ]),
+        requirements: [
+            { level: "LevelNum_Rio", count: 10, what: "Goals" },
+            { level: "LevelNum_Suburbia", count: 1, what: "Medal" },
+        ],
+    };
+    c.levels[1]!.competition = {
+        params: "RioCompParams",
+        scoreParams: "RioScoreParams",
+        bronze: 80,
+        silver: 85,
+        gold: 90,
+        bronzeScore: 25000,
+        silverScore: 70000,
+        goldScore: 120000,
+        bail: 0.25,
+        restartNode: null,
+    };
+    assert.deepEqual(career.requirementMismatches(c), []);
+    const ported = new Map([
+        ["load_foun", { level: "foun", loadScript: "Load_foun" }],
+        ["load_rio", { level: "rio", loadScript: "Load_rio" }],
+        ["load_sub", { level: "sub", loadScript: "Load_sub" }],
+    ]);
+    const json = career.careerJson(c, ported) as { levels: { level: string; unlock: unknown }[]; left_out: unknown[] };
+    assert.deepEqual(
+        json.levels.map((l) => [l.level, l.unlock]),
+        [
+            ["foun", { kind: "start" }],
+            ["rio", { kind: "goals", goals: 10, from: ["foun", "sub"] }],
+            [
+                "sub",
+                {
+                    kind: "all",
+                    of: [
+                        { kind: "goals", goals: 10, from: ["foun", "sub"] },
+                        { kind: "goals", goals: 1, from: ["rio"] },
+                    ],
+                },
+            ],
+        ],
+    );
+    // (a career level not converted: listed as left out)
+    assert.ok(JSON.stringify(json.left_out).includes("level Gone"));
+});
+
+const thps3 = "C:/Games/THPS3/Data/Scripts/goal_scripts.qb";
+test("THPS3's own career", { skip: !fs.existsSync(thps3) && "THPS3 not installed" }, () => {
+    const c = career.readCareer(scriptNames("C:/Games/THPS3"));
+    assert.deepEqual(
+        c.levels.map((l) => [l.title, l.scores.map((s) => s.score), l.competition?.restartNode ?? null]),
+        [
+            ["Foundry", [10000, 30000, 60000], null],
+            ["Canada", [35000, 70000, 120000], null],
+            ["Rio", [], "Trg_Restart_1P"],
+            ["Suburbia", [55000, 110000, 200000], null],
+            ["Airport", [75000, 150000, 300000], null],
+            ["Skater Island", [], "TRG_Restart_Player1"],
+            ["Los Angeles", [100000, 190000, 400000], null],
+            ["Tokyo", [], "TRG_Restart_Single"],
+            ["Cruise Ship", [150000, 225000, 500000], null],
+        ],
+    );
+    const rio = c.levels[2]!.competition!;
+    assert.deepEqual(
+        [rio.bronze, rio.silver, rio.gold, rio.bronzeScore, rio.silverScore, rio.goldScore, rio.bail],
+        [80, 85, 90, 25000, 70000, 120000, 0.25],
+    );
+    assert.equal(c.levels[0]!.scores[1]!.text, "Get a PRO SCORE:| 30,000 Points"); // (FoundryScoreParams over FoundryGoalParams' 40,000)
+    assert.deepEqual(c.unlocks.get("LEVEL_UNLOCKED_SHIP"), [{ what: "medals", greaterThan: 2 }]);
+    assert.equal(c.requirements.length, 8);
+    assert.deepEqual(career.requirementMismatches(c), []);
+});

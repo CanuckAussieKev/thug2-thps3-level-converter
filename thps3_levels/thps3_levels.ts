@@ -55,6 +55,7 @@ import * as thugproGoals from "thug2-thugpro-compat/thugpro_goals.ts";
 import * as thugproKills from "thug2-thugpro-compat/thugpro_kills.ts";
 import * as collfix from "./collfix.ts";
 import * as thps3 from "./thps3.ts";
+import * as thps3Career from "./thps3_career.ts";
 import { Thps3Peds } from "./thps3_peds.ts";
 import { ROTATION_REWRITES } from "./thps3_rotation.ts";
 import * as thugproNew from "./thugpro_new.ts";
@@ -3001,6 +3002,9 @@ export function cmdConvert(args: Args): void {
         fs.rmSync(hd.options.cacheDir, { recursive: true, force: true });
         report.push(`HD textures: cache ${hd.options.cacheDir} cleared`);
     }
+    // THPS3's career (thps3_career.ts): each career level's goals script in its .qb, the career in careers/thps3.json
+    const career = thps3Career.readCareer(globalQbs);
+    const careerLevels = new Map<string, thps3Career.PortedLevel>();
     for (const folderName of wanted) {
         const row = table.get(folderName.toLowerCase());
         const folder = findFolder(levelsDir, folderName);
@@ -3099,6 +3103,10 @@ export function cmdConvert(args: Args): void {
             pc,
         );
         let text = nodeText;
+        // (the career's goals script: run only by the ported career's load_level - free skate and network games never
+        // call it)
+        const careerLevel = career.levels.find((l) => l.loadScript.toLowerCase() === `load_${base}`.toLowerCase());
+        if (careerLevel !== undefined) text += `\n${thps3Career.goalsScript(careerLevel, `${name}_career_goals`)}`;
         const qbPath = path.join(levelDir, `${name}.qb`);
         const qbReport: string[] = [];
         writeLevelQb(args.ns, text, qbPath, scripts, port, tpNew, qbReport, pc.on("PC-THPS3-4"), pc.on("PC-THPS3-18"));
@@ -3287,6 +3295,15 @@ export function cmdConvert(args: Args): void {
         if (hasSetup) entry.setup_script = `${name}_setup`;
         if (goals !== null) entry.goals_script = goals.goalsScript; // (TP-73)
         manifest.levels.push(entry);
+        // (levels.json has no `load` for these: the load script is Load_<level>, ported_levels.loadOf)
+        if (careerLevel !== undefined)
+            careerLevels.set(careerLevel.loadScript.toLowerCase(), { level: name, loadScript: `Load_${name}` });
+    }
+    if (careerLevels.size) {
+        fs.mkdirSync(path.join(out, "careers"), { recursive: true });
+        const json = thps3Career.careerJson(career, careerLevels);
+        fs.writeFileSync(path.join(out, "careers", "thps3.json"), `${JSON.stringify(json, null, 2)}\n`);
+        report.push(`career: careers/thps3.json (${careerLevels.size} levels)`);
     }
     // THPS3's own people the levels use: models, skeletons, animations, peds.json (thug2-level-converter-core/level_port/ped_models.ts)
     if (port?.peds) report.push(port.peds.write(out));

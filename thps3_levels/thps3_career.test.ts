@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import { test } from "node:test";
+import * as qb from "thug2-level-converter-core/level_port/qb.ts";
 import * as career from "./thps3_career.ts";
 import { scriptNames } from "./thps3_levels.ts";
 
@@ -162,4 +163,67 @@ test("THPS3's own career", { skip: !fs.existsSync(thps3) && "THPS3 not installed
     assert.deepEqual(c.unlocks.get("LEVEL_UNLOCKED_SHIP"), [{ what: "medals", greaterThan: 2 }]);
     assert.equal(c.requirements.length, 8);
     assert.deepEqual(career.requirementMismatches(c), []);
+    // (the custom skater's pick-ups: SetUpSkaterDefaults' is_custom sets SKATE_LINE3, CreateSkateLines2 creates
+    // TRG_Goal_LetterC for it; CreateSecretTape creates TRG_Goal_Secret_Tape)
+    assert.deepEqual(career.readPickupRule(scriptNames("C:/Games/THPS3")), {
+        letterPrefix: "TRG_Goal_LetterC",
+        tape: "TRG_Goal_Secret_Tape",
+    });
+});
+
+test("the career's .qb: the custom skater's letter line and the tape as career nodes, THUG2's pick-up goals", () => {
+    const names = new Map<number, string>();
+    const name = (t: string): qb.Name => {
+        names.set(qb.checksum(t), t);
+        return new qb.Name(qb.checksum(t));
+    };
+    const node = (n: string, model: string, type?: string): qb.Struct =>
+        new qb.Struct([
+            [name("Position"), new qb.Vector("vector", [1, 2, 3])],
+            [name("Name"), name(n)],
+            [name("Class"), name("GameObject")],
+            ...(type ? ([[name("Type"), name(type)]] as qb.Entry[]) : []),
+            [null, name("AbsentInNetGames")],
+            [name("model"), model],
+            [name("TriggerScript"), name(`Foun${n}Script`)],
+        ]);
+    const array = [
+        ...[..."SKATE"].map((l) => node(`TRG_Goal_LetterC_${l}`, `Letter_${l}`)),
+        node("TRG_Goal_LetterA_S", "Letter_S"),
+        node("TRG_Goal_Secret_Tape", "secret_tape", "Secret_Tape"),
+        node("TRG_Stat_Point_D01", "Stat_Point"),
+    ];
+    const l = level({ texts: new Map([["Goal_SKATE_Text", "Collect | S-K-A-T-E"]]) });
+    const c = career.careerLevelQb(l, "foun", array, names, {
+        letterPrefix: "TRG_Goal_LetterC",
+        tape: "TRG_Goal_Secret_Tape",
+    });
+    assert.deepEqual(
+        c.goals.skate,
+        [..."SKATE"].map((x) => `TRG_Goal_LetterC_${x}_Career`),
+    );
+    assert.equal(c.goals.tape, "TRG_Goal_Secret_Tape_Career");
+    assert.equal(c.nodes, 6);
+    assert.deepEqual([...c.models].sort(), ["Letter_A", "Letter_E", "Letter_K", "Letter_S", "Letter_T", "secret_tape"]);
+    assert.match(
+        c.text,
+        /AddGoal_Skate unlimited_time classic_mode_goal S_obj_id=TRG_Goal_LetterC_S_Career .* goal_text="Collect S-K-A-T-E"/,
+    );
+    assert.match(
+        c.text,
+        /AddGoal_SecretTape unlimited_time classic_mode_goal secret_tape_id=TRG_Goal_Secret_Tape_Career/,
+    );
+    assert.match(c.text, /foun_career_nodes = \[/);
+    // (NeverScript's escaped \: one in the compiled string, as the flags' gameobjects\flags\... models)
+    assert.ok(c.text.includes('Model="THPS3_Goals\\\\letter_s\\\\letter_s.mdl"'));
+    assert.match(c.text, /Type=Secret_Tape/);
+    assert.doesNotMatch(c.text, /TriggerScript|CreatedAtStart|Stat_Point/);
+    assert.deepEqual(career.goalIds(l, "foun", c.goals), ["foun_classic_goal_Skate", "foun_classic_goal_SecretTape"]);
+    // (a competition level: no pick-ups)
+    const comp = career.careerLevelQb({ ...l, competition: {} as career.Competition }, "si", array, names, {
+        letterPrefix: "TRG_Goal_LetterC",
+        tape: "TRG_Goal_Secret_Tape",
+    });
+    assert.equal(comp.nodes, 0);
+    assert.doesNotMatch(comp.text, /career_nodes/);
 });

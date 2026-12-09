@@ -358,13 +358,40 @@ function nsNumber(n: number): string {
 // seconds in a competition (IsCompetition, 0x00420690: career mode and the level's competition byte).
 export const COMPETITION_RUN_SECONDS = 60;
 
-// A career level's goals script (NeverScript), `name`: the script's name.
-export function goalsScript(level: CareerLevel, name: string): string {
+// A career level's goals script (NeverScript), `name`: the script's name; `goals`: its pick-up goals (careerLevelQb).
+export function goalsScript(level: CareerLevel, name: string, goals: LevelGoals = NO_GOALS): string {
     const lines = [`script ${name} {`];
     for (const s of level.scores) {
         const text = nsString(goalText(s.text));
         lines.push(
             `    AddGoal_${s.kind} unlimited_time classic_mode_goal score=${s.score} goal_text=${text} view_goals_text=${text}`,
+        );
+    }
+    // (S-K-A-T-E and the tape as THUG2's classic pick-up goals, as its own classic levels add them - AP's AddGoal_Skate
+    // / AddGoal_SecretTape: THUG2's goal makes the nodes, picks them up and wins)
+    if (goals.skate !== null) {
+        const text = nsString(goalText(level.texts.get("Goal_SKATE_Text") ?? ""));
+        const ids = goals.skate.map((n, i) => `${"SKATE"[i]}_obj_id=${n}`).join(" ");
+        lines.push(
+            `    AddGoal_Skate unlimited_time classic_mode_goal ${ids} goal_text=${text} view_goals_text=${text}`,
+        );
+    }
+    if (goals.tape !== null) {
+        const text = nsString(goalText(level.texts.get("Goal_Tape_Text") ?? ""));
+        lines.push(
+            `    AddGoal_SecretTape unlimited_time classic_mode_goal secret_tape_id=${goals.tape} goal_text=${text} view_goals_text=${text}`,
+        );
+    }
+    // (the trick spot and the scripted goals: THUG2's gaps goal of one flag, got_1 - set by the career's copy of the
+    // level scripts where THPS3 calls Got_TrickSpot / Got_Scripted<n> (careerScripts), as THUG2's AP_Classic_Gaps_Got1
+    // sets its classic gap goals' flag)
+    for (const kind of goals.flags) {
+        const text = nsString(goalText(level.texts.get(FLAG_GOAL_TEXT[kind]) ?? ""));
+        lines.push(
+            `    GoalManager_CreateGoalName goal_type="${kind}" classic_mode_goal`,
+            `    GoalManager_AddGoal name=<goal_id> {`,
+            `        params={Goal_Gaps_GenericParams unlimited_time classic_mode_goal goal_text=${text} view_goals_text=${text} goal_flags=[got_1]}`,
+            `    }`,
         );
     }
     const c = level.competition;
@@ -389,15 +416,189 @@ export function goalsScript(level: CareerLevel, name: string): string {
     return lines.join("\n");
 }
 
-// The goal ids a goals script adds (GoalManager_CreateGoalName with classic_mode_goal: <level>_classic_goal_<type>).
-export function goalIds(level: CareerLevel, thug2Level: string): string[] {
-    const types = [...level.scores.map((s) => s.kind as string), ...(level.competition ? ["Competition"] : [])];
+// The goal ids a goals script adds (GoalManager_CreateGoalName with classic_mode_goal: <level>_classic_goal_<type>;
+// AddGoal_Skate's type is "Skate", AddGoal_SecretTape's "SecretTape" - goal_utilities.qb).
+export function goalIds(level: CareerLevel, thug2Level: string, goals: LevelGoals = NO_GOALS): string[] {
+    const types = [
+        ...level.scores.map((s) => s.kind as string),
+        ...(goals.skate !== null ? ["Skate"] : []),
+        ...(goals.tape !== null ? ["SecretTape"] : []),
+        ...goals.flags,
+        ...(level.competition ? ["Competition"] : []),
+    ];
     return types.map((t) => `${thug2Level}_classic_goal_${t}`);
 }
 
 export interface PortedLevel {
     level: string; // THUG2's level name (levels.json)
     loadScript: string; // THUG2's load script (Load_<x>)
+    goals?: LevelGoals; // what its career .qb adds (careerLevelQb; none: no career .qb)
+}
+
+// --- the career's own .qb per level (round CAREER3b) -----------------------------------------------------------------
+
+// The trick spot and the scripted goals: THPS3's goal numbers 4, 6-8 (goal_scripts.qb GOAL_TRICKSPOT,
+// GOAL_SCRIPTED1-3), completed by the level scripts' calls to Got_TrickSpot / Got_Scripted<n>.
+export type FlagGoal = "TrickSpot" | "Scripted1" | "Scripted2" | "Scripted3";
+export const FLAG_GOALS: readonly FlagGoal[] = ["TrickSpot", "Scripted1", "Scripted2", "Scripted3"];
+// (the trick spot's text: the street one - the custom skater's trickstyle, PICKUP_RULE)
+export const FLAG_GOAL_TEXT: Readonly<Record<FlagGoal, string>> = {
+    TrickSpot: "Goal_TrickspotStreet_Text",
+    Scripted1: "Goal_Scripted1_Text",
+    Scripted2: "Goal_Scripted2_Text",
+    Scripted3: "Goal_Scripted3_Text",
+};
+
+export interface LevelGoals {
+    skate: string[] | null; // the career's letter nodes, S K A T E
+    tape: string | null; // the career's tape node
+    flags: FlagGoal[];
+}
+export const NO_GOALS: LevelGoals = { skate: null, tape: null, flags: [] };
+
+// Which of a level's pick-ups the career uses. THPS3 picks them by skater (goal_scripts.qb SetUpSkaterDefaults: each
+// pro's SKATE_LINE1-3 / DECK_ICON1-3 / STAT_SET_A-D flags; CreateSkateLines2 creates the letter line of the set flag,
+// `Create prefix="TRG_Goal_Letter<A-C>"`; CreateSecretTape creates its one tape). The ported career runs with THUG2's
+// skaters, none of them THPS3's pros: the custom skater's set (`if ProfileEquals is_custom`) is the one - THPS3's own
+// rule for a skater who isn't one of its pros. (The goals script runs at load, before there's a skater to ask.)
+export interface PickupRule {
+    letterPrefix: string; // TRG_Goal_LetterC
+    tape: string; // TRG_Goal_Secret_Tape
+}
+
+export function readPickupRule(qbs: readonly qb.QbFile[]): PickupRule {
+    const g = new Globals(qbs);
+    const flags: string[] = [];
+    let depth = -1; // (>= 0: inside the is_custom branch)
+    for (const ws of g.script("SetUpSkaterDefaults")) {
+        const first = ws[0];
+        if (first?.k === "op" && first.v === "if") {
+            if (depth < 0 && isName(ws[1], "ProfileEquals") && isName(ws[2], "is_custom")) depth = 0;
+            else if (depth >= 0) depth++;
+        } else if (first?.k === "op" && first.v === "endif" && depth >= 0) {
+            depth--;
+        } else if (depth >= 0 && isName(first, "SetFlag")) {
+            const f = args(ws).get(qb.checksum("flag"));
+            if (f?.k === "name") flags.push(g.name(f.v));
+        }
+    }
+    let condition: string | null = null;
+    let letterPrefix: string | null = null;
+    for (const ws of g.script("CreateSkateLines2")) {
+        const first = ws[0];
+        if (first?.k === "op" && first.v === "if" && isName(ws[1], "GetFlag")) {
+            const f = args(ws).get(qb.checksum("flag"));
+            condition = f?.k === "name" ? g.name(f.v) : null;
+        } else if (first?.k === "op" && first.v === "endif") {
+            condition = null;
+        } else if (isName(first, "Create") && condition !== null && flags.includes(condition)) {
+            const p = args(ws).get(qb.checksum("prefix"));
+            if (p?.k === "str") letterPrefix = p.v;
+        }
+    }
+    let tape: string | null = null;
+    for (const ws of g.script("CreateSecretTape")) {
+        const n = isName(ws[0], "Create") ? args(ws).get(qb.checksum("name")) : undefined;
+        if (n?.k === "name") tape = g.name(n.v);
+    }
+    if (letterPrefix === null || tape === null)
+        throw new FormatError("goal_scripts.qb: the custom skater's letter line or the secret tape not read");
+    return { letterPrefix, tape };
+}
+
+// A career node's name: THPS3's with _Career (the level's own node of THPS3's name stays as free skate has it -
+// TP-69 keeps the pick-ups there without a model; PortedCareer_AddNodes refuses a name the level has).
+export function careerNodeName(thps3Name: string): string {
+    return `${thps3Name}_Career`;
+}
+
+// The models' folder in the overlay (models\<folder>\<model>\<model>.mdl).
+export const GOAL_MODELS_FOLDER = "THPS3_Goals";
+
+export function goalModelPath(model: string): string {
+    const stem = model.toLowerCase();
+    return `${GOAL_MODELS_FOLDER}\\${stem}\\${stem}.mdl`;
+}
+
+export interface CareerQb {
+    text: string; // NeverScript: the goals script, the career's nodes (and scripts)
+    goals: LevelGoals;
+    nodes: number; // career nodes written (0: no career_nodes array)
+    models: Set<string>; // THPS3's Data\Models names the nodes draw
+    report: string[];
+}
+
+// The career's .qb of a level: its goals script, `<level>_career_nodes` (the custom skater's letters and the tape -
+// PickupRule - as THPS3's nodes have them, with THPS3's own models, no trigger script: THUG2's goals make and pick
+// them up), and `extra` (the career's scripts).
+export function careerLevelQb(
+    level: CareerLevel,
+    thug2Level: string,
+    nodeArray: qb.QbValue | undefined,
+    names: ReadonlyMap<number, string>,
+    rule: PickupRule,
+    flagGoals: readonly FlagGoal[] = [],
+    extra = "",
+): CareerQb {
+    const report: string[] = [];
+    const goals: LevelGoals = { skate: null, tape: null, flags: [...flagGoals] };
+    const own = new Map<number, string>();
+    const key = (text: string): qb.Name => {
+        const v = qb.checksum(text);
+        own.set(v, text);
+        return new qb.Name(v);
+    };
+    const made: qb.Struct[] = [];
+    const models = new Set<string>();
+    const letters = new Map<string, qb.Struct>();
+    let tape: qb.Struct | null = null;
+    const prefix = rule.letterPrefix.toLowerCase();
+    for (const node of Array.isArray(nodeArray) ? nodeArray : []) {
+        if (!(node instanceof qb.Struct)) continue;
+        const n = node.get("Name");
+        const model = node.get("model");
+        if (!(n instanceof qb.Name) || typeof model !== "string") continue;
+        const name = names.get(n.value) ?? "";
+        const letter = /^letter_([skate])$/i.exec(model)?.[1]?.toUpperCase();
+        if (letter !== undefined && name.toLowerCase().startsWith(prefix)) letters.set(letter, node);
+        if (n.value === qb.checksum(rule.tape)) tape = node;
+    }
+    const careerNode = (node: qb.Struct): string => {
+        const thps3Name = names.get((node.get("Name") as qb.Name).value)!;
+        const model = node.get("model") as string;
+        const type = node.get("Type");
+        const name = careerNodeName(thps3Name);
+        models.add(model);
+        made.push(
+            new qb.Struct([
+                [key("Position"), node.get("Position")!],
+                [key("Angles"), node.get("Angles") ?? new qb.Vector("vector", [0.0, 0.0, 0.0])],
+                [key("Name"), key(name)],
+                [key("Class"), key("GameObject")],
+                ...(type instanceof qb.Name ? ([[key("Type"), key(names.get(type.value)!)]] as qb.Entry[]) : []),
+                [key("Model"), goalModelPath(model)],
+                [null, key("AbsentInNetGames")],
+            ]),
+        );
+        return name;
+    };
+    if (level.competition === null) {
+        if ([..."SKATE"].every((l) => letters.has(l))) {
+            goals.skate = [..."SKATE"].map((l) => careerNode(letters.get(l)!));
+        } else if (letters.size || level.texts.has("Goal_SKATE_Text")) {
+            report.push(`career: S-K-A-T-E left out - ${rule.letterPrefix}_* has ${letters.size} of the 5 letters`);
+        }
+        if (tape !== null) goals.tape = careerNode(tape);
+        else report.push(`career: the secret tape left out - no ${rule.tape} node`);
+    }
+    const lines = [goalsScript(level, `${thug2Level}_career_goals`, goals)];
+    if (made.length) {
+        lines.push(`${thug2Level}_career_nodes = [`);
+        for (const s of made) lines.push(`    ${qb.toNs(s, own, 1)}`);
+        lines.push("]", "");
+    }
+    if (extra) lines.push(extra);
+    return { text: lines.join("\n"), goals, nodes: made.length, models, report };
 }
 
 export type Unlock =
@@ -439,7 +640,12 @@ export function careerJson(career: Career, ported: ReadonlyMap<string, PortedLev
             load_script: p.loadScript,
             title: l.title,
             goals_script: `${p.level}_career_goals`,
-            goals: goalIds(l, p.level),
+            goals: goalIds(l, p.level, p.goals),
+            // (the career's own .qb: the goals script, its pick-up nodes and scripts - careerLevelQb)
+            ...(p.goals !== undefined ? { career_qb: `levels\\${p.level}\\${p.level}_career.qb` } : {}),
+            ...(p.goals?.skate || p.goals?.tape ? { career_nodes: `${p.level}_career_nodes` } : {}),
+            // (THPS3's StartRunScript starts a competition level's competition with the run: CompIntroSequence)
+            ...(l.competition !== null ? { start_goal: `${p.level}_classic_goal_Competition` } : {}),
             unlock,
             source: `scripts/goal_scripts.qb StartRunScript (CareerLevelIs ${l.levelNum})`,
         };
@@ -457,6 +663,8 @@ export function careerJson(career: Career, ported: ReadonlyMap<string, PortedLev
         id: "thps3",
         title: "THPS3 CAREER",
         game: "THPS3",
+        // (THPS3's career is classic's shape: two-minute runs with every goal of the level live - career-framework R3)
+        flow: "classic",
         points: { kind: "none" },
         levels,
         left_out: leftOut,
@@ -466,14 +674,19 @@ export function careerJson(career: Career, ported: ReadonlyMap<string, PortedLev
 // THPS3's career pieces this port doesn't carry yet (round CAREER3's record has the evidence).
 export const LEFT_OUT: readonly { what: string; reason: string; source: string }[] = [
     {
-        what: "S-K-A-T-E, secret tape, trick spot and the three scripted goals of each level",
-        reason: "their completion is in the level scripts' calls to THPS3's Got_TrickSpot / Got_Scripted1-3 / letter and tape pick-ups, which the shared (free-skate) level scripts leave out; they need the career's own level scripts and THPS3's pick-up models",
-        source: "scripts/goal_scripts.qb Got_TrickSpot, Got_Scripted1-3, GOAL_SKATE_Check2, Got_Secret_Tape2",
+        what: "stat points (sets A-D by skater)",
+        reason: "a stat point raises the skater's stats (AwardStatPoint), which are THUG2's save's; nothing of a ported career goes into THUG2's save",
+        source: "scripts/goal_scripts.qb SetUpSkaterDefaults, CreateTrickPoints2, Goal_STAT_POINT",
     },
     {
-        what: "stat points (sets A-D by skater) and deck icons",
-        reason: "THPS3's per-skater pick-up sets (SetUpSkaterDefaults) and its pick-up models are not ported",
-        source: "scripts/goal_scripts.qb SetUpSkaterDefaults, Goal_STAT_POINT, Goal_Deck_Icon",
+        what: "deck icons (DECK_ICON1-3)",
+        reason: "a deck unlock (GOAL_DECK, the skate shop's new deck), not a goal, and THUG2 has no deck unlock of the kind",
+        source: "scripts/goal_scripts.qb CreateDeckIcon, Goal_Deck_Icon",
+    },
+    {
+        what: "the pro skaters' own letter lines, trick spots and pick-up sets",
+        reason: "THPS3 picks them by its pro (SetUpSkaterDefaults, ProfileEquals trickstyle); THUG2's skaters aren't THPS3's pros - the custom skater's set and the street trick spot are used",
+        source: "scripts/goal_scripts.qb SetUpSkaterDefaults; StartRunScript (ProfileEquals trickstyle)",
     },
     {
         what: "pro videos, movies, secret levels and secret skaters (golds in every competition, 54 goals)",

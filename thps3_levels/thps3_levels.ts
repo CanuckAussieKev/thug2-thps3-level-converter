@@ -38,7 +38,7 @@ import {
 } from "thug2-level-converter-core/level_port/qb.ts";
 import * as scriptPort from "thug2-level-converter-core/level_port/script_port.ts";
 import * as staging from "thug2-level-converter-core/level_port/staging.ts";
-import type * as tex from "thug2-level-converter-core/level_port/tex.ts";
+import * as tex from "thug2-level-converter-core/level_port/tex.ts";
 import type * as thug2Col from "thug2-level-converter-core/level_port/thug2_col.ts";
 import * as thug2Scene from "thug2-level-converter-core/level_port/thug2_scene.ts";
 import { trisToStrip } from "thug2-level-converter-core/level_port/tri_strip.ts";
@@ -345,6 +345,45 @@ export function convertTextures(tdx: readonly thps3.TdxTexture[], mips = true): 
         });
     }
     return { version: 1, textures: out };
+}
+
+// A THPS3 pick-up model (Data\Models\<model>: the letters, the secret tape) as a THUG2 model of the career's nodes,
+// models\THPS3_Goals\<model>\<model>.mdl.xbx / .tex.xbx: the clump as one sector in its own space (movingSector, as
+// the LevelObjects' sectors), its textures; no collision (a pick-up is picked up by its radius, not touched).
+export function writeGoalModel(port: Port, model: string, out: string, mips: boolean): string {
+    const found = port.model(model);
+    if (found === null) throw new FormatError(`THPS3's DataModels\${model} not found`);
+    const [clump, tdx] = found;
+    const stem = model.toLowerCase();
+    const moved = movingSector(clump, `thps3_goal_${stem}`, 0);
+    if (moved === null) throw new FormatError(`THPS3's ${model} model has no geometry`);
+    const [sector, mats] = moved;
+    const textures = convertTextures(tdx, mips);
+    const known = new Set(textures.textures.map((t) => t.checksum));
+    const raw = mats.map(([, m]) => m);
+    const checksums = mats.map(([c]) => c);
+    const materials = raw.map((m, i) => toThug2Material(checksums[i]!, m, known));
+    const warnings: string[] = [];
+    const sceneIn = { sectors: sceneSectors([sector], raw, checksums, new Set()) };
+    const used = new Set(sceneIn.sectors.flatMap((s) => s.meshes.map((mesh) => mesh.material)));
+    const scene = geometry.convertScene(
+        sceneIn,
+        warnings,
+        materials.filter((m) => used.has(m.checksum)),
+    );
+    const dir = path.join(out, "models", thps3Career.GOAL_MODELS_FOLDER, stem);
+    fs.mkdirSync(dir, { recursive: true });
+    let data = thug2Scene.writeScene(scene);
+    thug2Scene.readScene(data, stem);
+    fs.writeFileSync(path.join(dir, `${stem}.mdl.xbx`), data);
+    tex.checkLoadable(textures, stem);
+    data = tex.writeTex(textures);
+    tex.readTex(data, stem);
+    fs.writeFileSync(path.join(dir, `${stem}.tex.xbx`), data);
+    return (
+        `career model ${thps3Career.goalModelPath(model)}: ${scene.sectors.length} sector(s), ` +
+        `${textures.textures.length} texture(s)${warnings.length ? `; ${[...new Set(warnings)].join("; ")}` : ""}`
+    );
 }
 
 // --- scene and collision -------------------------------------------------------------------------------------------
@@ -3004,7 +3043,9 @@ export function cmdConvert(args: Args): void {
     }
     // THPS3's career (thps3_career.ts): each career level's goals script in its .qb, the career in careers/thps3.json
     const career = thps3Career.readCareer(globalQbs);
+    const pickupRule = thps3Career.readPickupRule(globalQbs);
     const careerLevels = new Map<string, thps3Career.PortedLevel>();
+    const goalModels = new Set<string>();
     for (const folderName of wanted) {
         const row = table.get(folderName.toLowerCase());
         const folder = findFolder(levelsDir, folderName);
@@ -3103,10 +3144,7 @@ export function cmdConvert(args: Args): void {
             pc,
         );
         let text = nodeText;
-        // (the career's goals script: run only by the ported career's load_level - free skate and network games never
-        // call it)
         const careerLevel = career.levels.find((l) => l.loadScript.toLowerCase() === `load_${base}`.toLowerCase());
-        if (careerLevel !== undefined) text += `\n${thps3Career.goalsScript(careerLevel, `${name}_career_goals`)}`;
         const qbPath = path.join(levelDir, `${name}.qb`);
         const qbReport: string[] = [];
         writeLevelQb(args.ns, text, qbPath, scripts, port, tpNew, qbReport, pc.on("PC-THPS3-4"), pc.on("PC-THPS3-18"));
@@ -3296,9 +3334,33 @@ export function cmdConvert(args: Args): void {
         if (goals !== null) entry.goals_script = goals.goalsScript; // (TP-73)
         manifest.levels.push(entry);
         // (levels.json has no `load` for these: the load script is Load_<level>, ported_levels.loadOf)
-        if (careerLevel !== undefined)
-            careerLevels.set(careerLevel.loadScript.toLowerCase(), { level: name, loadScript: `Load_${name}` });
+        if (careerLevel !== undefined) {
+            // The career's own .qb (career-framework, CAREER4b): loaded only in the ported career, after the level's
+            // own - its goals script, pick-up nodes and scripts; free skate and network games never read it. (Without
+            // a Port - --no-scripts - THPS3's pick-up models can't be read: no pick-ups.)
+            const qbNames: Names = new Map();
+            for (const g of globalQbs) for (const [k, v] of g.names) qbNames.set(k, v);
+            for (const [k, v] of q.names) qbNames.set(k, v);
+            const c = thps3Career.careerLevelQb(
+                careerLevel,
+                name,
+                port !== null ? q.get("NodeArray") : undefined,
+                qbNames,
+                pickupRule,
+            );
+            common.nsCompile(args.ns, c.text, path.join(levelDir, `${name}_career.qb`));
+            for (const m of c.models) goalModels.add(m);
+            report.push(...c.report.map((l) => `  ${l}`));
+            careerLevels.set(careerLevel.loadScript.toLowerCase(), {
+                level: name,
+                loadScript: `Load_${name}`,
+                goals: c.goals,
+            });
+        }
     }
+    // THPS3's pick-up models the careers' nodes draw (models\THPS3_Goals\...)
+    if (port !== null)
+        for (const m of [...goalModels].sort(compareStr)) report.push(writeGoalModel(port, m, out, !args.noMips));
     if (careerLevels.size) {
         fs.mkdirSync(path.join(out, "careers"), { recursive: true });
         const json = thps3Career.careerJson(career, careerLevels);

@@ -149,7 +149,8 @@ export function careerScriptsNs(level: string, flags: readonly FlagGoal[]): stri
         "    got = 0",
         "    started = 0",
         "    waited = 0",
-        "    begin",
+        // (NeverScript's loop is `while { } repeat` - a `begin` is compiled as a name: no loop, its break outside one)
+        "    while {",
         "        GetNumberOfTrickOccurrences TrickText=<tricktext>",
         "        if (<Number_Of_Occurrences> > 0) {",
         "            got = 1",
@@ -166,7 +167,7 @@ export function careerScriptsNs(level: string, flags: readonly FlagGoal[]): stri
         "        }",
         "        waited = (<waited> + 1)",
         "        wait 1 gameframe",
-        "    repeat",
+        "    } repeat",
         "    if (<got> = 1) {",
         "        if NOT IsInBail {",
         "            Obj_SpawnScript <gapscript>",
@@ -183,7 +184,7 @@ export function gotCalls(scripts: ReadonlyMap<number, Uint8Array>): Map<FlagGoal
     const out = new Map<FlagGoal, number[]>();
     for (const [name, code] of scripts) {
         const used = new Set<number>();
-        for (const [, t, p] of qb.tokens(code)) if (t === 0x16) used.add(p.readUInt32LE(0));
+        for (const [, t, p] of qb.tokens(code, true)) if (t === 0x16) used.add(p.readUInt32LE(0));
         for (const [script, kind] of GOT_SCRIPTS) {
             if (!used.has(c(script))) continue;
             const list = out.get(kind) ?? [];
@@ -342,4 +343,150 @@ export function varHelperNames(sources: readonly scriptPort.Source[]): number[] 
         }
     }
     return [...keys].flatMap((k) => [c(`thps3_career_var_set_${k}`), c(`thps3_career_var_inc_${k}`)]);
+}
+
+// --- THPS3's peds with goals of their own (round CAREER3c) -------------------------------------------------------------
+
+// Some of THPS3's scripted goals complete only in a ped's own script (Canada's bully: AJC_Can_Script_Snowball_Bully sets
+// the exception handler AJC_Can_Script_Goal_Finished, which calls Got_Scripted1; Suburbia's TRG_Ped_ThinMan_Axe,
+// Airport's family - ajc / alf / cpf_scripts.qb). The free-skate port makes THPS3's peds THUG2's ped AI (thps3_levels.ts
+// pedestrian()), so those scripts never run there. The rule: in the career, a ped keeps its own THPS3 TriggerScript when
+// that script - through what it runs (calls, gotos, spawned scripts, exception handlers: any script it names), the
+// peds it creates and the peds it sends an exception to (their own scripts, which then run) - reaches a goal's Got_
+// script. Read over the career copy's translated scripts (what would run), not THPS3's.
+
+// The statements' commands that start another ped's script running: Create name=<ped> (the ped made, its
+// TriggerScript run) and SendException <ex> name=<ped> (the handler its script set runs).
+const STARTS_PED = new Set(["Create", "SendException"].map(c));
+
+// Per script: the scripts it names (any name that is a translated script) and the peds its Create / SendException
+// statements name.
+function scriptEdges(
+    scripts: ReadonlyMap<number, Uint8Array>,
+    peds: ReadonlyMap<number, number>,
+): Map<number, { scripts: Set<number>; peds: Set<number>; names: Set<number> }> {
+    const out = new Map<number, { scripts: Set<number>; peds: Set<number>; names: Set<number> }>();
+    for (const [name, code] of scripts) {
+        const e = { scripts: new Set<number>(), peds: new Set<number>(), names: new Set<number>() };
+        let line: number[] = [];
+        const flush = (): void => {
+            // (the command: the statement's first name - after an `if` / `not` it is the first name too)
+            if (line.length && STARTS_PED.has(line[0]!)) for (const v of line) if (peds.has(v)) e.peds.add(v);
+            line = [];
+        };
+        for (const [, t, p] of qb.tokens(code, true)) {
+            if (EOL.has(t)) {
+                flush();
+                continue;
+            }
+            if (t !== 0x16) continue;
+            const v = p.readUInt32LE(0);
+            line.push(v);
+            e.names.add(v);
+            if (scripts.has(v)) e.scripts.add(v);
+        }
+        flush();
+        out.set(name, e);
+    }
+    return out;
+}
+
+// The peds (THPS3 node names) whose own TriggerScript reaches a Got_ script (the rule above). `peds`: node name -> its
+// THPS3 TriggerScript; `scripts`: the translated scripts of a run with those scripts among the roots.
+export function goalPeds(scripts: ReadonlyMap<number, Uint8Array>, peds: ReadonlyMap<number, number>): number[] {
+    const edges = scriptEdges(scripts, peds);
+    const got = new Set([...GOT_SCRIPTS.keys()].map(c));
+    const reaches = new Map<number, boolean>();
+    const visit = (start: number): boolean => {
+        // (a breadth-first walk from the script: scripts named, peds started)
+        const seen = new Set<number>([start]);
+        const todo = [start];
+        while (todo.length) {
+            const s = todo.pop()!;
+            const e = edges.get(s);
+            if (e === undefined) continue;
+            for (const v of e.names) if (got.has(v)) return true;
+            const next = [...e.scripts, ...[...e.peds].map((p) => peds.get(p)!)];
+            for (const n of next) {
+                if (seen.has(n)) continue;
+                seen.add(n);
+                todo.push(n);
+            }
+        }
+        return false;
+    };
+    const out: number[] = [];
+    for (const [ped, script] of peds) {
+        let r = reaches.get(script);
+        if (r === undefined) {
+            r = visit(script);
+            reaches.set(script, r);
+        }
+        if (r) out.push(ped);
+    }
+    return out;
+}
+
+// The animations (their names' checksums) the scripts a ped runs play: every name after `Anim =` up to the
+// statement's next `key =` (a random choice lists several: `Anim = t2f Punch t2e push`). `roots`: the peds' scripts.
+export function pedAnims(scripts: ReadonlyMap<number, Uint8Array>, roots: readonly number[]): Set<number> {
+    const anim = c("Anim");
+    const out = new Set<number>();
+    const seen = new Set<number>();
+    const todo = [...roots];
+    while (todo.length) {
+        const s = todo.pop()!;
+        if (seen.has(s)) continue;
+        seen.add(s);
+        const code = scripts.get(s);
+        if (code === undefined) continue;
+        const toks = [...qb.tokens(code, true)];
+        for (let i = 0; i < toks.length; i++) {
+            const [, t, p] = toks[i]!;
+            if (t !== 0x16) continue;
+            const v = p.readUInt32LE(0);
+            if (scripts.has(v)) todo.push(v);
+            if (v !== anim || toks[i + 1]?.[1] !== 0x07) continue;
+            for (let k = i + 2; k < toks.length; k++) {
+                const [, tk, pk] = toks[k]!;
+                if (EOL.has(tk)) break;
+                if (tk !== 0x16) continue;
+                if (toks[k + 1]?.[1] === 0x07) break;
+                out.add(pk.readUInt32LE(0));
+            }
+        }
+    }
+    return out;
+}
+
+// The animation commands a career ped's own script keeps (core's script_port leaves them out of every level script -
+// LEFT_OUT: the free-skate peds are THUG2's ped AI, with THUG2's animations): run by THPS3's own people, whose sets'
+// animations the career loads under THPS3's names (Thps3Peds.careerSetScript).
+export const PED_ANIM_COMMANDS: readonly string[] = [
+    "Obj_PlayAnim",
+    "Obj_WaitAnimFinished",
+    "Obj_CycleAnim",
+    "Obj_SetAnimCycleMode",
+];
+
+// A statement naming an animation (`Anim = <name>`, every name of a random choice) the career's peds' sets haven't is
+// left out: THUG2 crashes playing an animation its object hasn't loaded (thps3_peds.ts, 0x00482BA0). `available`: the
+// sets' animations (Thps3Peds.setAnimNames).
+export function animRewrites(
+    available: ReadonlySet<number>,
+): Map<number, (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null> {
+    const anim = c("Anim");
+    const check = (toks: scriptPort.Tok[]): scriptPort.Tok[] | null => {
+        for (let i = 0; i < toks.length; i++) {
+            if (toks[i]!.name() !== anim || toks[i + 1]?.t !== 0x07) continue;
+            for (let k = i + 2; k < toks.length; k++) {
+                const t = toks[k]!;
+                if (t.t !== 0x16) continue;
+                if (toks[k + 1]?.t === 0x07) break;
+                if (!available.has(t.name()!)) return null;
+            }
+        }
+        return toks;
+    };
+    return new Map(["Obj_PlayAnim", "Obj_CycleAnim"].map((command) => [c(command), check]));
 }

@@ -433,6 +433,7 @@ export interface PortedLevel {
     level: string; // THUG2's level name (levels.json)
     loadScript: string; // THUG2's load script (Load_<x>)
     goals?: LevelGoals; // what its career .qb adds (careerLevelQb; none: no career .qb)
+    nodes?: number; // its career .qb's nodes (careerLevelQb; not given: the pick-ups decide)
 }
 
 // --- the career's own .qb per level (round CAREER3b) -----------------------------------------------------------------
@@ -546,6 +547,7 @@ export function careerLevelQb(
     rule: PickupRule,
     flagGoals: readonly FlagGoal[] = [],
     extra = "",
+    extraNodes: readonly string[] = [], // (more career nodes as NeverScript - round CAREER3c's peds)
 ): CareerQb {
     const report: string[] = [];
     const goals: LevelGoals = { skate: null, tape: null, flags: [...flagGoals] };
@@ -599,13 +601,14 @@ export function careerLevelQb(
         else report.push(`career: the secret tape left out - no ${rule.tape} node`);
     }
     const lines = [goalsScript(level, `${thug2Level}_career_goals`, goals)];
-    if (made.length) {
+    if (made.length || extraNodes.length) {
         lines.push(`${thug2Level}_career_nodes = [`);
         for (const s of made) lines.push(`    ${qb.toNs(s, own, 1)}`);
+        for (const s of extraNodes) lines.push(`    ${s}`);
         lines.push("]", "");
     }
     if (extra) lines.push(extra);
-    return { text: lines.join("\n"), goals, nodes: made.length, models, report };
+    return { text: lines.join("\n"), goals, nodes: made.length + extraNodes.length, models, report };
 }
 
 export type Unlock =
@@ -650,7 +653,9 @@ export function careerJson(career: Career, ported: ReadonlyMap<string, PortedLev
             goals: goalIds(l, p.level, p.goals),
             // (the career's own .qb: the goals script, its pick-up nodes and scripts - careerLevelQb)
             ...(p.goals !== undefined ? { career_qb: `levels\\${p.level}\\${p.level}_career.qb` } : {}),
-            ...(p.goals?.skate || p.goals?.tape ? { career_nodes: `${p.level}_career_nodes` } : {}),
+            ...((p.nodes ?? (p.goals?.skate || p.goals?.tape ? 1 : 0)) > 0
+                ? { career_nodes: `${p.level}_career_nodes` }
+                : {}),
             // (THPS3's StartRunScript starts a competition level's competition with the run: CompIntroSequence)
             ...(l.competition !== null ? { start_goal: `${p.level}_classic_goal_Competition` } : {}),
             unlock,

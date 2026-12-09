@@ -66,3 +66,62 @@ test("object variables as tags", () => {
     // (a counter stops at one more than the largest value tested: 5, and > 5 -> 6 -> top 7)
     assert.ok(ns.includes("value = 7"));
 });
+
+// (compiled statements: names 0x16 + checksum, `=` 0x07, end of line 0x01)
+const code = (...lines: string[][]): Buffer =>
+    Buffer.concat(
+        lines.flatMap((line) => [
+            ...line.map((w) => {
+                if (w === "=") return Buffer.from([0x07]);
+                const b = Buffer.alloc(5);
+                b[0] = 0x16;
+                b.writeUInt32LE(qb.checksum(w), 1);
+                return b;
+            }),
+            Buffer.from([0x01]),
+        ]),
+    );
+
+test("goal peds: a ped's own script reaching a Got_ script through handlers, calls and the peds it creates", () => {
+    // (Canada's bully: its script sets the handler that calls Got_Scripted1; a ped creating it; one only asking for it)
+    const scripts = new Map<number, Buffer>([
+        [qb.checksum("BullyScript"), code(["Obj_SetException", "Ex", "=", "EX_DUMP", "Scr", "=", "Finished"])],
+        [qb.checksum("Finished"), code(["Got_Scripted1"])],
+        [qb.checksum("MakerScript"), code(["Create", "Name", "=", "Bully"])],
+        [qb.checksum("AskerScript"), code(["IsAlive", "Name", "=", "Bully"])],
+        [qb.checksum("WalkerScript"), code(["Obj_FollowPathLinked"])],
+    ]);
+    const peds = new Map(
+        [
+            ["Bully", "BullyScript"],
+            ["Maker", "MakerScript"],
+            ["Asker", "AskerScript"],
+            ["Walker", "WalkerScript"],
+        ].map(([p, s]) => [qb.checksum(p!), qb.checksum(s!)]),
+    );
+    assert.deepEqual(cs.goalPeds(scripts, peds).sort(), [qb.checksum("Bully"), qb.checksum("Maker")].sort());
+});
+
+test("ped animations: every name after Anim = up to the next key, through the scripts run", () => {
+    const scripts = new Map<number, Buffer>([
+        [qb.checksum("A"), code(["Obj_CycleAnim", "Anim", "=", "StuckPull", "NumCycles", "=", "x"], ["B"])],
+        [qb.checksum("B"), code(["Obj_PlayAnim", "Anim", "=", "Punch", "push"])],
+    ]);
+    assert.deepEqual(
+        [...cs.pedAnims(scripts, [qb.checksum("A")])].sort(),
+        ["StuckPull", "Punch", "push"].map(qb.checksum).sort(),
+    );
+});
+
+test("an animation the peds' sets haven't leaves its statement out", () => {
+    const rw = cs.animRewrites(new Set([qb.checksum("Cower")]));
+    const play = rw.get(qb.checksum("Obj_PlayAnim"))!;
+    assert.ok(play([word("Obj_PlayAnim"), word("Anim"), eq(), word("Cower")]) !== null);
+    assert.equal(play([word("Obj_PlayAnim"), word("Anim"), eq(), word("Idle1")]), null);
+});
+
+test("the gap trick watch loops (NeverScript's while: a `begin` would be a name)", () => {
+    const ns = cs.careerScriptsNs("foun", []);
+    assert.ok(ns.includes("    while {"));
+    assert.ok(!/^\s*begin\s*$/m.test(ns));
+});

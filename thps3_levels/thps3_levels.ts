@@ -1122,6 +1122,12 @@ export class Port {
     careerReport = "";
     careerProvided: number[] = []; // (the counters' scripts every career copy may call - careerScripts.varHelperNames)
     careerVarsNs = ""; // (the level's counters' scripts - careerScripts.CareerVars)
+    // (round CAREER3c: the peds that keep their own THPS3 scripts in the career - careerScripts.goalPeds - with the
+    // animations those scripts play; careerPedNodes: their career copies as NeverScript, careerPedReport a line)
+    careerPeds: { name: number; script: number; anims: Set<number> }[] = [];
+    careerPedNodes: string[] = [];
+    careerPedAnims = "";
+    careerPedReport = "";
     private readonly models = new Map<string, Model | null>();
     readonly assets: pedsCars.Thug2Assets;
     // THPS3's own people (thps3_peds.ts); null: THUG2's people on THPS3's peds' places, as before (--thug2-peds)
@@ -1771,36 +1777,155 @@ export function portScripts(
     port.careerGlobals = "";
     port.careerReport = "";
     port.careerVarsNs = "";
+    port.careerPeds = [];
+    port.careerPedReport = "";
     if (port.careerLevel !== null) {
+        const careerLevel = port.careerLevel;
         const careerNames = new Map(names);
         const vars = new careerScripts.CareerVars((v) => careerNames.get(v) ?? `#${hex8(v)}`);
-        const careerTr = new scriptPort.Translator(
-            [...port.careerSources, port.careerLevel],
-            port.thug2,
-            (label) => allowed.has(label),
-            nodeNames,
-            allNames,
-            careerNames,
-            {
-                provided: [...provided, ...careerScripts.CAREER_PROVIDED, ...port.careerProvided],
-                proximInside: true,
-                undrawn,
-                collisionOnly,
-                rewrites: careerScripts.careerRewrites(
-                    level,
-                    port.careerGoals,
-                    new Map([...ROTATION_REWRITES, ...vars.rewrites()]),
-                ),
-                shownPrefixes: shown,
-            },
-        );
+        const translator = (
+            names: Names,
+            v: careerScripts.CareerVars,
+            ped: ReadonlySet<number> | null = null,
+        ): scriptPort.Translator =>
+            new scriptPort.Translator(
+                [...port.careerSources, careerLevel],
+                port.thug2,
+                (label) => allowed.has(label),
+                nodeNames,
+                allNames,
+                names,
+                {
+                    provided: [...provided, ...careerScripts.CAREER_PROVIDED, ...port.careerProvided],
+                    proximInside: true,
+                    undrawn,
+                    collisionOnly,
+                    rewrites: careerScripts.careerRewrites(
+                        level,
+                        port.careerGoals,
+                        new Map([
+                            ...ROTATION_REWRITES,
+                            ...v.rewrites(),
+                            ...(ped !== null ? careerScripts.animRewrites(ped) : []),
+                        ]),
+                    ),
+                    shownPrefixes: shown,
+                    // (the peds' own scripts: THPS3's animation commands kept - careerScripts.PED_ANIM_COMMANDS)
+                    ...(ped !== null ? { keptIn: careerScripts.PED_ANIM_COMMANDS } : {}),
+                },
+            );
+        const careerTr = translator(careerNames, vars);
         const careerOut = careerTr.run(roots);
+        // (round CAREER3c: THPS3's peds whose own scripts reach a goal's Got_ script keep them in the career -
+        // careerScripts.goalPeds. Their scripts are translated apart, as run by a ped (scriptPort.PED), keeping THPS3's
+        // animation commands that name an animation of THPS3's people's sets; a first run with every converted ped's
+        // THPS3 TriggerScript finds them, the second translates theirs)
+        const pedScripts = new Map<number, number>();
+        const pedSets = new Map<number, string>(); // ped -> its THPS3 animation set (THPS3's own people only)
+        for (const n of array) {
+            if (!(n instanceof Struct) || !(n.get("Name") instanceof Name) || !nodeNames.has(nameOf(n))) continue;
+            const s = n.get("TriggerScript");
+            if (nodes.classOf(n, names) !== "pedestrian" || !(s instanceof Name)) continue;
+            pedScripts.set(nameOf(n), s.value);
+            const model = n.get("model") ?? n.get("Model");
+            const own = typeof model === "string" && port.peds ? port.peds.resolve(model) : null;
+            if (own !== null) pedSets.set(nameOf(n), own.set);
+        }
+        const animsOf = (sets: Iterable<string>): Set<number> =>
+            new Set([...new Set(sets)].flatMap((set) => [...(port.peds?.setAnimNames(set) ?? [])]));
+        const pedRoot = (s: number): [number, scriptPort.Context] => [s, scriptPort.PED];
+        const probe = translator(new Map(names), new careerScripts.CareerVars(() => ""), animsOf(pedSets.values())).run(
+            [...pedScripts.values()].map(pedRoot),
+        );
+        const goalPeds = careerScripts.goalPeds(probe, pedScripts);
+        const pedTr = translator(
+            careerNames,
+            vars,
+            animsOf(goalPeds.flatMap((p) => (pedSets.has(p) ? [pedSets.get(p)!] : []))),
+        );
+        const pedOut = pedTr.run(goalPeds.map((p) => pedRoot(pedScripts.get(p)!)));
+        let pedConflicts = 0;
+        for (const [k, code] of pedOut) {
+            const there = careerOut.get(k);
+            if (there !== undefined && !there.equals(code)) pedConflicts += 1;
+            else careerOut.set(k, code);
+        }
+        port.careerPeds = goalPeds.map((p) => ({
+            name: p,
+            script: pedScripts.get(p)!,
+            anims: careerScripts.pedAnims(careerOut, [pedScripts.get(p)!]),
+        }));
+        // Their career copies (the career's .qb's node array - PortedCareer_AddNodes, career-framework R7: a node of a
+        // level node's name replaces it): the level's ped node with THPS3's TriggerScript in place of THUG2's ped AI and
+        // THPS3's links (by name), and each set's animations under THPS3's names those scripts play
+        // (Thps3Peds.careerSetScript, in place of the level's animload_ script of the set).
+        port.careerPedNodes = [];
+        port.careerPedAnims = "";
+        const thps3ByName = new Map<number, Struct>();
+        for (const n of array) if (n instanceof Struct && n.get("Name") instanceof Name) thps3ByName.set(nameOf(n), n);
+        const convertedByName = new Map<number, Struct>();
+        for (const n of converted) if (n.get("Name") instanceof Name) convertedByName.set(nameOf(n), n);
+        const setAnims = new Map<string, Set<number>>();
+        const pedLines: string[] = [];
+        for (const p of port.careerPeds) {
+            const node = convertedByName.get(p.name);
+            const thps3Node = thps3ByName.get(p.name)!;
+            const text = qb.nameText(p.name, names);
+            if (node === undefined || node.get("Class") === undefined) {
+                pedLines.push(`${text}: not converted`);
+                continue;
+            }
+            const model = thps3Node.get("model") ?? thps3Node.get("Model");
+            const own = typeof model === "string" && port.peds ? port.peds.resolve(model) : null;
+            if (own === null) {
+                pedLines.push(
+                    `${text}: not THPS3's own person (THUG2's stand-in can't play THPS3's animations) - left out`,
+                );
+                continue;
+            }
+            const set = setAnims.get(own.set) ?? new Set<number>();
+            for (const a of p.anims) set.add(a);
+            setAnims.set(own.set, set);
+            const links = thps3Node.get("Links");
+            const linked = Array.isArray(links)
+                ? links.flatMap((v) => {
+                      const to = typeof v === "number" ? array[v] : undefined;
+                      return to instanceof Struct && to.get("Name") instanceof Name && nodeNames.has(nameOf(to))
+                          ? [to.get("Name") as Name]
+                          : [];
+                  })
+                : [];
+            const entries: qb.Entry[] = node.entries.filter(
+                ([k]) => k === null || (k.value !== qb.checksum("TriggerScript") && k.value !== qb.checksum("Links")),
+            );
+            entries.push([key(names, "TriggerScript"), new Name(p.script)]);
+            if (linked.length) entries.push([key(names, "Links"), linked]);
+            port.careerPedNodes.push(qb.toNs(new Struct(entries), names, 1));
+            pedLines.push(`${text}: ${qb.nameText(p.script, names)}`);
+        }
+        const anims: string[] = [];
+        for (const [set, wanted] of [...setAnims].sort((a, b) => compareStr(a[0], b[0]))) {
+            const [, script, added, missing] = port.peds!.careerSetScript(set, wanted);
+            port.careerPedAnims += script;
+            anims.push(
+                `${set} +${added.length}` +
+                    (missing.length
+                        ? ` (not THPS3 animations of the set: ${missing.map((m) => qb.nameText(m, names)).join(", ")})`
+                        : ""),
+            );
+        }
+        port.careerPedReport =
+            `career peds (their own THPS3 scripts reach a goal): ${pedLines.join(", ") || "none"}` +
+            (pedConflicts ? `; ${pedConflicts} scripts run by the skater too (theirs kept)` : "") +
+            (anims.length ? `; animations: ${anims.join(", ")}` : "");
         // (TPN-THPS3's replacements of ours: kept - THUGPRO's version stays the level's)
         for (const [k, code] of careerOut)
             if (!extra.replacing.has(k) && !out.get(k)?.equals(code)) port.careerScripts.set(k, code);
         port.careerGlobals = careerTr.globalsNs();
         port.careerVarsNs = vars.helpersNs();
-        const careerLeft = [...careerTr.leftOut].sort((a, b) => b[1] - a[1] || compareStr(a[0], b[0]));
+        const leftOut = new Map(careerTr.leftOut);
+        for (const [k, v] of pedTr.leftOut) leftOut.set(k, (leftOut.get(k) ?? 0) + v);
+        const careerLeft = [...leftOut].sort((a, b) => b[1] - a[1] || compareStr(a[0], b[0]));
         port.careerReport =
             `career copy: ${port.careerScripts.size} scripts the career's .qb replaces or adds (left out: ` +
             `${careerLeft.map(([k, v]) => `${k} x${v}`).join(", ")})`;
@@ -3432,8 +3557,12 @@ export function cmdConvert(args: Args): void {
                 pickupRule,
                 flags,
                 port !== null && careerLevel.competition === null
-                    ? careerScripts.careerScriptsNs(name, flags) + port.careerVarsNs + port.careerGlobals
+                    ? careerScripts.careerScriptsNs(name, flags) +
+                          port.careerVarsNs +
+                          port.careerGlobals +
+                          port.careerPedAnims
                     : "",
+                port !== null && careerLevel.competition === null ? port.careerPedNodes : [],
             );
             const careerPath = path.join(levelDir, `${name}_career.qb`);
             common.nsCompile(args.ns, c.text, careerPath);
@@ -3448,6 +3577,7 @@ export function cmdConvert(args: Args): void {
             }
             if (port !== null && careerLevel.competition === null) {
                 const calls = careerScripts.gotCalls(ownScripts);
+                if (port.careerPedReport) c.report.push(port.careerPedReport);
                 c.report.push(
                     `${port.careerReport}; goals' calls: ${flags
                         .map(
@@ -3468,6 +3598,7 @@ export function cmdConvert(args: Args): void {
                 level: name,
                 loadScript: `Load_${name}`,
                 goals: c.goals,
+                nodes: c.nodes,
             });
         }
     }

@@ -125,3 +125,25 @@ test("the gap trick watch loops (NeverScript's while: a `begin` would be a name)
     assert.ok(ns.includes("    while {"));
     assert.ok(!/^\s*begin\s*$/m.test(ns));
 });
+
+test("link gaps: a statement ending a gap without a GapID", () => {
+    const name = (text: string): Buffer => Buffer.concat([Buffer.from([0x16]), u32(qb.checksum(text))]);
+    const u32 = (v: number): Buffer => {
+        const b = Buffer.alloc(4);
+        b.writeUInt32LE(v >>> 0, 0);
+        return b;
+    };
+    const nl = Buffer.from([0x01]);
+    const end = Buffer.from([0x00]);
+    const byLink = Buffer.concat([nl, name("EndGap"), name("Text"), nl, end]);
+    const byId = Buffer.concat([nl, name("EndGap"), name("GapID"), name("OverPipe01"), nl, name("EndGap"), nl, end]);
+    const started = Buffer.concat([nl, name("StartGap"), nl, end]);
+    const ends = cs.linkGapEnds(
+        new Map([
+            [1, byLink],
+            [2, byId],
+            [3, started],
+        ]),
+    );
+    assert.deepEqual([...ends].sort(), [1, 2]);
+});

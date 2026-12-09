@@ -1123,11 +1123,14 @@ export class Port {
     careerProvided: number[] = []; // (the counters' scripts every career copy may call - careerScripts.varHelperNames)
     careerVarsNs = ""; // (the level's counters' scripts - careerScripts.CareerVars)
     // (round CAREER3c: the peds that keep their own THPS3 scripts in the career - careerScripts.goalPeds - with the
-    // animations those scripts play; careerPedNodes: their career copies as NeverScript, careerPedReport a line)
+    // animations those scripts play; careerPedNodes: their career copies as NeverScript, careerPedReport a line;
+    // round CAREER3d: careerGapNodes, the link gaps' start nodes' copies, careerGapReport)
     careerPeds: { name: number; script: number; anims: Set<number> }[] = [];
     careerPedNodes: string[] = [];
+    careerGapNodes: string[] = [];
     careerPedAnims = "";
     careerPedReport = "";
+    careerGapReport = "";
     private readonly models = new Map<string, Model | null>();
     readonly assets: pedsCars.Thug2Assets;
     // THPS3's own people (thps3_peds.ts); null: THUG2's people on THPS3's peds' places, as before (--thug2-peds)
@@ -1779,6 +1782,8 @@ export function portScripts(
     port.careerVarsNs = "";
     port.careerPeds = [];
     port.careerPedReport = "";
+    port.careerGapReport = "";
+    port.careerGapNodes = [];
     if (port.careerLevel !== null) {
         const careerLevel = port.careerLevel;
         const careerNames = new Map(names);
@@ -1914,6 +1919,34 @@ export function portScripts(
                         : ""),
             );
         }
+        // (round CAREER3d: the gaps that end by their start node's link - careerScripts.linkGapEnds. The level's sector
+        // nodes lose THPS3's Links (convertNodeArray), so such a gap never ends: Foundry's trick spot - TC's rail - and
+        // the other link gaps' points. The career copies the start nodes - the converted node with THPS3's links, by
+        // name; PortedCareer_AddNodes, career-framework R7, puts it in place of the level's)
+        const gapEnds = careerScripts.linkGapEnds(new Map([...out, ...careerOut]));
+        const gapLines: string[] = [];
+        port.careerGapNodes = [];
+        for (const n of array) {
+            if (!(n instanceof Struct) || !(n.get("Name") instanceof Name)) continue;
+            const node = convertedByName.get(nameOf(n));
+            const links = n.get("Links");
+            if (node === undefined || node.get("Links") !== undefined || !Array.isArray(links)) continue;
+            if (nodes.classOf(node, names) !== "levelgeometry") continue;
+            const linked = links.flatMap((v) => {
+                const to = typeof v === "number" ? array[v] : undefined;
+                return to instanceof Struct && to.get("Name") instanceof Name && nodeNames.has(nameOf(to)) ? [to] : [];
+            });
+            const ends = linked.some((to) => {
+                const script = convertedByName.get(nameOf(to))?.get("TriggerScript");
+                return script instanceof Name && gapEnds.has(script.value);
+            });
+            if (!ends) continue;
+            const entries: qb.Entry[] = node.entries.filter(([k]) => k === null || k.value !== qb.checksum("Links"));
+            entries.push([key(names, "Links"), linked.map((to) => to.get("Name") as Name)]);
+            port.careerGapNodes.push(qb.toNs(new Struct(entries), names, 1));
+            gapLines.push(qb.nameText(nameOf(n), names));
+        }
+        port.careerGapReport = `career gap starts (their links end a gap): ${gapLines.length}`;
         port.careerPedReport =
             `career peds (their own THPS3 scripts reach a goal): ${pedLines.join(", ") || "none"}` +
             (pedConflicts ? `; ${pedConflicts} scripts run by the skater too (theirs kept)` : "") +
@@ -3562,7 +3595,9 @@ export function cmdConvert(args: Args): void {
                           port.careerGlobals +
                           port.careerPedAnims
                     : "",
-                port !== null && careerLevel.competition === null ? port.careerPedNodes : [],
+                port === null
+                    ? []
+                    : [...(careerLevel.competition === null ? port.careerPedNodes : []), ...port.careerGapNodes],
             );
             const careerPath = path.join(levelDir, `${name}_career.qb`);
             common.nsCompile(args.ns, c.text, careerPath);
@@ -3575,6 +3610,7 @@ export function cmdConvert(args: Args): void {
                     scriptNamesAll.set(qb.checksum(t), t);
                 fs.writeFileSync(careerPath, scriptPort.appendScripts(read(careerPath), ownScripts, scriptNamesAll));
             }
+            if (port?.careerGapReport) c.report.push(port.careerGapReport);
             if (port !== null && careerLevel.competition === null) {
                 const calls = careerScripts.gotCalls(ownScripts);
                 if (port.careerPedReport) c.report.push(port.careerPedReport);

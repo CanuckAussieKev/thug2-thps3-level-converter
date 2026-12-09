@@ -178,6 +178,28 @@ export function careerScriptsNs(level: string, flags: readonly FlagGoal[]): stri
     return `${lines.join("\n")}\n`;
 }
 
+// The scripts that end a gap by its start node's link: a statement calling EndGap without a GapID. THUG2's EndGap
+// without one (RiderGapTracker::end_gap 0x00512770) ends only a gap started at a node that LINKS to the script's node,
+// as THPS3's does (Foundry's TC's rail: TRGP_Gap_TrickSpot_Rail01 StartRailGap, Links=[Rail02], whose EndGap's
+// gapscript is the trick spot's).
+export function linkGapEnds(scripts: ReadonlyMap<number, Uint8Array>): Set<number> {
+    const out = new Set<number>();
+    for (const [name, code] of scripts) {
+        let line: number[] = [];
+        const ends = (): boolean => line.includes(c("EndGap")) && !line.includes(c("GapID"));
+        for (const [, t, p] of qb.tokens(code, true)) {
+            if (t === 0x01 || t === 0x02 || t === 0x00) {
+                if (ends()) out.add(name);
+                line = [];
+            } else if (t === 0x16) {
+                line.push(p.readUInt32LE(0));
+            }
+        }
+        if (ends()) out.add(name);
+    }
+    return out;
+}
+
 // Which Got_ scripts the career copy of a level's scripts calls (a goal whose Got_ script no kept statement calls
 // can't be completed - the record's per-goal list).
 export function gotCalls(scripts: ReadonlyMap<number, Uint8Array>): Map<FlagGoal, number[]> {

@@ -749,30 +749,41 @@ export class Thps3Peds {
         return out;
     }
 
-    // The set's load script for the career (round CAREER3c): setScript's, and THPS3's own animations of the set under
-    // THPS3's own names that the career's peds' own scripts play (`anims`: their names' checksums - Obj_PlayAnim
-    // Anim=BullyStruggle; the set's script in THPS3, animload_<set>, loads them so). The career's .qb defines it in
-    // place of the level's (loaded before load_level_anims runs). [script name, NeverScript, the names added, the
-    // checksums the set hasn't]
-    careerSetScript(set: string, anims: ReadonlySet<number>): [string, string, string[], number[]] {
+    // The set's load script for the career (round CAREER3c): setScript's, and the animations the career's peds' own
+    // scripts play under THPS3's names (`anims`: their names' checksums - Obj_PlayAnim Anim=BullyStruggle): the set's
+    // own of that name (THPS3's animload_<set> loads them so), else the set's idle - a script shared by peds of both
+    // sets (Airport's family: CPF_Ped_Family, Mom's branch and Dad's) names animations of the other set, and THUG2
+    // crashes playing one its set hasn't (0x00482BA0), where THPS3 plays nothing. The career's .qb defines it in place
+    // of the level's (loaded before load_level_anims runs). [script name, NeverScript, the set's own added, those as
+    // its idle]
+    careerSetScript(
+        set: string,
+        anims: ReadonlySet<number>,
+        names: ReadonlyMap<number, string> = new Map(),
+    ): [string, string, string[], number[]] {
         const [name, text] = this.setScript(set);
         const loaded = new Set(this.setAnims(set).map(([d]) => d));
         const added: string[] = [];
         const found = new Set<number>();
         const lines: string[] = [];
-        for (const [desc] of this.anims.loads.get(set) ?? []) {
-            const d = checksum(desc);
-            if (!anims.has(d) || found.has(d)) continue;
-            found.add(d);
-            if (loaded.has(d)) continue;
-            const file = this.animFile(set, desc);
-            if (file === null) continue;
+        const load = (file: string, desc: string): void => {
             const ours = `anims\\${ANIMS}\\${file}`;
             this.animFiles.set(ours.toLowerCase(), [set, file, ours]);
             lines.push(`    LoadAnim name="${ours.replaceAll("\\", "\\\\")}" descChecksum=${desc}`);
+        };
+        for (const [desc] of this.anims.loads.get(set) ?? []) {
+            const d = checksum(desc);
+            if (!anims.has(d) || found.has(d)) continue;
+            const file = this.animFile(set, desc);
+            if (file === null) continue;
+            found.add(d);
+            if (loaded.has(d)) continue;
+            load(file, desc);
             added.push(desc);
         }
-        const missing = [...anims].filter((d) => !found.has(d)).sort((a, b) => a - b);
+        const idle = this.animFile(set, SETS[set]!.idle)!;
+        const missing = [...anims].filter((d) => !found.has(d) && !loaded.has(d)).sort((a, b) => a - b);
+        for (const d of missing) load(idle, qb.nameText(d, names));
         // (before the script's last line: SetReferenceChecksum 0)
         const end = "    SetReferenceChecksum 0\n";
         const at = text.lastIndexOf(end);

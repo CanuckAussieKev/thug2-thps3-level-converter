@@ -1905,12 +1905,12 @@ export function portScripts(
         }
         const anims: string[] = [];
         for (const [set, wanted] of [...setAnims].sort((a, b) => compareStr(a[0], b[0]))) {
-            const [, script, added, missing] = port.peds!.careerSetScript(set, wanted);
+            const [, script, added, missing] = port.peds!.careerSetScript(set, wanted, names);
             port.careerPedAnims += script;
             anims.push(
                 `${set} +${added.length}` +
                     (missing.length
-                        ? ` (not THPS3 animations of the set: ${missing.map((m) => qb.nameText(m, names)).join(", ")})`
+                        ? `; as its idle (not the set's): ${missing.map((m) => qb.nameText(m, names)).join(", ")})`
                         : ""),
             );
         }

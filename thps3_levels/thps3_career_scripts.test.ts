@@ -230,3 +230,9 @@ test('cut scene cameras: Name="Cam_x" as a name, the camera recorded', () => {
     assert.equal(out.at(-1)!.name(), qb.checksum("Cam_Soaker_Crane"));
     assert.deepEqual([...cameras], ["Cam_Soaker_Crane"]);
 });
+
+test("the made NeverScript says not as ! (NOT would be a name - a call of a script NOT)", () => {
+    const text = cs.careerScriptsNs("foun", ["TrickSpot", "Scripted1"]);
+    assert.doesNotMatch(text, /\bNOT\b/);
+    assert.match(text, /if ! IsInBail/);
+});

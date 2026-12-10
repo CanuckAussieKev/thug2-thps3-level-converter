@@ -7,8 +7,12 @@
 //   u32 kind (0: a camera frame, 1: an event - a script's name, 56 bytes of text, e.g. Foundry's "TestCameraScript"),
 //   f32 time (seconds), f32 x3 position, f32 x3 the point it looks at, f32 x3 its up (unit, square to the look),
 //   f32 (0.043 mostly - not used here), 3 zeros, a zero.
-// The positions are in the node array's space (THPS3's Position: z negated in THUG2's world - Foundry's Cam_Goals turns
-// round TRG_Restart_2P's x, -4060.67), so x, y, -z is THUG2's.
+// The positions are in the level geometry's space - the .bsp's, which the converter keeps as THUG2's world - not the
+// node array's (THPS3's Position, whose z the game negates): Canada's tape camera looks at (5777, 491, 7363), its
+// TRG_Goal_Secret_Tape's Position is (5777, 504, -7354). Across the nine camera levels a frame's target lies nearer a
+// node with the nodes' z negated (as the world) for 32,938 of 35,843 frames, and Canada's and LA's positions fall
+// outside their geometry with z negated (round C3FIX: round C3RUN negated it - Canada's intro looked at the level
+// from outside). So x, y, z is THUG2's as they are.
 //
 // THUG2's camera .ska (one bone; flags as THUG2's own level cameras, e.g. CA's Cam_Score.ska: 0x1E410100 - float keys,
 // 16-byte keys, i16 key counts): u32 version 1, u32 flags, f32 duration, u32 bones (1), u32 rotation keys,
@@ -96,7 +100,7 @@ function unit(v: Vec, what: string): Vec {
     if (!(n > 1e-6)) throw new FormatError(`${what}: a zero vector`);
     return [v[0] / n, v[1] / n, v[2] / n];
 }
-const thug2 = (v: readonly number[]): Vec => [v[0]!, v[1]!, -v[2]!];
+const vec = (v: readonly number[]): Vec => [v[0]!, v[1]!, v[2]!];
 
 // A frame's camera in THUG2's world: its position and the quaternion (x, y, z, w) whose rotation matrix's rows are
 // right, up and at (at = the look reversed).
@@ -104,10 +108,10 @@ export function cameraPose(
     frame: CameraFrame,
     what = "camera",
 ): { position: Vec; quat: [number, number, number, number] } {
-    const position = thug2(frame.position);
-    const forward = unit(sub(thug2(frame.target), position), what);
+    const position = vec(frame.position);
+    const forward = unit(sub(vec(frame.target), position), what);
     const at: Vec = [-forward[0], -forward[1], -forward[2]];
-    const right = unit(cross(thug2(frame.up), at), what);
+    const right = unit(cross(vec(frame.up), at), what);
     const up = cross(at, right);
     // (rows right, up, at: m[r][c])
     const m = [right, up, at];

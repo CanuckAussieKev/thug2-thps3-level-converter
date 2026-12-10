@@ -23,14 +23,14 @@ const FRAME: CameraFrame = {
     up: [0.13206, 0.98837, -0.0762],
 };
 
-test("a frame's camera: THPS3's look and up, z negated (THUG2's world)", () => {
+test("a frame's camera: THPS3's look and up as they are (the .bsp's space is THUG2's world)", () => {
     const pose = cameraPose(FRAME);
-    assert.ok(close(pose.position, [-4916.168, -60.0006, -1394.4395]));
-    const d = [675.5025, -120.0001, -390.0008];
+    assert.ok(close(pose.position, [-4916.168, -60.0006, 1394.4395]));
+    const d = [675.5025, -120.0001, -390.0008]; // (target - position)
     const n = Math.hypot(...d);
     const { forward, up } = looks(pose.quat);
-    assert.ok(close(forward, [d[0]! / n, d[1]! / n, -d[2]! / n]), `forward ${forward}`);
-    assert.ok(Math.abs(up[1]! - 0.98837) < 1e-3 && up[2]! > 0, `up ${up}`);
+    assert.ok(close(forward, [d[0]! / n, d[1]! / n, d[2]! / n]), `forward ${forward}`);
+    assert.ok(Math.abs(up[1]! - 0.98837) < 1e-3 && up[2]! < 0, `up ${up}`);
     assert.ok(Math.abs(Math.hypot(...pose.quat) - 1) < 1e-9);
 });
 
@@ -83,10 +83,10 @@ test("the cameras of a .bsp: frames in order, events left out; THUG2's .ska of t
     );
     assert.deepEqual([ska.readInt16LE(28), ska.readInt16LE(30)], [2, 2]);
     assert.equal(ska.length, 32 + 4 * 16);
-    // (the second key: frame 1; its translation z negated)
+    // (the second key: frame 1; its translation as THPS3's)
     assert.equal(ska.readUInt16LE(32 + 16) & 0x7fff, 1);
     assert.equal(ska.readUInt16LE(32 + 32 + 16), 1);
-    assert.ok(Math.abs(ska.readFloatLE(32 + 32 + 16 + 12) + 1397.7) < 1e-3);
+    assert.ok(Math.abs(ska.readFloatLE(32 + 32 + 16 + 12) - 1397.7) < 1e-3);
     // (a world without the chunk: no cameras)
     const bare = Buffer.alloc(12);
     bare.writeUInt32LE(0x0b, 0);

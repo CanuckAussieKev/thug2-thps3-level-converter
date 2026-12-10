@@ -957,8 +957,14 @@ export function shownPrefixes(pc: PortChanges, base: string): readonly string[] 
 
 // PC-THPS3-16: what an `if` in a start script is in offline free skate (null: unknown, both branches followed). Free
 // skate is neither career, nor a goal, nor a multiplayer / network / split-screen game: those conditions are false
-// (their `not` true). Anything else - a flag, a second condition (and / or) - is not decided here.
-export function startCondition(cond: readonly [number, Buffer][], c: (name: string) => number): boolean | null {
+// (their `not` true). Anything else - a flag, a second condition (and / or) - is not decided here. `career`: the
+// career's start (round SUBHOUSES - careerStartNodes) - no goal won and no flag set yet: GetFlag and the objects'
+// flags (Obj_FlagSet, QueryFlag) false too (IsCareerMode the career copy's careerEdit already decided).
+export function startCondition(
+    cond: readonly [number, Buffer][],
+    c: (name: string) => number,
+    career = false,
+): boolean | null {
     let i = 0;
     let negate = false;
     if (cond.length && cond[0]![0] === 0x39) {
@@ -972,6 +978,7 @@ export function startCondition(cond: readonly [number, Buffer][], c: (name: stri
     if (command === c(scriptPort.NEVER)) return negate;
     for (const [t] of cond.slice(i)) if (![0x16, 0x07, 0x17, 0x18, 0x1a, 0x1b, 0x1c].includes(t)) return null;
     const offline = ["IsCareerMode", "GetGoal", "InMultiPlayerGame", "InNetGame", "InSplitScreenGame"].map(c);
+    if (career) offline.push(...["GetFlag", "Obj_FlagSet", "QueryFlag"].map(c));
     return offline.includes(command) ? negate : null;
 }
 
@@ -982,6 +989,7 @@ export function createdAtStart(
     base: string,
     startScripts: readonly number[],
     pc: PortChanges = thps3PortChanges(),
+    career = false, // (startCondition's career start)
 ): [Set<number>, string[]] {
     // What THPS3's scripts create when a level starts (Create name= / prefix=), followed statically from its start
     // scripts through the scripts they call or spawn (both branches of every if): Load_<base> (its <base>_Startup),
@@ -1040,7 +1048,10 @@ export function createdAtStart(
         for (const line of scripts.get(script)!) {
             const head = line.length ? line[0]![0] : -1;
             if (head === 0x25) {
-                frames.push({ value: pc.on("PC-THPS3-16") ? startCondition(line.slice(1), c) : null, inElse: false });
+                frames.push({
+                    value: pc.on("PC-THPS3-16") ? startCondition(line.slice(1), c, career) : null,
+                    inElse: false,
+                });
                 continue;
             }
             if (head === 0x26) {
@@ -1131,6 +1142,13 @@ export class Port {
     careerPedAnims = "";
     careerPedReport = "";
     linkGapReport = "";
+    // (round SUBHOUSES: the career's start state of the nodes - careerStartNodes. careerQbs: THPS3's script files and
+    // careerQ the level's, as the career reads them (careerScripts.careerEdit; null: not a career level);
+    // careerStartNodes: the career copies as NeverScript, careerStartReport a line)
+    careerQbs: QbFile[] = [];
+    careerQ: QbFile | null = null;
+    careerStartNodes: string[] = [];
+    careerStartReport = "";
     private readonly models = new Map<string, Model | null>();
     readonly assets: pedsCars.Thug2Assets;
     // THPS3's own people (thps3_peds.ts); null: THUG2's people on THPS3's peds' places, as before (--thug2-peds)
@@ -2691,6 +2709,103 @@ export function appendRails(converted: Struct[], names: Names, rails: readonly C
     return `TP-18: ${rails.length} rails THUGPRO added${note}`;
 }
 
+const startsWithAny = (text: string | undefined, prefixes: readonly string[]): boolean => {
+    const low = (text ?? "").toLowerCase();
+    return low !== "" && prefixes.some((p) => low.startsWith(p));
+};
+
+// The nodes a career's scripts name: `Name=<node>` and `prefix="<text>"` (lower case) of any command, in any script of
+// `qbs` (the career's copies of THPS3's script files - Create / Kill / Visible / SendException...).
+export function careerReferences(qbs: readonly QbFile[]): { names: Set<number>; prefixes: string[] } {
+    const out = { names: new Set<number>(), prefixes: [] as string[] };
+    const nameKey = qb.checksum("Name");
+    const prefixKey = qb.checksum("prefix");
+    for (const q of qbs) {
+        for (const lines of q.scripts.values()) {
+            for (const line of lines) {
+                for (let i = 0; i + 2 < line.length; i++) {
+                    if (line[i]![0] !== 0x16 || line[i + 1]![0] !== 0x07) continue;
+                    const k = nameValue(line[i]![1]);
+                    const [t, p] = line[i + 2]!;
+                    if (k === nameKey && t === 0x16) out.names.add(nameValue(p));
+                    else if (k === prefixKey && (t === 0x1b || t === 0x1c)) {
+                        const text = decodeLatin1(qb.rstripNul(p)).toLowerCase();
+                        if (text && !out.prefixes.includes(text)) out.prefixes.push(text);
+                    }
+                }
+            }
+        }
+    }
+    return out;
+}
+
+// The career's start state (round SUBHOUSES - THPS3's career on its own nodes where THUGPRO's free-skate edits change
+// them): free skate's world is THUGPRO's - TP-14's flags (Suburbia's DISHSTART_ not CreatedAtStart) and TP-41's
+// script edits, whose goal-done branches convertNodeArray follows at the start (Suburbia's houses: ALF_SUB_Status made
+// UNBOARDED_ CreatedAtStart). THPS3's career starts from THPS3's own nodes, and its own scripts change them as its goals
+// are won (the Thin Man's cut scene, ALF_SUB_ThinMan_Axe: Kill prefix=BOARDED_, Create prefix=UNBOARDED_). The rule: a
+// node whose start state THUGPRO's edits change (a flag TP-14 added or removed; a sector made CreatedAtStart, or not,
+// by the start scripts as TP-41 edits them against THPS3's own as the career reads them - `careerMade`) and that a
+// career script names (`refs`: by Name= or prefix=) gets a career copy: the converted node with THPS3's start state,
+// Links by name; PortedCareer_AddNodes (career-framework R7) puts it in place of the level's. A node no career script
+// names keeps free skate's (listed in `unreferenced`). Free skate and network games never load the career's .qb.
+export function careerStartNodes(
+    thps3Nodes: readonly QbValue[],
+    edited: readonly QbValue[],
+    converted: readonly Struct[],
+    names: Names,
+    careerMade: (node: number) => boolean,
+    refs: { names: ReadonlySet<number>; prefixes: readonly string[] },
+    hidden: ReadonlySet<number> = new Set(),
+): { nodes: Struct[]; changed: string[]; unreferenced: string[] } {
+    const out = { nodes: [] as Struct[], changed: [] as string[], unreferenced: [] as string[] };
+    const environment = qb.checksum("EnvironmentObject");
+    const created = qb.checksum("CreatedAtStart");
+    const byName = new Map<number, Struct>();
+    for (const n of converted) if (n.get("Name") instanceof Name && !byName.has(nameOf(n))) byName.set(nameOf(n), n);
+    const flagsOf = (n: Struct): Set<number> =>
+        new Set(n.entries.flatMap(([k, v]) => (k === null && v instanceof Name ? [v.value] : [])));
+    thps3Nodes.forEach((own, i) => {
+        const now = edited[i];
+        if (!(own instanceof Struct) || !(now instanceof Struct) || !(own.get("Name") instanceof Name)) return;
+        const node = nameOf(own);
+        const conv = byName.get(node);
+        if (conv === undefined || hidden.has(node)) return;
+        // (the start state is CreatedAtStart: TP-14's other flags - AbsentInNetGames, NetEnabled - mean nothing offline)
+        const want = new Map<number, boolean>();
+        const ownCreated = own.hasFlag("CreatedAtStart");
+        if (ownCreated !== now.hasFlag("CreatedAtStart")) want.set(created, ownCreated);
+        const cls = own.get("Class");
+        if (cls instanceof Name && cls.value === environment) want.set(created, ownCreated || careerMade(node));
+        const have = flagsOf(conv);
+        const change = [...want].filter(([f, on]) => have.has(f) !== on);
+        if (!change.length) return;
+        const text = qb.nameText(node, names);
+        if (!refs.names.has(node) && !startsWithAny(names.get(node), refs.prefixes)) {
+            out.unreferenced.push(text);
+            return;
+        }
+        const entries: qb.Entry[] = conv.entries.filter(
+            ([k, v]) =>
+                !(k === null && v instanceof Name && change.some(([f]) => f === v.value)) &&
+                !(k !== null && k.value === qb.checksum("Links")),
+        );
+        for (const [f, on] of change) if (on) entries.push([null, new Name(f)]);
+        // (Links by name in a career node - indices into the converted array here)
+        const links = conv.get("Links");
+        if (Array.isArray(links)) {
+            const linked = links.flatMap((v) => {
+                const to = typeof v === "number" ? converted[v] : undefined;
+                return to !== undefined && to.get("Name") instanceof Name ? [to.get("Name") as Name] : [];
+            });
+            if (linked.length) entries.push([key(names, "Links"), linked]);
+        }
+        out.nodes.push(new Struct(entries));
+        out.changed.push(`${text} ${change.map(([f, on]) => `${on ? "+" : "-"}${qb.nameText(f, names)}`).join(" ")}`);
+    });
+    return out;
+}
+
 export function convertNodeArray(
     q: QbFile,
     globalQbs: readonly QbFile[],
@@ -2712,6 +2827,8 @@ export function convertNodeArray(
     const names: Names = new Map();
     for (const g of globalQbs) for (const [k, v] of g.names) names.set(k, v);
     for (const [k, v] of q.names) names.set(k, v);
+    // (THPS3's own nodes, before THUGPRO's edits: the career's start state - careerStartNodes)
+    const thps3Nodes = [...array];
     // TP-13 .. TP-17: THUGPRO's hand edits, into THPS3's array itself (q's: objectSectors places the game objects
     // from it too)
     const [editReport, removedNames] = applyNodeEdits(array, names, ctfCompat.edits);
@@ -2954,6 +3071,37 @@ export function convertNodeArray(
             ) {
                 triggers.add(nameOf(n));
             }
+        }
+    }
+    if (port !== null) {
+        // (round SUBHOUSES: the career's start state where THUGPRO's free-skate edits make it differ from THPS3's)
+        port.careerStartNodes = [];
+        port.careerStartReport = "";
+        if (port.careerQ !== null) {
+            const [careerMade, careerPrefixes] = createdAtStart(
+                port.careerQ,
+                port.careerQbs,
+                names,
+                base,
+                starts,
+                pc,
+                true,
+            );
+            const start = careerStartNodes(
+                thps3Nodes,
+                array,
+                converted,
+                names,
+                (n) => careerMade.has(n) || startsWithAny(names.get(n), careerPrefixes),
+                careerReferences([port.careerQ, ...port.careerQbs]),
+                hidden,
+            );
+            port.careerStartNodes = start.nodes.map((n) => qb.toNs(n, names, 1));
+            port.careerStartReport =
+                `career start state (THPS3's, where THUGPRO's edits differ): ${start.changed.join(", ") || "none"}` +
+                (start.unreferenced.length
+                    ? `; left as free skate's (no career script names them): ${start.unreferenced.join(", ")}`
+                    : "");
         }
     }
     let text = nodes.nodeArrayNs(`${name}_NodeArray`, converted, names, kills) + ctfScripts;
@@ -3265,6 +3413,7 @@ export function cmdConvert(args: Args): void {
             (p) => new scriptPort.Source(careerScripts.careerEdit(read(p)), path.win32.basename(p).toLowerCase()),
         );
         port.careerProvided = careerScripts.varHelperNames(port.careerSources);
+        port.careerQbs = scriptNames(args.thps3, careerScripts.careerEdit);
     }
     const careerLevels = new Map<string, thps3Career.PortedLevel>();
     const goalModels = new Set<string>();
@@ -3309,9 +3458,11 @@ export function cmdConvert(args: Args): void {
             // (THPS3's career: its copy of this level's scripts - thps3_career_scripts.ts)
             const careerOf = career.levels.find((l) => l.loadScript.toLowerCase() === `load_${base}`.toLowerCase());
             port.careerLevel = null;
+            port.careerQ = null;
             port.careerGoals = new Set();
             if (careerOf !== undefined && careerOf.competition === null) {
                 port.careerLevel = new scriptPort.Source(careerScripts.careerEdit(read(qbFile)), "level"); // (not TP-41's: as careerSources)
+                port.careerQ = new qb.QbFile(careerScripts.careerEdit(read(qbFile)), qbFile);
                 port.careerProvided = [
                     ...new Set([...port.careerProvided, ...careerScripts.varHelperNames([port.careerLevel])]),
                 ];
@@ -3618,7 +3769,11 @@ export function cmdConvert(args: Args): void {
                           port.careerGlobals +
                           port.careerPedAnims
                     : "",
-                port === null ? [] : careerLevel.competition === null ? port.careerPedNodes : [],
+                port === null
+                    ? []
+                    : careerLevel.competition === null
+                      ? [...port.careerPedNodes, ...port.careerStartNodes]
+                      : [],
                 cameras,
             );
             // (the cameras its goals name: written beside the level, loaded by the career's LoadCameras - THUG2's
@@ -3650,6 +3805,7 @@ ${thps3Career.loadCamerasScript(name, usedCameras)}`,
                 fs.writeFileSync(careerPath, scriptPort.appendScripts(read(careerPath), ownScripts, scriptNamesAll));
             }
             if (port !== null && careerLevel.competition === null) {
+                if (port.careerStartReport) c.report.push(port.careerStartReport);
                 const calls = careerScripts.gotCalls(ownScripts);
                 if (port.careerPedReport) c.report.push(port.careerPedReport);
                 c.report.push(

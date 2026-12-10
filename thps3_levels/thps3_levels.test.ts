@@ -12,6 +12,7 @@ import {
     appendRails,
     applyNodeEdits,
     applySpawns,
+    careerStartNodes,
     collisionObjects,
     ctfNodes,
     legacyName,
@@ -498,4 +499,48 @@ test("an environment-mapped pass (uv flag 0x80) as THUG2's env pass, not a uv sc
 // where there is no such conversion (THUG2_ZFIGHT_GAME: the game folder, default the main install).
 zfightGates("thps3", {
     foun: 324, // measured 99
+});
+
+test("career start state: THPS3's own CreatedAtStart where THUGPRO's edits differ, only for nodes career scripts name", () => {
+    const names = new Map<number, string>();
+    for (const t of ["UNBOARDED_01", "BOARDED_01", "DISHSTART_02", "InvisoBox01", "CreatedAtStart", "Links"])
+        names.set(qb.checksum(t), t);
+    const env = (name: string, created: boolean): Struct =>
+        new Struct([
+            [n("Name"), n(name)],
+            [n("Class"), n("EnvironmentObject")],
+            ...(created ? ([[null, n("CreatedAtStart")]] as qb.Entry[]) : []),
+        ]);
+    const geo = (name: string, created: boolean, links?: number[]): Struct =>
+        new Struct([
+            [n("Name"), n(name)],
+            [n("Class"), n("LevelGeometry")],
+            ...(created ? ([[null, n("CreatedAtStart")]] as qb.Entry[]) : []),
+            ...(links ? ([[n("Links"), links]] as qb.Entry[]) : []),
+        ]);
+    // THPS3: the boarded house there, the open one made by the goal's script; TP-14 took DISHSTART_02's flag away
+    const own: QbValue[] = [
+        env("BOARDED_01", true),
+        env("UNBOARDED_01", false),
+        env("DISHSTART_02", true),
+        env("InvisoBox01", true),
+    ];
+    const edited: QbValue[] = [own[0]!, own[1]!, env("DISHSTART_02", false), env("InvisoBox01", false)];
+    // free skate: TP-41's edits made UNBOARDED_01 at the start (convertNodeArray's CreatedAtStart)
+    const converted = [
+        geo("BOARDED_01", true),
+        geo("UNBOARDED_01", true, [0]),
+        geo("DISHSTART_02", false),
+        geo("InvisoBox01", false),
+    ];
+    const refs = { names: new Set<number>(), prefixes: ["boarded_", "unboarded_", "dishstart_"] };
+    const out = careerStartNodes(own, edited, converted, names, () => false, refs);
+    assert.deepEqual(out.changed, ["UNBOARDED_01 -CreatedAtStart", "DISHSTART_02 +CreatedAtStart"]);
+    assert.deepEqual(out.unreferenced, ["InvisoBox01"]); // (no career script names it: free skate's kept)
+    assert.equal(out.nodes[0]!.hasFlag("CreatedAtStart"), false);
+    assert.deepEqual(out.nodes[0]!.get("Links"), [n("BOARDED_01")]); // (Links by name in a career node)
+    assert.equal(out.nodes[1]!.hasFlag("CreatedAtStart"), true);
+    // a sector the career's own start scripts make stays CreatedAtStart
+    const made = careerStartNodes(own, edited, converted, names, (k) => k === qb.checksum("UNBOARDED_01"), refs);
+    assert.deepEqual(made.changed, ["DISHSTART_02 +CreatedAtStart"]);
 });

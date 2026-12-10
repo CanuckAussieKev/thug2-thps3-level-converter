@@ -55,6 +55,7 @@ import * as thugproGoals from "thug2-thugpro-compat/thugpro_goals.ts";
 import * as thugproKills from "thug2-thugpro-compat/thugpro_kills.ts";
 import * as collfix from "./collfix.ts";
 import * as thps3 from "./thps3.ts";
+import * as thps3Cameras from "./thps3_cameras.ts";
 import * as thps3Career from "./thps3_career.ts";
 import * as careerScripts from "./thps3_career_scripts.ts";
 import { Thps3Peds } from "./thps3_peds.ts";
@@ -3587,6 +3588,22 @@ export function cmdConvert(args: Args): void {
                 else ownScripts.set(k, code);
             }
             const flags = port !== null ? thps3Career.flagGoalsOf(careerLevel) : [];
+            // (the cameras THPS3 plays while it lists the goals at the run's start - in the level's .bsp; the classic
+            // intro plays them as the goals' view_goals_cameras - round C3RUN)
+            const bspCameras = careerLevel.competition === null ? thps3Cameras.readCameras(read(bspFile), bspFile) : [];
+            const cameras = new Map<string, thps3Career.CareerCamera & { camera: thps3Cameras.LevelCamera }>();
+            for (const kind of Object.keys(thps3Career.GOAL_CAMERA) as thps3Career.GoalCameraKind[]) {
+                const cameraName = thps3Career.goalCameraName(careerLevel, kind);
+                const camera = bspCameras.find(
+                    (cam) => cameraName !== null && cam.checksum === qb.checksum(cameraName),
+                );
+                if (cameraName !== null && camera?.frames.length)
+                    cameras.set(cameraName.toLowerCase(), {
+                        name: cameraName,
+                        frames: Math.round(camera.frames.at(-1)!.time * 60),
+                        camera,
+                    });
+            }
             const c = thps3Career.careerLevelQb(
                 careerLevel,
                 name,
@@ -3601,9 +3618,27 @@ export function cmdConvert(args: Args): void {
                           port.careerPedAnims
                     : "",
                 port === null ? [] : careerLevel.competition === null ? port.careerPedNodes : [],
+                cameras,
             );
+            // (the cameras its goals name: written beside the level, loaded by the career's LoadCameras - THUG2's
+            // load_level runs it after the level's .qb files, outside network games; only the career .qb has it)
+            const usedCameras = [...new Set(c.usedCameras)].map((n) => cameras.get(n.toLowerCase())!);
+            for (const cam of usedCameras)
+                fs.writeFileSync(
+                    path.join(levelDir, `${cam.name}.ska.xbx`),
+                    thps3Cameras.thug2CameraSka(cam.camera, `${bspFile} ${cam.name}`),
+                );
+            if (usedCameras.length)
+                c.report.push(
+                    `career: cameras ${usedCameras.map((cam) => `${cam.name} (${cam.frames} frames)`).join(", ")}`,
+                );
             const careerPath = path.join(levelDir, `${name}_career.qb`);
-            common.nsCompile(args.ns, c.text, careerPath);
+            common.nsCompile(
+                args.ns,
+                `${c.text}
+${thps3Career.loadCamerasScript(name, usedCameras)}`,
+                careerPath,
+            );
             if (ownScripts.size && port !== null) {
                 const scriptNamesAll: Names = new Map(qbNames);
                 for (const s of [...port.careerSources, port.careerLevel])

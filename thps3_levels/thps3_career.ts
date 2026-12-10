@@ -358,13 +358,57 @@ function nsNumber(n: number): string {
 // seconds in a competition (IsCompetition, 0x00420690: career mode and the level's competition byte).
 export const COMPETITION_RUN_SECONDS = 60;
 
-// A career level's goals script (NeverScript), `name`: the script's name; `goals`: its pick-up goals (careerLevelQb).
-export function goalsScript(level: CareerLevel, name: string, goals: LevelGoals = NO_GOALS): string {
+// The camera THPS3's GameStart (goal_scripts.qb) plays while it lists a goal at the run's start - the goal
+// parameters' CameraStart ("Cam_Goals": the level's fly-over) under the score goals and S-K-A-T-E, CameraTape under the
+// tape, CameraTrickspotStreet under the (street) trick spot, CameraScripted<n> under the scripted goals. THUG2's classic
+// intro (classic_mode_menu.qb PlayClassicIntroCameras) plays a goal's view_goals_cameras while it shows the goal; a goal
+// whose camera is the one before's keeps it playing (round C3RUN).
+export type GoalCameraKind = ScoreKind | "Skate" | "SecretTape" | FlagGoal;
+export const GOAL_CAMERA: Readonly<Record<GoalCameraKind, string>> = {
+    HighScore: "CameraStart",
+    ProScore: "CameraStart",
+    SickScore: "CameraStart",
+    Skate: "CameraStart",
+    SecretTape: "CameraTape",
+    TrickSpot: "CameraTrickspotStreet",
+    Scripted1: "CameraScripted1",
+    Scripted2: "CameraScripted2",
+    Scripted3: "CameraScripted3",
+};
+
+// A camera the career's level loads (its LoadCameras - thps3_cameras.ts makes the .ska from the level's .bsp).
+export interface CareerCamera {
+    name: string; // the asset's name: THPS3's (the goal parameters' string, e.g. Cam_Goals)
+    frames: number; // its length in 60ths of a second
+}
+
+// THPS3's camera name for a goal of the level (its goal parameters' CameraStart...), or null.
+export function goalCameraName(level: CareerLevel, kind: GoalCameraKind): string | null {
+    return level.texts.get(GOAL_CAMERA[kind]) ?? null;
+}
+
+// ` view_goals_cameras=[...]` for a goal whose camera the level has ("" for none).
+function viewCameras(level: CareerLevel, kind: GoalCameraKind, cameras: ReadonlyMap<string, CareerCamera>): string {
+    const name = goalCameraName(level, kind);
+    const camera = name === null ? undefined : cameras.get(name.toLowerCase());
+    return camera === undefined
+        ? ""
+        : ` view_goals_cameras=[{name=${camera.name} frames=${camera.frames} skippable=1}]`;
+}
+
+// A career level's goals script (NeverScript), `name`: the script's name; `goals`: its pick-up goals (careerLevelQb);
+// `cameras`: the level's cameras the career loads, by name in lower case.
+export function goalsScript(
+    level: CareerLevel,
+    name: string,
+    goals: LevelGoals = NO_GOALS,
+    cameras: ReadonlyMap<string, CareerCamera> = new Map(),
+): string {
     const lines = [`script ${name} {`];
     for (const s of level.scores) {
         const text = nsString(goalText(s.text));
         lines.push(
-            `    AddGoal_${s.kind} unlimited_time classic_mode_goal score=${s.score} goal_text=${text} view_goals_text=${text}`,
+            `    AddGoal_${s.kind} unlimited_time classic_mode_goal score=${s.score} goal_text=${text} view_goals_text=${text}${viewCameras(level, s.kind, cameras)}`,
         );
     }
     // (S-K-A-T-E and the tape as THUG2's classic pick-up goals, as its own classic levels add them - AP's AddGoal_Skate
@@ -373,13 +417,13 @@ export function goalsScript(level: CareerLevel, name: string, goals: LevelGoals 
         const text = nsString(goalText(level.texts.get("Goal_SKATE_Text") ?? ""));
         const ids = goals.skate.map((n, i) => `${"SKATE"[i]}_obj_id=${n}`).join(" ");
         lines.push(
-            `    AddGoal_Skate unlimited_time classic_mode_goal ${ids} goal_text=${text} view_goals_text=${text}`,
+            `    AddGoal_Skate unlimited_time classic_mode_goal ${ids} goal_text=${text} view_goals_text=${text}${viewCameras(level, "Skate", cameras)}`,
         );
     }
     if (goals.tape !== null) {
         const text = nsString(goalText(level.texts.get("Goal_Tape_Text") ?? ""));
         lines.push(
-            `    AddGoal_SecretTape unlimited_time classic_mode_goal secret_tape_id=${goals.tape} goal_text=${text} view_goals_text=${text}`,
+            `    AddGoal_SecretTape unlimited_time classic_mode_goal secret_tape_id=${goals.tape} goal_text=${text} view_goals_text=${text}${viewCameras(level, "SecretTape", cameras)}`,
         );
     }
     // (the trick spot and the scripted goals: THUG2's gaps goal of one flag, got_1 - set by the career's copy of the
@@ -390,7 +434,7 @@ export function goalsScript(level: CareerLevel, name: string, goals: LevelGoals 
         lines.push(
             `    GoalManager_CreateGoalName goal_type="${kind}" classic_mode_goal`,
             `    GoalManager_AddGoal name=<goal_id> {`,
-            `        params={Goal_Gaps_GenericParams unlimited_time classic_mode_goal goal_text=${text} view_goals_text=${text} goal_flags=[got_1]}`,
+            `        params={Goal_Gaps_GenericParams unlimited_time classic_mode_goal goal_text=${text} view_goals_text=${text} goal_flags=[got_1]${viewCameras(level, kind, cameras)}}`,
             `    }`,
         );
     }
@@ -526,6 +570,7 @@ export interface CareerQb {
     goals: LevelGoals;
     nodes: number; // career nodes written (0: no career_nodes array)
     models: Set<string>; // THPS3's Data\Models names the nodes draw
+    usedCameras: string[]; // the cameras its goals name (CareerCamera.name)
     report: string[];
 }
 
@@ -548,6 +593,7 @@ export function careerLevelQb(
     flagGoals: readonly FlagGoal[] = [],
     extra = "",
     extraNodes: readonly string[] = [], // (more career nodes as NeverScript - round CAREER3c's peds)
+    cameras: ReadonlyMap<string, CareerCamera> = new Map(), // (the level's cameras the career loads - round C3RUN)
 ): CareerQb {
     const report: string[] = [];
     const goals: LevelGoals = { skate: null, tape: null, flags: [...flagGoals] };
@@ -600,7 +646,18 @@ export function careerLevelQb(
         if (tape !== null) goals.tape = careerNode(tape);
         else report.push(`career: the secret tape left out - no ${rule.tape} node`);
     }
-    const lines = [goalsScript(level, `${thug2Level}_career_goals`, goals)];
+    const lines = [goalsScript(level, `${thug2Level}_career_goals`, goals, cameras)];
+    const kinds: GoalCameraKind[] = [
+        ...level.scores.map((sc) => sc.kind),
+        ...(goals.skate !== null ? (["Skate"] as const) : []),
+        ...(goals.tape !== null ? (["SecretTape"] as const) : []),
+        ...goals.flags,
+    ];
+    const usedCameras = kinds.flatMap((kind) => {
+        const cameraName = goalCameraName(level, kind);
+        const camera = cameraName === null ? undefined : cameras.get(cameraName.toLowerCase());
+        return camera === undefined ? [] : [camera.name];
+    });
     if (made.length || extraNodes.length) {
         lines.push(`${thug2Level}_career_nodes = [`);
         for (const s of made) lines.push(`    ${qb.toNs(s, own, 1)}`);
@@ -608,7 +665,15 @@ export function careerLevelQb(
         lines.push("]", "");
     }
     if (extra) lines.push(extra);
-    return { text: lines.join("\n"), goals, nodes: made.length + extraNodes.length, models, report };
+    return { text: lines.join("\n"), goals, nodes: made.length + extraNodes.length, models, usedCameras, report };
+}
+
+// The career's LoadCameras (NeverScript; "" for none): each camera by its path in the overlay and its name (desc=, as
+// THUG2's own levels' LoadCameras - a bare name is not the asset's name).
+export function loadCamerasScript(thug2Level: string, cameras: readonly CareerCamera[]): string {
+    if (!cameras.length) return "";
+    const lines = cameras.map((c) => `    LoadAsset "levels\\\\${thug2Level}\\\\${c.name}.ska" desc=${c.name}`);
+    return `script LoadCameras {\n${lines.join("\n")}\n}\n`;
 }
 
 export type Unlock =

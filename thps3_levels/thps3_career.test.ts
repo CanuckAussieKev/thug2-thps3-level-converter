@@ -46,6 +46,32 @@ test("a goals level: classic score goals with THPS3's scores and texts", () => {
     assert.deepEqual(career.goalIds(l, "foun"), ["foun_classic_goal_HighScore", "foun_classic_goal_SickScore"]);
 });
 
+test("the goals' cameras: THPS3's GameStart cameras as view_goals_cameras, loaded by the career's LoadCameras", () => {
+    const l = level({
+        scores: [{ kind: "HighScore", score: 10000, text: "High" }],
+        texts: new Map([
+            ["CameraStart", "Cam_Goals"],
+            ["CameraTape", "Cam_Goal_04"],
+            ["Goal_Tape_Text", "Get the Secret Tape"],
+        ]),
+    });
+    const cameras = new Map([["cam_goals", { name: "Cam_Goals", frames: 480 }]]);
+    const goals = { skate: null, tape: "TRG_Tape_Career", flags: [] };
+    const text = career.goalsScript(l, "foun_career_goals", goals, cameras);
+    assert.match(
+        text,
+        /AddGoal_HighScore .* view_goals_text="High" view_goals_cameras=\[\{name=Cam_Goals frames=480 skippable=1\}\]\n/,
+    );
+    // (the tape's camera isn't in the level: no cameras for it)
+    assert.match(text, /AddGoal_SecretTape .* view_goals_text="Get the Secret Tape"\n/);
+    assert.equal(career.goalCameraName(l, "Scripted1"), null);
+    assert.equal(
+        career.loadCamerasScript("foun", [{ name: "Cam_Goals", frames: 480 }]),
+        'script LoadCameras {\n    LoadAsset "levels\\\\foun\\\\Cam_Goals.ska" desc=Cam_Goals\n}\n',
+    );
+    assert.equal(career.loadCamerasScript("foun", []), "");
+});
+
 test("a competition level: THUG2's Competition goal with THPS3's medal rules and 60-second runs", () => {
     // (SIScoreParams: Bronze 85 Silver 90 Gold 93 Bail 0.35 - a 32-bit float in the qb)
     const l = level({

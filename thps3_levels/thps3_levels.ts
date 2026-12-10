@@ -1223,7 +1223,7 @@ export const PED_SCRIPTS = `script ${PED_WALK} {\n    Ped_InitAI \n}\nscript ${P
 // pedestrian / game object / level object / vehicle node by name runs CREATE_ONCE (IsAlive first); prefix= creates
 // and other classes (geometry, rails: switched, not made) are as they were.
 export const CREATE_ONCE = "thps3_create_once";
-export const CREATE_ONCE_SCRIPT = `script ${CREATE_ONCE} {\n    if NOT IsAlive name=<name> {\n        Create name=<name> \n    } \n}\n`;
+export const CREATE_ONCE_SCRIPT = `script ${CREATE_ONCE} {\n    if ! IsAlive name=<name> {\n        Create name=<name> \n    } \n}\n`;
 const OBJECT_CLASSES = new Set(["pedestrian", "gameobject", "levelobject", "vehicle"]);
 export function objectNodeNames(converted: readonly Struct[], names: Names): Set<number> {
     const out = new Set<number>();

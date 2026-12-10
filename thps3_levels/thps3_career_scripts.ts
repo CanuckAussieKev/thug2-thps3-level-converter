@@ -235,7 +235,7 @@ export function careerScriptsNs(level: string, flags: readonly FlagGoal[]): stri
         "        wait 1 gameframe",
         "    } repeat",
         "    if (<got> = 1) {",
-        "        if NOT IsInBail {",
+        "        if ! IsInBail {",
         "            Obj_SpawnScript <gapscript>",
         "        }",
         "    }",

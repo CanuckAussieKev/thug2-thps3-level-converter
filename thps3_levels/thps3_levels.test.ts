@@ -560,5 +560,5 @@ test("Create of an object node by name: made once (CREATE_ONCE); prefix= and oth
     assert.equal(rw(geometry), geometry);
     const prefix = [word("Create"), word("prefix"), eq(), word("TRG_Ped")];
     assert.equal(rw(prefix), prefix);
-    assert.match(CREATE_ONCE_SCRIPT, /if NOT IsAlive name=<name> \{\n {8}Create name=<name>/);
+    assert.match(CREATE_ONCE_SCRIPT, /if ! IsAlive name=<name> \{\n {8}Create name=<name>/);
 });

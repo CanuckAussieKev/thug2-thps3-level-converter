@@ -101,13 +101,55 @@ export function careerEdit(data: Buffer): Buffer {
     return out;
 }
 
-// The translator's rewrites for the career copy (scriptPort TranslatorOptions.rewrites): GetGoal and StartGapTrick.
+// THPS3's on-screen messages in the career copy (round SUBHOUSES): `LaunchPanelMessage "<text>" properties=<style>`
+// and `LaunchLocalMessage [id=<id>] "<text>" <style>` - a counting goal's progress ("3 of 5 Valves Un-Jammed",
+// Foundry's CJR_Foun_Valve_Counter_Hit), a pick-up's, a goal's lines. THUG2's LaunchPanelMessage does nothing and it
+// has no LaunchLocalMessage, so they never showed: each becomes THUG2's create_panel_message with the text (and the
+// id), its style THUG2's panel-message script of THPS3's style name when THUG2 has one (panel_message_goal,
+// panel_message_goalcomplete, panel_message_death...), else THUG2's goal message (panel_message_goal). A message
+// rewritten to null is left out (the translator drops a statement its rewrite refuses). `styles`: the
+// names of THUG2's scripts (scriptPort.Thug2.scripts).
+export const MESSAGE_COMMANDS = ["LaunchPanelMessage", "LaunchLocalMessage"] as const;
+export const CREATE_PANEL_MESSAGE = "create_panel_message";
+export function messageRewrite(styles: ReadonlySet<number>): (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null {
+    return (toks) => {
+        const i = toks[0]!.i;
+        const text = toks.find((t, k) => k > 0 && (t.t === 0x1b || t.t === 0x1c) && toks[k - 1]?.t !== 0x07);
+        // (a text with no letter or digit is THPS3's font's icon - "@", the axe pick-up's panel_message_PickUp and
+        // PickUpVoided: an icon shown and taken away, not a message - left out)
+        if (text === undefined || !/[A-Za-z0-9]/.test(text.p.toString("latin1"))) return null;
+        let id: scriptPort.Tok | null = null;
+        let style: number | null = null;
+        for (let k = 1; k < toks.length; k++) {
+            const t = toks[k]!;
+            if (t.t !== 0x16) continue;
+            if (toks[k + 1]?.t === 0x07) {
+                if (t.name() === c("id") && toks[k + 2]?.t === 0x16) id = toks[k + 2]!;
+                if (t.name() === c("properties") && toks[k + 2]?.t === 0x16) style = toks[k + 2]!.name();
+                k += 2;
+            } else if (style === null) style = t.name(); // (LaunchLocalMessage's bare style name)
+        }
+        const eq = (): scriptPort.Tok => new scriptPort.Tok(0x07, Buffer.alloc(0), i);
+        const out = [scriptPort.nameTok(c(CREATE_PANEL_MESSAGE), i)];
+        if (id !== null) out.push(scriptPort.nameTok(c("id"), i), eq(), scriptPort.nameTok(id.name()!, i));
+        out.push(scriptPort.nameTok(c("text"), i), eq(), new scriptPort.Tok(text.t, text.p, i));
+        const thug2Style = style !== null && styles.has(style) ? style : c("panel_message_goal");
+        out.push(scriptPort.nameTok(c("style"), i), eq(), scriptPort.nameTok(thug2Style, i));
+        return out;
+    };
+}
+
+// The translator's rewrites for the career copy (scriptPort TranslatorOptions.rewrites): GetGoal, StartGapTrick and
+// THPS3's messages (messageRewrite - `styles`: THUG2's script names).
 export function careerRewrites(
     level: string,
     goals: ReadonlySet<string>,
     base: ReadonlyMap<number, (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null> = new Map(),
+    styles: ReadonlySet<number> | null = null,
+    trickNames: readonly string[] = [],
 ): Map<number, (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null> {
     const out = new Map(base);
+    if (styles !== null) for (const m of MESSAGE_COMMANDS) out.set(c(m), messageRewrite(styles));
     out.set(c("GetGoal"), (toks) => {
         // GetGoal Goal=GOAL_<x> -> GoalManager_HasWonGoal name=<level>_classic_goal_<kind>; null (false) when the
         // career has no such goal here
@@ -125,8 +167,22 @@ export function careerRewrites(
         ];
     });
     // StartGapTrick tricktext="x" gapscript=<script> -> thps3_career_start_gap_trick, the same parameters (gapscript
-    // stays a script the skater runs: script_port's SCRIPT_KEYS brings it along)
-    out.set(c("StartGapTrick"), (toks) => [scriptPort.nameTok(c(START_GAP_TRICK), toks[0]!.i), ...toks.slice(1)]);
+    // stays a script the skater runs: script_port's SCRIPT_KEYS brings it along) and tricktexts=[...]: the names of
+    // THUG2's tricks that THPS3's test takes for the text (gapTrickNames)
+    out.set(c("StartGapTrick"), (toks) => {
+        const i = toks[0]!.i;
+        const at = toks.findIndex((t, k) => t.name() === c("tricktext") && toks[k + 1]?.t === 0x07);
+        const text = at < 0 ? undefined : toks[at + 2];
+        const call = [scriptPort.nameTok(c(START_GAP_TRICK), i), ...toks.slice(1)];
+        if (text === undefined || (text.t !== 0x1b && text.t !== 0x1c)) return call;
+        const wanted = text.p.toString("latin1").replace(/\0+$/, "");
+        const names = gapTrickNames(wanted, trickNames);
+        call.push(scriptPort.nameTok(c("tricktexts"), i), new scriptPort.Tok(0x07, Buffer.alloc(0), i));
+        call.push(new scriptPort.Tok(0x05, Buffer.alloc(0), i));
+        for (const n of names) call.push(new scriptPort.Tok(0x1b, Buffer.from(`${n}\0`, "latin1"), i));
+        call.push(new scriptPort.Tok(0x06, Buffer.alloc(0), i));
+        return call;
+    });
     return out;
 }
 
@@ -140,7 +196,7 @@ export function careerScriptsNs(level: string, flags: readonly FlagGoal[]): stri
     lines.push(
         // (run by the skater, as THPS3's StartGapTrick: the watch spawned on it)
         `script ${START_GAP_TRICK} {`,
-        `    Obj_SpawnScript ${GAP_TRICK} params={tricktext=<tricktext> gapscript=<gapscript>}`,
+        `    Obj_SpawnScript ${GAP_TRICK} params={tricktexts=<tricktexts> gapscript=<gapscript>}`,
         "}",
         // (THPS3's CheckGapTricks: when the combo going on lands with the trick among its tricks, the gapscript runs on
         // the skater; a bail ends it without. The combo: the skater's score pot - one not started within two seconds
@@ -150,11 +206,21 @@ export function careerScriptsNs(level: string, flags: readonly FlagGoal[]): stri
         "    started = 0",
         "    waited = 0",
         // (NeverScript's loop is `while { } repeat` - a `begin` is compiled as a name: no loop, its break outside one)
+        "    GetArraySize <tricktexts>",
+        "    names = <array_size>",
         "    while {",
-        "        GetNumberOfTrickOccurrences TrickText=<tricktext>",
-        "        if (<Number_Of_Occurrences> > 0) {",
-        "            got = 1",
-        "        }",
+        "        index = 0",
+        "        while {",
+        "            if (<index> < <names>) {",
+        "                GetNumberOfTrickOccurrences TrickText=(<tricktexts> [<index>])",
+        "                if (<Number_Of_Occurrences> > 0) {",
+        "                    got = 1",
+        "                }",
+        "            } else {",
+        "                break",
+        "            }",
+        "            index = (<index> + 1)",
+        "        } repeat",
         "        if CurrentScorePotGreaterThan 0 {",
         "            started = 1",
         "        } else {",
@@ -176,6 +242,36 @@ export function careerScriptsNs(level: string, flags: readonly FlagGoal[]): stri
         "}",
     );
     return `${lines.join("\n")}\n`;
+}
+
+// THPS3's gap trick test (CheckGapTricks 0x00456140): a trick of the combo counts when its name contains the text,
+// letters' case aside (0x00410340) - "50-50" is BS 50-50 and FS 50-50, "Nosegrind" BS / FS Nosegrind and Hang Ten
+// Nosegrind. THUG2's GetNumberOfTrickOccurrences counts one name exactly: the career's watch is given every name of
+// THUG2's tricks (thug2TrickNames) that contains the text, and the text itself.
+export function gapTrickNames(text: string, trickNames: readonly string[]): string[] {
+    const needle = text.toLowerCase();
+    const out = [text];
+    for (const n of trickNames) if (n.toLowerCase().includes(needle) && !out.includes(n)) out.push(n);
+    return out;
+}
+
+// The names of THUG2's tricks: every `Name="..."` / `Name=%"..."` in its scripts that isn't a file's (an animation's
+// path).
+export function thug2TrickNames(qbs: Iterable<Uint8Array>): string[] {
+    const NAME = c("Name");
+    const names = new Set<string>();
+    for (const data of qbs) {
+        const b = Buffer.from(data);
+        for (let k = 0; k + 11 <= b.length; k++) {
+            if (b[k] !== 0x16 || b.readUInt32LE(k + 1) !== NAME || b[k + 5] !== 0x07) continue;
+            if (b[k + 6] !== 0x1b && b[k + 6] !== 0x1c) continue;
+            const length = b.readUInt32LE(k + 7);
+            if (length < 2 || length > 64 || k + 11 + length > b.length) continue;
+            const text = b.subarray(k + 11, k + 11 + length - 1).toString("latin1");
+            if (!text.includes("\\") && !text.includes(".")) names.add(text);
+        }
+    }
+    return [...names].sort();
 }
 
 // The scripts that end a gap by its start node's link: a statement calling EndGap without a GapID. THUG2's EndGap
@@ -479,6 +575,47 @@ export function pedAnims(scripts: ReadonlyMap<number, Uint8Array>, roots: readon
         }
     }
     return out;
+}
+
+// The cut scenes' commands the career copy keeps (round SUBHOUSES; core's script_port leaves them out of every level
+// script - LEFT_OUT: free skate starts no cameras and never stops the skater): THPS3's goal sequences play a level
+// camera with the skater paused - Foundry's foreman (CJR_Foun_Soaker_Chain_Move: PauseSkaters, PlaySkaterCamAnim
+// Cam_Soaker_Crane then Cam_Soaker_Dive while the crane drops him into the tank). Their cameras are in the level's
+// .bsp as the goals' are (thps3_cameras.ts), written and loaded by the career's LoadCameras; cameraRewrites makes the
+// names THPS3 writes as strings THUG2's checksums. And THPS3's messages (MESSAGE_COMMANDS, messageRewrite).
+export const CAMERA_COMMANDS: readonly string[] = [
+    "PlaySkaterCamAnim",
+    "SetSkaterCamAnimSkippable",
+    "KillSkaterCamAnim",
+    "SkaterCamAnimFinished",
+    "SkaterCamAnimHeld",
+];
+export const CAREER_KEPT: readonly string[] = [
+    ...CAMERA_COMMANDS,
+    "PauseSkaters",
+    "UnPauseSkaters",
+    ...MESSAGE_COMMANDS,
+];
+
+// `Name = "<camera>"` (THPS3's string) -> `Name = <camera>` (THUG2's PlaySkaterCamAnim and the others read a checksum);
+// the names go into `cameras` (the ones the level's .bsp has are written and loaded - cmdConvert).
+export function cameraRewrites(cameras: Set<string>): Map<number, (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null> {
+    const rewrite = (toks: scriptPort.Tok[]): scriptPort.Tok[] =>
+        toks.map((t, k) => {
+            const key = toks[k - 2];
+            if (
+                (t.t === 0x1b || t.t === 0x1c) &&
+                toks[k - 1]?.t === 0x07 &&
+                key?.t === 0x16 &&
+                key.name() === c("Name")
+            ) {
+                const text = t.p.toString("latin1").replace(/\0+$/, "");
+                cameras.add(text);
+                return scriptPort.nameTok(c(text), t.i);
+            }
+            return t;
+        });
+    return new Map(CAMERA_COMMANDS.map((m) => [c(m), rewrite]));
 }
 
 // The animation commands a career ped's own script keeps (core's script_port leaves them out of every level script -

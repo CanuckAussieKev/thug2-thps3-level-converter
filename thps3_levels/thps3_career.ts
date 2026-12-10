@@ -387,13 +387,30 @@ export function goalCameraName(level: CareerLevel, kind: GoalCameraKind): string
     return level.texts.get(GOAL_CAMERA[kind]) ?? null;
 }
 
-// ` view_goals_cameras=[...]` for a goal whose camera the level has ("" for none).
+// How long THPS3's GameStart shows a goal at the run's start, in frames (each goal's `repeat <n>` of one frame, ended
+// sooner by its camera's end): the score goals and S-K-A-T-E 120 each, under one CameraStart played once across them
+// (Foundry's Cam_Goals: 480 frames, the four goals' 4 x 120), the tape 200, the trick spot 150, a scripted goal until
+// its camera ends (no count). THUG2's classic intro shows every goal 180 frames: with that, Cam_Goals ended in the third
+// score goal and S-K-A-T-E started it again from the beginning (round SUBHOUSES). `view_goals_frames` gives the
+// intro THPS3's (make_menu_level's classic_mode_menu overlay reads it - ported_careers.ts).
+const GOAL_FRAMES: Readonly<Partial<Record<GoalCameraKind, number>>> = {
+    HighScore: 120,
+    ProScore: 120,
+    SickScore: 120,
+    Skate: 120,
+    SecretTape: 200,
+    TrickSpot: 150,
+};
+
+// ` view_goals_cameras=[...] view_goals_frames=<n>` for a goal whose camera the level has ("" for none).
 function viewCameras(level: CareerLevel, kind: GoalCameraKind, cameras: ReadonlyMap<string, CareerCamera>): string {
     const name = goalCameraName(level, kind);
     const camera = name === null ? undefined : cameras.get(name.toLowerCase());
     return camera === undefined
         ? ""
-        : ` view_goals_cameras=[{name=${camera.name} frames=${camera.frames} skippable=1}]`;
+        : ` view_goals_cameras=[{name=${camera.name} frames=${camera.frames} skippable=1}] view_goals_frames=${
+              GOAL_FRAMES[kind] ?? camera.frames
+          }`;
 }
 
 // A career level's goals script (NeverScript), `name`: the script's name; `goals`: its pick-up goals (careerLevelQb);

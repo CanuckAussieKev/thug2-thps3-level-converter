@@ -60,7 +60,7 @@ test("the goals' cameras: THPS3's GameStart cameras as view_goals_cameras, loade
     const text = career.goalsScript(l, "foun_career_goals", goals, cameras);
     assert.match(
         text,
-        /AddGoal_HighScore .* view_goals_text="High" view_goals_cameras=\[\{name=Cam_Goals frames=480 skippable=1\}\]\n/,
+        /AddGoal_HighScore .* view_goals_text="High" view_goals_cameras=\[\{name=Cam_Goals frames=480 skippable=1\}\] view_goals_frames=120\n/,
     );
     // (the tape's camera isn't in the level: no cameras for it)
     assert.match(text, /AddGoal_SecretTape .* view_goals_text="Get the Secret Tape"\n/);

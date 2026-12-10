@@ -1149,6 +1149,8 @@ export class Port {
     careerQ: QbFile | null = null;
     careerStartNodes: string[] = [];
     careerStartReport = "";
+    careerTrickNames: string[] = []; // (THUG2's tricks' names - careerScripts.thug2TrickNames, the gap trick watch's)
+    careerCameras = new Set<string>(); // (the cameras the career copy's cut scenes play - careerScripts.cameraRewrites)
     private readonly models = new Map<string, Model | null>();
     readonly assets: pedsCars.Thug2Assets;
     // THPS3's own people (thps3_peds.ts); null: THUG2's people on THPS3's peds' places, as before (--thug2-peds)
@@ -1802,6 +1804,7 @@ export function portScripts(
     port.careerPedReport = "";
     port.linkGapReport = "";
     let careerAll = new Map<number, Buffer>(); // (the career copy's scripts, when the level has one)
+    port.careerCameras = new Set();
     if (port.careerLevel !== null) {
         const careerLevel = port.careerLevel;
         const careerNames = new Map(names);
@@ -1830,11 +1833,15 @@ export function portScripts(
                             ...ROTATION_REWRITES,
                             ...v.rewrites(),
                             ...(ped !== null ? careerScripts.animRewrites(ped) : []),
+                            ...careerScripts.cameraRewrites(port.careerCameras),
                         ]),
+                        port.thug2.scripts,
+                        port.careerTrickNames,
                     ),
                     shownPrefixes: shown,
-                    // (the peds' own scripts: THPS3's animation commands kept - careerScripts.PED_ANIM_COMMANDS)
-                    ...(ped !== null ? { keptIn: careerScripts.PED_ANIM_COMMANDS } : {}),
+                    // (the cut scenes' and messages' commands - careerScripts.CAREER_KEPT; the peds' own scripts:
+                    // THPS3's animation commands too - careerScripts.PED_ANIM_COMMANDS)
+                    keptIn: [...careerScripts.CAREER_KEPT, ...(ped !== null ? careerScripts.PED_ANIM_COMMANDS : [])],
                 },
             );
         const careerTr = translator(careerNames, vars);
@@ -1945,6 +1952,9 @@ export function portScripts(
         // (TPN-THPS3's replacements of ours: kept - THUGPRO's version stays the level's)
         for (const [k, code] of careerOut)
             if (!extra.replacing.has(k) && !out.get(k)?.equals(code)) port.careerScripts.set(k, code);
+        // (a THPS3 global of a THUG2 script's name is never brought: THPS3's message styles are structures, THUG2's
+        // scripts of the same names - panel_message_goal - that messageRewrite's create_panel_message runs)
+        for (const g of [...careerTr.usedGlobals]) if (port.thug2.scripts.has(g)) careerTr.usedGlobals.delete(g);
         port.careerGlobals = careerTr.globalsNs();
         port.careerVarsNs = vars.helpersNs();
         const leftOut = new Map(careerTr.leftOut);
@@ -3414,6 +3424,13 @@ export function cmdConvert(args: Args): void {
         );
         port.careerProvided = careerScripts.varHelperNames(port.careerSources);
         port.careerQbs = scriptNames(args.thps3, careerScripts.careerEdit);
+        port.careerTrickNames = careerScripts.thug2TrickNames(
+            [
+                ...prx.entries(path.join(port.thug2.root, "Data", "pre", "qb_scripts.prx"), (n) =>
+                    n.toLowerCase().endsWith(".qb"),
+                ),
+            ].map(([, data]) => data),
+        );
     }
     const careerLevels = new Map<string, thps3Career.PortedLevel>();
     const goalModels = new Set<string>();
@@ -3777,8 +3794,17 @@ export function cmdConvert(args: Args): void {
                 cameras,
             );
             // (the cameras its goals name: written beside the level, loaded by the career's LoadCameras - THUG2's
-            // load_level runs it after the level's .qb files, outside network games; only the career .qb has it)
+            // load_level runs it after the level's .qb files, outside network games; only the career .qb has it.
+            // And those the career copy's cut scenes play - careerScripts.cameraRewrites, round SUBHOUSES)
             const usedCameras = [...new Set(c.usedCameras)].map((n) => cameras.get(n.toLowerCase())!);
+            if (port !== null && careerLevel.competition === null) {
+                for (const name of [...port.careerCameras].sort(compareStr)) {
+                    const camera = bspCameras.find((cam) => cam.checksum === qb.checksum(name));
+                    if (!camera?.frames.length || usedCameras.some((u) => u.name.toLowerCase() === name.toLowerCase()))
+                        continue;
+                    usedCameras.push({ name, frames: Math.round(camera.frames.at(-1)!.time * 60), camera });
+                }
+            }
             for (const cam of usedCameras)
                 fs.writeFileSync(
                     path.join(levelDir, `${cam.name}.ska.xbx`),
@@ -3800,7 +3826,11 @@ ${thps3Career.loadCamerasScript(name, usedCameras)}`,
                 for (const s of [...port.careerSources, port.careerLevel])
                     if (s !== null) for (const [k, v] of s.names) if (!scriptNamesAll.has(k)) scriptNamesAll.set(k, v);
                 for (const id of port.careerGoals) scriptNamesAll.set(qb.checksum(id), id);
-                for (const t of ["GoalManager_HasWonGoal", careerScripts.START_GAP_TRICK])
+                for (const t of [
+                    "GoalManager_HasWonGoal",
+                    careerScripts.START_GAP_TRICK,
+                    careerScripts.CREATE_PANEL_MESSAGE,
+                ])
                     scriptNamesAll.set(qb.checksum(t), t);
                 fs.writeFileSync(careerPath, scriptPort.appendScripts(read(careerPath), ownScripts, scriptNamesAll));
             }

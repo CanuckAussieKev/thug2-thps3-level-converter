@@ -147,3 +147,86 @@ test("link gaps: a statement ending a gap without a GapID", () => {
     );
     assert.deepEqual([...ends].sort(), [1, 2]);
 });
+
+const str = (text: string): scriptPort.Tok => new scriptPort.Tok(0x1b, Buffer.from(`${text}\0`, "latin1"), 0);
+const strings = (toks: scriptPort.Tok[]): string[] =>
+    toks.filter((t) => t.t === 0x1b).map((t) => t.p.toString("latin1").replace(/\0+$/, ""));
+
+test("a gap trick's text: every THUG2 trick whose name contains it, case aside (THPS3's CheckGapTricks)", () => {
+    assert.deepEqual(cs.gapTrickNames("50-50", ["BS 50-50", "FS 50-50", "5-0", "Nosegrind"]), [
+        "50-50",
+        "BS 50-50",
+        "FS 50-50",
+    ]);
+    assert.deepEqual(cs.gapTrickNames("heelflip", ["Heelflip", "Varial Heelflip"]), [
+        "heelflip",
+        "Heelflip",
+        "Varial Heelflip",
+    ]);
+    const rw = cs.careerRewrites("foun", new Set(), new Map(), null, ["BS 50-50", "FS 50-50"]);
+    const out = rw.get(qb.checksum("StartGapTrick"))!([
+        word("StartGapTrick"),
+        word("tricktext"),
+        eq(),
+        str("50-50"),
+        word("GapScript"),
+        eq(),
+        word("Got_TrickSpot"),
+    ])!;
+    assert.equal(out[0]!.name(), qb.checksum(cs.START_GAP_TRICK));
+    assert.deepEqual(strings(out), ["50-50", "50-50", "BS 50-50", "FS 50-50"]);
+    assert.ok(out.some((t) => t.name() === qb.checksum("tricktexts")));
+});
+
+test("THUG2's trick names: Name= texts, not files", () => {
+    const tok = (b: Buffer[]): Buffer => Buffer.concat(b);
+    const nameIs = (text: string, local: boolean): Buffer => {
+        const len = Buffer.alloc(4);
+        len.writeUInt32LE(text.length + 1, 0);
+        const crc = Buffer.alloc(4);
+        crc.writeUInt32LE(qb.checksum("Name"), 0);
+        return tok([Buffer.from([0x16]), crc, Buffer.from([0x07, local ? 0x1c : 0x1b]), len, Buffer.from(`${text}\0`)]);
+    };
+    const data = tok([
+        nameIs("BS 50-50", true),
+        nameIs("anims\\x\\Init_FiftyFifty.ska", false),
+        nameIs("Melon", false),
+    ]);
+    assert.deepEqual(cs.thug2TrickNames([data]), ["BS 50-50", "Melon"]);
+});
+
+test("messages: THPS3's panel / local messages as create_panel_message; an icon-only one left out", () => {
+    const rw = cs.messageRewrite(new Set([qb.checksum("panel_message_goalcomplete")]));
+    const out = rw([
+        word("LaunchPanelMessage"),
+        str("1 of 5 Valves Un-Jammed"),
+        word("properties"),
+        eq(),
+        word("panel_message_goal"),
+    ])!;
+    assert.equal(out[0]!.name(), qb.checksum(cs.CREATE_PANEL_MESSAGE));
+    assert.deepEqual(strings(out), ["1 of 5 Valves Un-Jammed"]);
+    assert.equal(out.at(-1)!.name(), qb.checksum("panel_message_goal"));
+    const done = rw([word("LaunchLocalMessage"), str("You've found an axe!"), word("panel_message_goalcomplete")])!;
+    assert.equal(done.at(-1)!.name(), qb.checksum("panel_message_goalcomplete"));
+    assert.equal(
+        rw([word("LaunchLocalMessage"), word("id"), eq(), word("A01"), str("@"), word("panel_message_PickUp")]),
+        null,
+    );
+});
+
+test('cut scene cameras: Name="Cam_x" as a name, the camera recorded', () => {
+    const cameras = new Set<string>();
+    const rw = cs.cameraRewrites(cameras);
+    const out = rw.get(qb.checksum("PlaySkaterCamAnim"))!([
+        word("PlaySkaterCamAnim"),
+        word("skater"),
+        eq(),
+        int(0),
+        word("Name"),
+        eq(),
+        str("Cam_Soaker_Crane"),
+    ])!;
+    assert.equal(out.at(-1)!.name(), qb.checksum("Cam_Soaker_Crane"));
+    assert.deepEqual([...cameras], ["Cam_Soaker_Crane"]);
+});

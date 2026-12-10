@@ -92,6 +92,7 @@ export interface Competition {
     goldScore: number;
     bail: number;
     restartNode: string | null; // CompWaypointStart
+    competitors: string[]; // the other skaters: THPS3's pros' display names (readCompetitors)
 }
 
 export interface CareerLevel {
@@ -192,8 +193,28 @@ function levelBranches(g: Globals, script: string): Map<string, Word[][]> {
     return out;
 }
 
+// The skaters that compete against the player in THPS3's competitions: master_skater_list's pros that are available from
+// the start - is_pro and no unlock_flag (the nine secret characters, Darth Maul to X - Ray, carry one; the custom skater
+// is not a pro). THPS3's competition draws its competitors from its own profile list (round CAREER3's reading of its
+// competition start); the display names are the list's display_name.
+export function readCompetitors(qbs: readonly qb.QbFile[]): string[] {
+    const list = new Globals(qbs).value("master_skater_list");
+    if (!Array.isArray(list)) throw new FormatError("THPS3's master_skater_list not found");
+    const out: string[] = [];
+    for (const entry of list) {
+        if (!(entry instanceof qb.Struct) || entry.get("is_pro") !== 1 || entry.get("unlock_flag") !== undefined)
+            continue;
+        const name = entry.get("display_name");
+        if (typeof name !== "string")
+            throw new FormatError("THPS3's master_skater_list: a skater without a display_name");
+        out.push(name);
+    }
+    return out;
+}
+
 export function readCareer(qbs: readonly qb.QbFile[]): Career {
     const g = new Globals(qbs);
+    const competitors = readCompetitors(qbs);
     const start = levelBranches(g, "StartRunScript");
     const compIntro = levelBranches(g, "CompIntroSequence");
     const list = g.value("master_level_list");
@@ -257,6 +278,7 @@ export function readCareer(qbs: readonly qb.QbFile[]): Career {
                     goldScore: get("Gold_Score"),
                     bail: get("Bail"),
                     restartNode: restart instanceof qb.Name ? g.name(restart.value) : null,
+                    competitors,
                 };
             }
         }
@@ -462,6 +484,11 @@ export function goalsScript(
             `    GoalManager_AddGoal name=<goal_id> {`,
             `        params={Goal_Comp_GenericParams`,
             `            classic_mode_goal`,
+            // (THPS3's pros take the other places; goal_comp_activate shuffles the array - THUG2's own profiles
+            // are what the standings show without it)
+            ...(c.competitors.length > 0
+                ? [`            leader_board_names=[${c.competitors.map(nsString).join(", ")}]`]
+                : []),
             `            goal_text="Medal the Competition"`,
             `            view_goals_text="Medal the Competition"`,
             `            time=${COMPETITION_RUN_SECONDS}`,

@@ -86,6 +86,7 @@ test("a competition level: THUG2's Competition goal with THPS3's medal rules and
             goldScore: 150000,
             bail: Math.fround(0.35),
             restartNode: "TRG_Restart_Player1",
+            competitors: ["Tony Hawk", "Elissa Steamer"],
         },
     });
     const text = career.goalsScript(l, "si_career_goals");
@@ -96,6 +97,13 @@ test("a competition level: THUG2's Competition goal with THPS3's medal rules and
     assert.match(text, /bronze_score=45000 silver_score=80000 gold_score=150000\n/);
     assert.match(text, /bail=0\.35\n/);
     assert.match(text, /restart_node=TRG_Restart_Player1\n/);
+    // (THPS3's pros take the other places: leader_board_names, which goal_comp_activate passes to StartCompetition)
+    assert.match(text, /leader_board_names=\["Tony Hawk", "Elissa Steamer"\]\n/);
+    // (no competitors read: THUG2's own profiles are what the standings show)
+    assert.doesNotMatch(
+        career.goalsScript(level({ competition: { ...l.competition!, competitors: [] } }), "si_career_goals"),
+        /leader_board_names/,
+    );
     assert.deepEqual(career.goalIds(l, "si"), ["si_classic_goal_Competition"]);
 });
 
@@ -134,6 +142,7 @@ test("unlocks: goals in the goal levels, medals as goals in the competition leve
         goldScore: 120000,
         bail: 0.25,
         restartNode: null,
+        competitors: [],
     };
     assert.deepEqual(career.requirementMismatches(c), []);
     const ported = new Map([
@@ -181,6 +190,28 @@ test("THPS3's own career", { skip: !fs.existsSync(thps3) && "THPS3 not installed
         ],
     );
     const rio = c.levels[2]!.competition!;
+    // (the standings' other places: the 13 pros and the 4 Japanese skaters, all without an unlock_flag - the nine secret characters carry one)
+    const pros = [
+        "Tony Hawk",
+        "Steve Caballero",
+        "Kareem Campbell",
+        "Rune Glifberg",
+        "Eric Koston",
+        "Bucky Lasek",
+        "Bam Margera",
+        "Rodney Mullen",
+        "Chad Muska",
+        "Andrew Reynolds",
+        "Geoff Rowley",
+        "Elissa Steamer",
+        "Jamie Thomas",
+        "Junnosuke Y",
+        "Shin Okada",
+        "Hiroki Saegusa",
+        "Sukehachi",
+    ];
+    assert.deepEqual(career.readCompetitors(scriptNames("C:/Games/THPS3")), pros);
+    for (const l of c.levels) if (l.competition) assert.deepEqual(l.competition.competitors, pros);
     assert.deepEqual(
         [rio.bronze, rio.silver, rio.gold, rio.bronzeScore, rio.silverScore, rio.goldScore, rio.bail],
         [80, 85, 90, 25000, 70000, 120000, 0.25],
@@ -273,11 +304,17 @@ test("the career's .qb: the custom skater's letter line and the tape as career n
     assert.doesNotMatch(c.text, /TriggerScript|CreatedAtStart|Stat_Point/);
     assert.deepEqual(career.goalIds(l, "foun", c.goals), ["foun_classic_goal_Skate", "foun_classic_goal_SecretTape"]);
     // (a competition level: no pick-ups)
-    const comp = career.careerLevelQb({ ...l, competition: {} as career.Competition }, "si", array, names, {
-        letterPrefix: "TRG_Goal_LetterC",
-        tape: "TRG_Goal_Secret_Tape",
-        statPoints: STAT_POINTS,
-    });
+    const comp = career.careerLevelQb(
+        { ...l, competition: { competitors: [] } as unknown as career.Competition },
+        "si",
+        array,
+        names,
+        {
+            letterPrefix: "TRG_Goal_LetterC",
+            tape: "TRG_Goal_Secret_Tape",
+            statPoints: STAT_POINTS,
+        },
+    );
     assert.equal(comp.nodes, 0);
     assert.doesNotMatch(comp.text, /career_nodes/);
 });
@@ -297,7 +334,7 @@ test("the career's .qb: the custom skater's stat points as career nodes the fram
         ]);
     const array = [...STAT_POINTS, "TRG_Stat_Point_A01"].map(node);
     const rule = { letterPrefix: "TRG_Goal_LetterC", tape: "TRG_Goal_Secret_Tape", statPoints: STAT_POINTS };
-    for (const comp of [null, {} as career.Competition]) {
+    for (const comp of [null, { competitors: [] } as unknown as career.Competition]) {
         const c = career.careerLevelQb({ ...level({}), competition: comp }, "foun", array, names, rule);
         assert.deepEqual(
             c.goals.statPoints,

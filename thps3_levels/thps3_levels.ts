@@ -1214,6 +1214,42 @@ const isNumberValue = (v: QbValue | undefined): v is number | Float => typeof v 
 export const PED_WALK = "thps3_ped_walk";
 export const PED_STAND = "thps3_ped_stand";
 export const PED_SCRIPTS = `script ${PED_WALK} {\n    Ped_InitAI \n}\nscript ${PED_STAND} {\n    Ped_InitAI stand \n}\n`;
+
+// `Create name=<object>` as THPS3 means it: the object made when it isn't there. The level's start scripts run more
+// often in THUG2 than in THPS3 - the setup script runs the Player1 restart's script once (THPS3's start), and THUG2
+// runs a restart's TriggerScript again each time it puts the skater there (Rider reset: classic's start and every
+// run's) - and THUG2's Create makes another object of a node whose object is alive: Foundry's bucket, its controller
+// and the bucket director three times at a career's start, one bucket left hanging (round SUBHOUSES). A Create of a
+// pedestrian / game object / level object / vehicle node by name runs CREATE_ONCE (IsAlive first); prefix= creates
+// and other classes (geometry, rails: switched, not made) are as they were.
+export const CREATE_ONCE = "thps3_create_once";
+export const CREATE_ONCE_SCRIPT = `script ${CREATE_ONCE} {\n    if NOT IsAlive name=<name> {\n        Create name=<name> \n    } \n}\n`;
+const OBJECT_CLASSES = new Set(["pedestrian", "gameobject", "levelobject", "vehicle"]);
+export function objectNodeNames(converted: readonly Struct[], names: Names): Set<number> {
+    const out = new Set<number>();
+    for (const n of converted) {
+        if (n.get("Name") instanceof Name && OBJECT_CLASSES.has(nodes.classOf(n, names))) out.add(nameOf(n));
+    }
+    return out;
+}
+export function createOnceRewrite(
+    objects: ReadonlySet<number>,
+): Map<number, (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null> {
+    const name = qb.checksum("name");
+    return new Map([
+        [
+            qb.checksum("Create"),
+            (toks: scriptPort.Tok[]) => {
+                const args = toks.slice(1);
+                const value = args[2];
+                if (args.length !== 3 || args[0]!.name() !== name || args[1]!.t !== 0x07 || value?.t !== 0x16)
+                    return toks;
+                if (!objects.has(value.name()!)) return toks;
+                return [scriptPort.nameTok(qb.checksum(CREATE_ONCE), toks[0]!.i), ...args];
+            },
+        ],
+    ]);
+}
 export const FEMALE = "random_female_profile";
 // THPS3's cars as THUG2's (the models THUG2's own levels drive with Car_Generic01): (parts of THPS3's model name, THUG2
 // models - one picked by the car's name), the last the default. Their trigger scripts: THUG2's Car_Generic01, silent
@@ -1755,9 +1791,10 @@ export function portScripts(
     // (the kill scripts and LoadTerrain are the node array text's own - nodes.nodeArrayNs)
     const provided = new Set<number>([
         ...kills.keys(),
-        ...["LoadTerrain", PED_WALK, PED_STAND, ANIMAL_BIRD, ANIMAL_SHARK, CAR, CAR_BUS].map(qb.checksum),
+        ...["LoadTerrain", PED_WALK, PED_STAND, ANIMAL_BIRD, ANIMAL_SHARK, CAR, CAR_BUS, CREATE_ONCE].map(qb.checksum),
         ...extra.provided, // (TPN-THPS3: THUGPRO's new scripts, added to the file after)
     ]);
+    const createOnce = createOnceRewrite(objectNodeNames(converted, names));
     const tr = new scriptPort.Translator(
         sources,
         port.thug2,
@@ -1769,7 +1806,14 @@ export function portScripts(
         // (THPS3's ProximNodes are THUG2's: their scripts' `if inside` is THUG2's Inside command - proximInside; a
         // script called without arguments gets none, as THPS3 and THUGPRO call them - no inherited parameters since
         // round TPGOALS)
-        { provided, proximInside: true, undrawn, collisionOnly, rewrites: ROTATION_REWRITES, shownPrefixes: shown },
+        {
+            provided,
+            proximInside: true,
+            undrawn,
+            collisionOnly,
+            rewrites: new Map([...ROTATION_REWRITES, ...createOnce]),
+            shownPrefixes: shown,
+        },
     );
     const roots: [number, scriptPort.Context][] = [];
     for (const node of converted) {
@@ -1831,6 +1875,7 @@ export function portScripts(
                         port.careerGoals,
                         new Map([
                             ...ROTATION_REWRITES,
+                            ...createOnce,
                             ...v.rewrites(),
                             ...(ped !== null ? careerScripts.animRewrites(ped) : []),
                             ...careerScripts.cameraRewrites(port.careerCameras),
@@ -3120,7 +3165,13 @@ export function convertNodeArray(
             ? [...made.ownSets].sort((a, b) => compareStr(a[0], b[0])).map(([set]) => port.peds!.setScript(set))
             : [];
         text +=
-            globalsText + (setup ?? "") + PED_SCRIPTS + ANIMAL_SCRIPTS + CAR_SCRIPTS + loadAnimsNs(made.animals, own);
+            globalsText +
+            (setup ?? "") +
+            PED_SCRIPTS +
+            CREATE_ONCE_SCRIPT +
+            ANIMAL_SCRIPTS +
+            CAR_SCRIPTS +
+            loadAnimsNs(made.animals, own);
     }
     let report =
         `nodes: ${converted.length} of ${array.length} kept ${valueText(stats)}; ${triggers.size} kill zones, ` +

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as qb from "thug2-level-converter-core/level_port/qb.ts";
 import { Name, type QbValue, Struct, Vector } from "thug2-level-converter-core/level_port/qb.ts";
+import * as scriptPort from "thug2-level-converter-core/level_port/script_port.ts";
 import * as thug2Scene from "thug2-level-converter-core/level_port/thug2_scene.ts";
 import { zfightGates } from "thug2-level-converter-core/level_port/zfight_gate.ts";
 import { renameScene } from "./migrate_layouts.ts";
@@ -12,8 +13,11 @@ import {
     appendRails,
     applyNodeEdits,
     applySpawns,
+    CREATE_ONCE,
+    CREATE_ONCE_SCRIPT,
     careerStartNodes,
     collisionObjects,
+    createOnceRewrite,
     ctfNodes,
     legacyName,
     levelName,
@@ -543,4 +547,18 @@ test("career start state: THPS3's own CreatedAtStart where THUGPRO's edits diffe
     // a sector the career's own start scripts make stays CreatedAtStart
     const made = careerStartNodes(own, edited, converted, names, (k) => k === qb.checksum("UNBOARDED_01"), refs);
     assert.deepEqual(made.changed, ["DISHSTART_02 +CreatedAtStart"]);
+});
+
+test("Create of an object node by name: made once (CREATE_ONCE); prefix= and other nodes as they were", () => {
+    const word = (t: string): scriptPort.Tok => scriptPort.nameTok(qb.checksum(t), 0);
+    const eq = (): scriptPort.Tok => new scriptPort.Tok(0x07, Buffer.alloc(0), 0);
+    const rw = createOnceRewrite(new Set([qb.checksum("TRG_Ped_Bucket_Director")])).get(qb.checksum("Create"))!;
+    const ped = rw([word("Create"), word("name"), eq(), word("TRG_Ped_Bucket_Director")])!;
+    assert.equal(ped[0]!.name(), qb.checksum(CREATE_ONCE));
+    assert.equal(ped[3]!.name(), qb.checksum("TRG_Ped_Bucket_Director"));
+    const geometry = [word("Create"), word("name"), eq(), word("GenDoor01_Open")];
+    assert.equal(rw(geometry), geometry);
+    const prefix = [word("Create"), word("prefix"), eq(), word("TRG_Ped")];
+    assert.equal(rw(prefix), prefix);
+    assert.match(CREATE_ONCE_SCRIPT, /if NOT IsAlive name=<name> \{\n {8}Create name=<name>/);
 });

@@ -3256,6 +3256,7 @@ export function cmdConvert(args: Args): void {
     // THPS3's career (thps3_career.ts): each career level's goals script in its .qb, the career in careers/thps3.json
     const career = thps3Career.readCareer(globalQbs);
     const pickupRule = thps3Career.readPickupRule(globalQbs);
+    const careerStats = thps3Career.readCareerStats(globalQbs);
     if (port !== null) {
         // (THPS3's own scripts, not TP-41's free-skate edits: those make THPS3's free skate THUGPRO's - goal-done
         // branches taken, e.g. Subway's ALF_SUB_Status `GetGoal Goal=GOAL_SCRIPTED1` decided true, which killed the
@@ -3680,7 +3681,7 @@ ${thps3Career.loadCamerasScript(name, usedCameras)}`,
         for (const m of [...goalModels].sort(compareStr)) report.push(writeGoalModel(port, m, out, !args.noMips));
     if (careerLevels.size) {
         fs.mkdirSync(path.join(out, "careers"), { recursive: true });
-        const json = thps3Career.careerJson(career, careerLevels);
+        const json = thps3Career.careerJson(career, careerLevels, careerStats);
         fs.writeFileSync(path.join(out, "careers", "thps3.json"), `${JSON.stringify(json, null, 2)}\n`);
         report.push(`career: careers/thps3.json (${careerLevels.size} levels)`);
     }

@@ -191,11 +191,37 @@ test("THPS3's own career", { skip: !fs.existsSync(thps3) && "THPS3 not installed
     assert.deepEqual(career.requirementMismatches(c), []);
     // (the custom skater's pick-ups: SetUpSkaterDefaults' is_custom sets SKATE_LINE3, CreateSkateLines2 creates
     // TRG_Goal_LetterC for it; CreateSecretTape creates TRG_Goal_Secret_Tape)
+    // (and its stat points: is_custom sets STAT_SET_D, CreateTrickPoints2 creates TRG_Stat_Point_D0<n> for
+    // GOAL_STAT_POINT<n>)
     assert.deepEqual(career.readPickupRule(scriptNames("C:/Games/THPS3")), {
         letterPrefix: "TRG_Goal_LetterC",
         tape: "TRG_Goal_Secret_Tape",
+        statPoints: STAT_POINTS,
     });
+    // (the custom skater's stats: all 5, no points to spend; run / flip_speed at their mean)
+    const stats = career.readCareerStats(scriptNames("C:/Games/THPS3"));
+    assert.deepEqual(stats.start, {
+        air: 5,
+        run: 5,
+        ollie: 5,
+        speed: 5,
+        spin: 5,
+        switch: 5,
+        flip_speed: 5,
+        rail_balance: 5,
+        lip_balance: 5,
+        manual_balance: 5,
+    });
+    assert.equal(stats.points_available, 0);
 });
+
+const STAT_POINTS = [
+    "TRG_Stat_Point_D01",
+    "TRG_Stat_Point_D02",
+    "TRG_Stat_Point_D03",
+    "TRG_Stat_Point_D04",
+    "TRG_Stat_Point_D05",
+];
 
 test("the career's .qb: the custom skater's letter line and the tape as career nodes, THUG2's pick-up goals", () => {
     const names = new Map<number, string>();
@@ -223,6 +249,7 @@ test("the career's .qb: the custom skater's letter line and the tape as career n
     const c = career.careerLevelQb(l, "foun", array, names, {
         letterPrefix: "TRG_Goal_LetterC",
         tape: "TRG_Goal_Secret_Tape",
+        statPoints: STAT_POINTS,
     });
     assert.deepEqual(
         c.goals.skate,
@@ -249,7 +276,47 @@ test("the career's .qb: the custom skater's letter line and the tape as career n
     const comp = career.careerLevelQb({ ...l, competition: {} as career.Competition }, "si", array, names, {
         letterPrefix: "TRG_Goal_LetterC",
         tape: "TRG_Goal_Secret_Tape",
+        statPoints: STAT_POINTS,
     });
     assert.equal(comp.nodes, 0);
     assert.doesNotMatch(comp.text, /career_nodes/);
+});
+
+test("the career's .qb: the custom skater's stat points as career nodes the framework picks up, in every level", () => {
+    const names = new Map<number, string>();
+    const name = (t: string): qb.Name => {
+        names.set(qb.checksum(t), t);
+        return new qb.Name(qb.checksum(t));
+    };
+    const node = (n: string): qb.Struct =>
+        new qb.Struct([
+            [name("Position"), new qb.Vector("vector", [1, 2, 3])],
+            [name("Name"), name(n)],
+            [name("model"), "Stat_Point"],
+            [name("TriggerScript"), name(`Foun${n}Script`)],
+        ]);
+    const array = [...STAT_POINTS, "TRG_Stat_Point_A01"].map(node);
+    const rule = { letterPrefix: "TRG_Goal_LetterC", tape: "TRG_Goal_Secret_Tape", statPoints: STAT_POINTS };
+    for (const comp of [null, {} as career.Competition]) {
+        const c = career.careerLevelQb({ ...level({}), competition: comp }, "foun", array, names, rule);
+        assert.deepEqual(
+            c.goals.statPoints,
+            STAT_POINTS.map((p) => `${p}_Career`),
+        );
+        assert.equal(c.nodes, 5);
+        assert.deepEqual([...c.models], ["Stat_Point"]);
+        assert.match(
+            c.text,
+            /Name=TRG_Stat_Point_D03_Career\s.*?CreatedAtStart\s+TriggerScript=ported_career_stat_point/s,
+        );
+        assert.match(
+            c.text,
+            /params=\{\s+flag=foun_stat_point_3\s+flags=\[foun_stat_point_1, foun_stat_point_2, foun_stat_point_3, foun_stat_point_4, foun_stat_point_5\]\s+\}/,
+        );
+        assert.doesNotMatch(c.text, /TRG_Stat_Point_A01/);
+    }
+    // (a set not whole: left out, reported)
+    const part = career.careerLevelQb(level({}), "foun", array.slice(1), names, rule);
+    assert.equal(part.goals.statPoints, undefined);
+    assert.match(part.report.join("\n"), /stat points left out - 4 of the 5/);
 });

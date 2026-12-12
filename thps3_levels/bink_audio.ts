@@ -340,10 +340,11 @@ function concat(parts: Float32Array[]): Float32Array {
 // a band's noise stays MASK_SNR_DB under the loudest masking it gets - its own power, or a neighbour band's lowered by
 // SPREAD_UP_DB a band towards the higher bands (SPREAD_DOWN_DB towards the lower) -, and never needs to be under the
 // threshold of hearing (Terhardt's curve, full scale taken as 96 dB SPL). Bink's bands are the critical bands, so a
-// band is about a bark. With THPS3's 96 kbit/s MP3s this comes out about 250 kbit/s, 21 dB signal to added noise
-// (measured: Ace of Spades, 18 dB at 230 kbit/s, 15 dB at 205; THUG2's own music files run about 130 kbit/s at 48 kHz -
-// RAD's encoder is the better one).
-export const MASK_SNR_DB = 20;
+// band is about a bark. With THPS3's 96 kbit/s MP3s this comes out about 295 kbit/s, 25 dB signal to added noise in
+// every band (measured on Ace of Spades: 21 dB at 250 kbit/s with 20, 18 dB at 230 with 18, 15 dB at 205 with 15;
+// THUG2's own music files run about 130 kbit/s at 48 kHz - RAD's encoder is the better one). Lower it for smaller
+// files if the ear can't tell.
+export const MASK_SNR_DB = 24;
 const SPREAD_UP_DB = 12;
 const SPREAD_DOWN_DB = 25;
 const FULL_SCALE_SPL = 96;

@@ -32,41 +32,6 @@ test("GetGoal becomes HasWonGoal, or never true without the goal", () => {
     assert.equal(getGoal([word("GetGoal"), word("Goal"), eq(), word("GOAL_TAPE")]), null);
 });
 
-test("object variables as tags", () => {
-    const vars = new cs.CareerVars(() => "x");
-    const rw = vars.rewrites();
-    const set = rw.get(qb.checksum("Obj_VarSet"))!([
-        word("Obj_VarSet"),
-        word("var"),
-        eq(),
-        int(0),
-        word("value"),
-        eq(),
-        int(0),
-    ])!;
-    assert.equal(set[0]!.name(), qb.checksum("thps3_career_var_set_0"));
-    const test5 = rw.get(qb.checksum("Obj_VarEQ"))!([
-        word("Obj_VarEQ"),
-        word("var"),
-        eq(),
-        int(0),
-        word("value"),
-        eq(),
-        int(5),
-    ])!;
-    assert.deepEqual(
-        test5.map((t) => t.name()),
-        [qb.checksum("GetSingleTag"), qb.checksum("thps3_var_0_5")],
-    );
-    rw.get(qb.checksum("Obj_VarGT"))!([word("Obj_VarGT"), word("var"), eq(), int(0), word("value"), eq(), int(5)]);
-    const ns = vars.helpersNs();
-    assert.ok(ns.includes("script thps3_career_var_set_0 {"));
-    assert.ok(ns.includes("script thps3_career_var_inc_0 {"));
-    assert.ok(ns.includes("SetTags thps3_var_0_gt_5=1"));
-    // (a counter stops at one more than the largest value tested: 5, and > 5 -> 6 -> top 7)
-    assert.ok(ns.includes("value = 7"));
-});
-
 // (compiled statements: names 0x16 + checksum, `=` 0x07, end of line 0x01)
 const code = (...lines: string[][]): Buffer =>
     Buffer.concat(

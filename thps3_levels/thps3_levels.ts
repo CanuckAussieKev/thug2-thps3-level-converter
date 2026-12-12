@@ -17,6 +17,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { FormatError } from "thug2-level-converter-core/level_port/binio.ts";
 import * as common from "thug2-level-converter-core/level_port/common.ts";
+import { recordDrop, setDropScope } from "thug2-level-converter-core/level_port/drop_audit.ts";
 import * as geometry from "thug2-level-converter-core/level_port/geometry.ts";
 import { mipDown } from "thug2-level-converter-core/level_port/mips.ts";
 import * as movers from "thug2-level-converter-core/level_port/movers.ts";
@@ -37,6 +38,7 @@ import {
 } from "thug2-level-converter-core/level_port/qb.ts";
 import * as scriptPort from "thug2-level-converter-core/level_port/script_port.ts";
 import * as staging from "thug2-level-converter-core/level_port/staging.ts";
+import * as streamPack from "thug2-level-converter-core/level_port/stream_pack.ts";
 import * as tex from "thug2-level-converter-core/level_port/tex.ts";
 import * as thug2Col from "thug2-level-converter-core/level_port/thug2_col.ts";
 import * as thug2Scene from "thug2-level-converter-core/level_port/thug2_scene.ts";
@@ -1112,8 +1114,6 @@ export class Port {
     careerScripts = new Map<number, Buffer>();
     careerGlobals = "";
     careerReport = "";
-    careerProvided: number[] = []; // (the counters' scripts every career copy may call - careerScripts.varHelperNames)
-    careerVarsNs = ""; // (the level's counters' scripts - careerScripts.CareerVars)
     // (round CAREER3c: the peds that keep their own THPS3 scripts in the career - careerScripts.goalPeds - with the
     // animations those scripts play; careerPedNodes: their career copies as NeverScript, careerPedReport a line;
     // linkGapReport: the link gaps' start nodes, their Links kept - round CAREER3e)
@@ -1131,6 +1131,7 @@ export class Port {
     careerStartReport = "";
     careerTrickNames: string[] = []; // (THUG2's tricks' names - careerScripts.thug2TrickNames, the gap trick watch's)
     careerCameras = new Set<string>(); // (the cameras the career copy's cut scenes play - careerScripts.cameraRewrites)
+    streams = new Set<number>(); // (round NODROP: the streams the levels' scripts play - thps3Music.writeStreams)
     private readonly models = new Map<string, Model | null>();
     readonly assets: pedsCars.Thug2Assets;
     // THPS3's own people (thps3_peds.ts); null: THUG2's people on THPS3's peds' places, as before (--thug2-peds)
@@ -1429,6 +1430,7 @@ export class PortedNodes {
 
     private leftOut(what: string): Struct {
         this.count(what);
+        recordDrop("free skate nodes", what); // (round NODROP: the drop audit)
         return new Struct([[key(this.names, "Class"), key(this.names, "LeftOut")]]);
     }
 
@@ -1793,6 +1795,10 @@ export function portScripts(
             collisionOnly,
             rewrites: new Map([...ROTATION_REWRITES, ...createOnce]),
             shownPrefixes: shown,
+            auditPart: "free skate",
+            // (round NODROP: a game object's stream commands kept - writeLevelQb's nodes.supportStreams gives the objects
+            // that run them the component)
+            components: { [scriptPort.OBJECT]: ["stream"] },
         },
     );
     const roots: [number, scriptPort.Context][] = [];
@@ -1823,7 +1829,6 @@ export function portScripts(
     port.careerScripts = new Map();
     port.careerGlobals = "";
     port.careerReport = "";
-    port.careerVarsNs = "";
     port.careerPeds = [];
     port.careerPedReport = "";
     port.linkGapReport = "";
@@ -1832,11 +1837,10 @@ export function portScripts(
     if (port.careerLevel !== null) {
         const careerLevel = port.careerLevel;
         const careerNames = new Map(names);
-        const vars = new careerScripts.CareerVars((v) => careerNames.get(v) ?? `#${hex8(v)}`);
         const translator = (
             names: Names,
-            v: careerScripts.CareerVars,
             ped: ReadonlySet<number> | null = null,
+            part = "career",
         ): scriptPort.Translator =>
             new scriptPort.Translator(
                 [...port.careerSources, careerLevel],
@@ -1846,7 +1850,7 @@ export function portScripts(
                 allNames,
                 names,
                 {
-                    provided: [...provided, ...careerScripts.CAREER_PROVIDED, ...port.careerProvided],
+                    provided: [...provided, ...careerScripts.CAREER_PROVIDED],
                     proximInside: true,
                     undrawn,
                     collisionOnly,
@@ -1856,7 +1860,6 @@ export function portScripts(
                         new Map([
                             ...ROTATION_REWRITES,
                             ...createOnce,
-                            ...v.rewrites(),
                             ...(ped !== null ? careerScripts.animRewrites(ped) : []),
                             ...careerScripts.cameraRewrites(port.careerCameras),
                         ]),
@@ -1867,9 +1870,12 @@ export function portScripts(
                     // (the cut scenes' and messages' commands - careerScripts.CAREER_KEPT; the peds' own scripts:
                     // THPS3's animation commands too - careerScripts.PED_ANIM_COMMANDS)
                     keptIn: [...careerScripts.CAREER_KEPT, ...(ped !== null ? careerScripts.PED_ANIM_COMMANDS : [])],
+                    // (the drop audit's part: the career peds' first run is replaced by their second)
+                    auditPart: part,
+                    components: { [scriptPort.OBJECT]: ["stream"] }, // (round NODROP: as free skate's)
                 },
             );
-        const careerTr = translator(careerNames, vars);
+        const careerTr = translator(careerNames);
         const careerOut = careerTr.run(roots);
         // (round CAREER3c: THPS3's peds whose own scripts reach a goal's Got_ script keep them in the career -
         // careerScripts.goalPeds. Their scripts are translated apart, as run by a ped (scriptPort.PED), keeping THPS3's
@@ -1889,14 +1895,14 @@ export function portScripts(
         const animsOf = (sets: Iterable<string>): Set<number> =>
             new Set([...new Set(sets)].flatMap((set) => [...(port.peds?.setAnimNames(set) ?? [])]));
         const pedRoot = (s: number): [number, scriptPort.Context] => [s, scriptPort.PED];
-        const probe = translator(new Map(names), new careerScripts.CareerVars(() => ""), animsOf(pedSets.values())).run(
+        const probe = translator(new Map(names), animsOf(pedSets.values()), "career peds").run(
             [...pedScripts.values()].map(pedRoot),
         );
         const goalPeds = careerScripts.goalPeds(probe, pedScripts);
         const pedTr = translator(
             careerNames,
-            vars,
             animsOf(goalPeds.flatMap((p) => (pedSets.has(p) ? [pedSets.get(p)!] : []))),
+            "career peds",
         );
         const pedOut = pedTr.run(goalPeds.map((p) => pedRoot(pedScripts.get(p)!)));
         let pedConflicts = 0;
@@ -1981,7 +1987,6 @@ export function portScripts(
         // scripts of the same names - panel_message_goal - that messageRewrite's create_panel_message runs)
         for (const g of [...careerTr.usedGlobals]) if (port.thug2.scripts.has(g)) careerTr.usedGlobals.delete(g);
         port.careerGlobals = careerTr.globalsNs();
-        port.careerVarsNs = vars.helpersNs();
         const leftOut = new Map(careerTr.leftOut);
         for (const [k, v] of pedTr.leftOut) leftOut.set(k, (leftOut.get(k) ?? 0) + v);
         const careerLeft = [...leftOut].sort((a, b) => b[1] - a[1] || compareStr(a[0], b[0]));
@@ -3180,7 +3185,13 @@ export function writeLevelQb(
     // The node array's NeverScript text compiled, the brought scripts added (scriptPort.appendScripts); `tpNew`:
     // THUGPRO's new scripts too (TPN-THPS3: those whose name the file has already are left out and reported).
     // (network games: path followers, peds and cars kept out - no path manager or ped animations there -, restarts for the players)
-    const [netText, marked] = nodes.netGameNodes(text, scripts, netRestarts); // (PC-THPS3-4: netRestarts)
+    // (round NODROP: a stream component on every object whose scripts play streams on it - THPS3's objects could all
+    // play them; the stream commands are kept since - nodes.supportStreams)
+    const [streamText, streams] = nodes.supportStreams(text, scripts, port?.thug2.bodies ?? null);
+    if (port !== null) for (const c of streamPack.streamsPlayed(scripts.values())) port.streams.add(c);
+    if (streams)
+        print(`  ${path.win32.basename(file)}: ${streams} object(s) given a stream component (SupportStreams)`);
+    const [netText, marked] = nodes.netGameNodes(streamText, scripts, netRestarts); // (PC-THPS3-4: netRestarts)
     if (marked) print(`  ${path.win32.basename(file)}: ${marked} node(s) changed for network games`);
     common.nsCompile(ns, netText, file);
     let all: ReadonlyMap<number, Buffer> = scripts;
@@ -3445,7 +3456,6 @@ export function cmdConvert(args: Args): void {
         port.careerSources = sortedGlobQb(scriptsDir).map(
             (p) => new scriptPort.Source(careerScripts.careerEdit(read(p)), path.win32.basename(p).toLowerCase()),
         );
-        port.careerProvided = careerScripts.varHelperNames(port.careerSources);
         port.careerQbs = scriptNames(args.thps3, careerScripts.careerEdit);
         port.careerTrickNames = careerScripts.thug2TrickNames(
             [
@@ -3465,6 +3475,7 @@ export function cmdConvert(args: Args): void {
             continue;
         }
         const [base, sign, location, icon, levelNum] = row;
+        setDropScope(`thps3/${base.toLowerCase()}`); // (round NODROP: the drop audit's level)
         const entryStruct = master.get(qb.checksum(`Load_${base}`)) ?? null;
         const name = levelName(base, entryStruct, thug2Names, args.legacyNames);
         // (the generated materials' and objects' checksums keep the old name: the scene and collision stay as they
@@ -3503,9 +3514,6 @@ export function cmdConvert(args: Args): void {
             if (careerOf !== undefined && careerOf.competition === null) {
                 port.careerLevel = new scriptPort.Source(careerScripts.careerEdit(read(qbFile)), "level"); // (not TP-41's: as careerSources)
                 port.careerQ = new qb.QbFile(careerScripts.careerEdit(read(qbFile)), qbFile);
-                port.careerProvided = [
-                    ...new Set([...port.careerProvided, ...careerScripts.varHelperNames([port.careerLevel])]),
-                ];
                 port.careerGoals = new Set(
                     thps3Career.goalIds(careerOf, name, {
                         skate: [],
@@ -3825,10 +3833,7 @@ export function cmdConvert(args: Args): void {
                 pickupRule,
                 flags,
                 port !== null && careerLevel.competition === null
-                    ? careerScripts.careerScriptsNs(name, flags) +
-                          port.careerVarsNs +
-                          port.careerGlobals +
-                          port.careerPedAnims
+                    ? careerScripts.careerScriptsNs(name, flags) + port.careerGlobals + port.careerPedAnims
                     : "",
                 port === null
                     ? []
@@ -3878,6 +3883,7 @@ ${thps3Career.loadCamerasScript(name, usedCameras)}`,
                 ])
                     scriptNamesAll.set(qb.checksum(t), t);
                 fs.writeFileSync(careerPath, scriptPort.appendScripts(read(careerPath), ownScripts, scriptNamesAll));
+                for (const c of streamPack.streamsPlayed(ownScripts.values())) port.streams.add(c); // (round NODROP)
             }
             if (port !== null && careerLevel.competition === null) {
                 if (port.careerStartReport) c.report.push(port.careerStartReport);
@@ -3918,6 +3924,9 @@ ${thps3Career.loadCamerasScript(name, usedCameras)}`,
         fs.writeFileSync(path.join(out, "careers", "thps3.json"), `${JSON.stringify(json, null, 2)}\n`);
         report.push(`career: careers/thps3.json (${careerLevels.size} levels)`);
     }
+    // (round NODROP) THPS3's streams the levels' scripts play: the stream pack
+    if (port?.streams.size)
+        thps3Music.writeStreams(args.thps3, out, port.streams, streamPack.thug2Streams(args.thug2), report);
     // THPS3's own people the levels use: models, skeletons, animations, peds.json (thug2-level-converter-core/level_port/ped_models.ts)
     if (port?.peds) report.push(port.peds.write(out));
     portedLevels.writeManifest(path.join(out, portedLevels.MANIFEST), manifest);

@@ -52,16 +52,7 @@ export const START_GAP_TRICK = "thps3_career_start_gap_trick";
 const GAP_TRICK = "thps3_career_gap_trick";
 
 // The career's names the translator takes as the level's own (scriptPort TranslatorOptions.provided).
-// (THPS3's Obj_Var commands too: the translator checks a rewritten statement by its first word - CareerVars makes them
-// calls of the career's scripts and GetSingleTag tests)
-export const CAREER_PROVIDED: readonly number[] = [
-    ...GOT_SCRIPTS.keys(),
-    START_GAP_TRICK,
-    "Obj_VarSet",
-    "Obj_VarInc",
-    "Obj_VarEQ",
-    "Obj_VarGT",
-].map(c);
+export const CAREER_PROVIDED: readonly number[] = [...GOT_SCRIPTS.keys(), START_GAP_TRICK].map(c);
 
 // THPS3 script file bytes with the career's decided conditions written in (same length: the command's checksum
 // replaced by script_port's ALWAYS / NEVER marker, as TP-41's editScripts does).
@@ -313,155 +304,9 @@ export function gotCalls(scripts: ReadonlyMap<number, Uint8Array>): Map<FlagGoal
     return out;
 }
 
-// --- THPS3's object variables ----------------------------------------------------------------------------------------
-
-// THPS3's Obj_VarSet / Obj_VarInc / Obj_VarEQ / Obj_VarGT (an object's numbered counters: the scripted goals' counters -
-// Foundry's valves, Canada's grommets, Suburbia's pumpkins, Airport's terrorists and flags, the ship's chicks) have no
-// THUG2 command. The career keeps them as the object's tags (THUG2's SetTags / RemoveTags / GetSingleTag, the composite
-// object's members - engine/objects/entity.cpp): counter <x> holding v is the tag thps3_var_<x>_<v> (none: 0), with
-// thps3_var_<x>_nz while it isn't 0 and thps3_var_<x>_gt_<t> while it is more than a threshold a script tests. The
-// values a level's scripts test are all small literals: a counter stops at one more than the largest (every test still
-// comes out as THPS3's). Obj_VarSet / Obj_VarInc call the career .qb's scripts for the counter (thps3_career_var_set_<x>
-// value=v, thps3_career_var_inc_<x>), run on the same object; the tests become GetSingleTag of its tag.
-interface VarUse {
-    eq: Set<number>;
-    gt: Set<number>;
-    set: Set<number>;
-}
-
-const VAR_SET = c("Obj_VarSet");
-const VAR_INC = c("Obj_VarInc");
-const VAR_EQ = c("Obj_VarEQ");
-const VAR_GT = c("Obj_VarGT");
-
-function argValue(toks: readonly scriptPort.Tok[], key: string): scriptPort.Tok | undefined {
-    const at = toks.findIndex((t, k) => t.name() === c(key) && toks[k + 1]?.t === 0x07);
-    return at < 0 ? undefined : toks[at + 2];
-}
-
-function intOf(t: scriptPort.Tok | undefined): number | null {
-    return t !== undefined && (t.t === 0x17 || t.t === 0x18) ? t.p.readInt32LE(0) : null;
-}
-
-export class CareerVars {
-    readonly used = new Map<string, VarUse>();
-    private readonly text: (value: number) => string;
-
-    constructor(text: (value: number) => string) {
-        this.text = text;
-    }
-
-    // A counter's key: its number (var=0) or its global's name (var=VAR_GROMMET_COUNTER), lower case.
-    keyOf(t: scriptPort.Tok | undefined): string | null {
-        const n = intOf(t);
-        if (n !== null) return String(n);
-        if (t?.t === 0x16) return this.text(t.name()!).toLowerCase();
-        return null;
-    }
-
-    private use(key: string): VarUse {
-        let u = this.used.get(key);
-        if (u === undefined) {
-            u = { eq: new Set(), gt: new Set(), set: new Set() };
-            this.used.set(key, u);
-        }
-        return u;
-    }
-
-    rewrites(): Map<number, (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null> {
-        const name = (text: string, i: number): scriptPort.Tok => scriptPort.nameTok(c(text), i);
-        const out = new Map<number, (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null>();
-        out.set(VAR_SET, (toks) => {
-            const key = this.keyOf(argValue(toks, "var"));
-            const value = intOf(argValue(toks, "value"));
-            if (key === null || value === null) return null;
-            this.use(key).set.add(value);
-            const i = toks[0]!.i;
-            return [
-                name(`thps3_career_var_set_${key}`, i),
-                name("value", i),
-                new scriptPort.Tok(0x07, Buffer.alloc(0), i),
-                new scriptPort.Tok(0x17, toks.find((t) => intOf(t) === value && t !== toks[0])!.p, i),
-            ];
-        });
-        out.set(VAR_INC, (toks) => {
-            const key = this.keyOf(argValue(toks, "var"));
-            if (key === null) return null;
-            this.use(key);
-            return [name(`thps3_career_var_inc_${key}`, toks[0]!.i)];
-        });
-        for (const [command, gt] of [
-            [VAR_EQ, false],
-            [VAR_GT, true],
-        ] as const) {
-            out.set(command, (toks) => {
-                const key = this.keyOf(argValue(toks, "var"));
-                const value = intOf(argValue(toks, "value"));
-                if (key === null || value === null) return null;
-                const i = toks[0]!.i;
-                if (gt) {
-                    this.use(key).gt.add(value);
-                    return [name("GetSingleTag", i), name(`thps3_var_${key}_gt_${value}`, i)];
-                }
-                this.use(key).eq.add(value);
-                if (value === 0)
-                    return [
-                        new scriptPort.Tok(0x39, Buffer.alloc(0), i),
-                        name("GetSingleTag", i),
-                        name(`thps3_var_${key}_nz`, i),
-                    ];
-                return [name("GetSingleTag", i), name(`thps3_var_${key}_${value}`, i)];
-            });
-        }
-        return out;
-    }
-
-    // The counters' scripts (NeverScript) for the career's .qb.
-    helpersNs(): string {
-        const lines: string[] = [];
-        for (const [key, u] of [...this.used].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) {
-            const top = Math.max(0, ...u.eq, ...u.set, ...[...u.gt].map((t) => t + 1)) + 1;
-            const values = Array.from({ length: top }, (_, k) => k + 1);
-            const gts = [...u.gt].sort((a, b) => a - b);
-            const tags = [
-                `thps3_var_${key}_nz`,
-                ...values.map((v) => `thps3_var_${key}_${v}`),
-                ...gts.map((t) => `thps3_var_${key}_gt_${t}`),
-            ];
-            lines.push(`script thps3_career_var_set_${key} {`, `    RemoveTags tags=[${tags.join(" ")}]`);
-            lines.push(`    if (<value> > ${top}) {`, `        value = ${top}`, "    }");
-            lines.push("    if (<value> > 0) {", `        SetTags thps3_var_${key}_nz=1`, "    }");
-            for (const v of values)
-                lines.push(`    if (<value> = ${v}) {`, `        SetTags thps3_var_${key}_${v}=1`, "    }");
-            for (const t of gts)
-                lines.push(`    if (<value> > ${t}) {`, `        SetTags thps3_var_${key}_gt_${t}=1`, "    }");
-            lines.push("}", `script thps3_career_var_inc_${key} {`, "    v = 0");
-            for (const v of values)
-                lines.push(`    if GetSingleTag thps3_var_${key}_${v} {`, `        v = ${v}`, "    }");
-            lines.push(`    thps3_career_var_set_${key} value=(<v> + 1)`, "}");
-        }
-        return lines.length ? `${lines.join("\n")}\n` : "";
-    }
-}
-
-// Every counter the script files name (Obj_VarSet / Obj_VarInc var=...): its scripts' names, for the translator's
-// `provided` (made before the level's own are known).
-export function varHelperNames(sources: readonly scriptPort.Source[]): number[] {
-    const keys = new Set<string>();
-    for (const s of sources) {
-        const vars = new CareerVars((v) => s.names.get(v) ?? `#${v.toString(16)}`);
-        for (const toks of s.scripts.values()) {
-            toks.forEach((t, k) => {
-                if (t.name() !== VAR_SET && t.name() !== VAR_INC) return;
-                let end = k + 1;
-                while (end < toks.length && !EOL.has(toks[end]!.t)) end++;
-                const key = vars.keyOf(argValue(toks.slice(k, end), "var"));
-                if (key !== null) keys.add(key);
-            });
-        }
-    }
-    return [...keys].flatMap((k) => [c(`thps3_career_var_set_${k}`), c(`thps3_career_var_inc_${k}`)]);
-}
+// (THPS3's object variables - Obj_VarSet / Obj_VarInc / Obj_VarEQ / Obj_VarGT, the scripted goals' counters - were
+// object tags here until round NODROP: the decomp's engine has them on every object now (core added_members.ts), so
+// the career runs THPS3's statements as they are.)
 
 // --- THPS3's peds with goals of their own (round CAREER3c) -------------------------------------------------------------
 

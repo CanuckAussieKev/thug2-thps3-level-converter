@@ -20,6 +20,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as qb from "thug2-level-converter-core/level_port/qb.ts";
+import * as streamPack from "thug2-level-converter-core/level_port/stream_pack.ts";
 import { resolveInstall } from "thug2-level-converter-core/lib/install.ts";
 import * as binkAudio from "./bink_audio.ts";
 import { decodeMp3 } from "./mp3.ts";
@@ -121,4 +122,49 @@ export function writeMusic(thps3Dir: string, out: string, report: string[]): Son
         `music: ${songs.length} songs (streams\\music, ${(bytes / 1e6).toFixed(1)} MB, ${Math.round(seconds / 60)} min) - the career's playlist`,
     );
     return songs;
+}
+
+// (round NODROP) THPS3's streams the levels' scripts play (Obj_PlayStream / PlayStream <name>: their stream commands
+// are kept since this round - core script_port) as a stream pack: each Data\Streams\<folder>\<name>.mp3 decoded and
+// encoded as Bink audio (THUG2's stream format), into <staging>\streams\thps3\ (core stream_pack.ts), which
+// make_menu_level installs and the engine adds to its streams. A stream THUG2 has already (`thug2Has`) stays THUG2's;
+// one no file of THPS3's is found for is reported.
+export function writeStreams(
+    thps3Dir: string,
+    out: string,
+    wanted: ReadonlySet<number>,
+    thug2Has: ReadonlySet<number>,
+    report: string[],
+): void {
+    const streamsDir = findCaseless(path.join(resolveInstall(thps3Dir, "thps3"), "Data"), "Streams");
+    const files = new Map<number, string>();
+    const walk = (dir: string): void => {
+        for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+            if (e.isDirectory()) walk(path.join(dir, e.name));
+            else if (/\.mp3$/i.test(e.name))
+                files.set(qb.checksum(e.name.replace(/\.mp3$/i, "")), path.join(dir, e.name));
+        }
+    };
+    if (streamsDir !== null) walk(streamsDir);
+    const streams: streamPack.Stream[] = [];
+    const missing: string[] = [];
+    let shared = 0;
+    for (const c of [...wanted].sort((a, b) => a - b)) {
+        if (thug2Has.has(c)) {
+            shared += 1;
+            continue;
+        }
+        const file = files.get(c);
+        if (file === undefined) {
+            missing.push(c.toString(16).padStart(8, "0"));
+            continue;
+        }
+        const audio = decodeMp3(fs.readFileSync(file));
+        streams.push({ checksum: c, data: binkAudio.encode(audio.channels, audio.rate) });
+    }
+    if (streams.length) streamPack.writeStreamPack(out, "thps3", streams);
+    report.push(
+        `streams: ${streams.length} of THPS3's in streams${path.sep}thps3 (THUG2 has ${shared})` +
+            (missing.length ? `; not in THPS3's files: ${missing.join(", ")}` : ""),
+    );
 }

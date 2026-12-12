@@ -1932,7 +1932,7 @@ export function portScripts(
         port.careerPeds = goalPeds.map((p) => ({
             name: p,
             script: pedScripts.get(p)!,
-            anims: careerScripts.pedAnims(careerOut, [pedScripts.get(p)!]),
+            anims: careerScripts.pedAnims(careerOut, [pedScripts.get(p)!], pedTr.globals),
         }));
         // Their career copies (the career's .qb's node array - PortedCareer_AddNodes, career-framework R7: a node of a
         // level node's name replaces it): the level's ped node with THPS3's TriggerScript in place of THUG2's ped AI and
@@ -2001,9 +2001,18 @@ export function portScripts(
         // (TPN-THPS3's replacements of ours: kept - THUGPRO's version stays the level's)
         for (const [k, code] of careerOut)
             if (!extra.replacing.has(k) && !out.get(k)?.equals(code)) port.careerScripts.set(k, code);
+        // (the goal peds' scripts are the career's too - their translator's globals go into the career's .qb with the
+        // rest: before round THPS3GOALS part 3 they were dropped, and a call naming one - sk3_pedscripts'
+        // `ImpressPed_Startup GrommetParams` - ran without its parameters: `Obj_PlayAnim Anim=<Idle2toIdle>` played no
+        // animation, which THUG2 times by its set's own header - a range the timeline can't wrap)
+        const pedGlobals = [...pedTr.usedGlobals].filter((g) => !careerTr.usedGlobals.has(g));
+        for (const g of pedGlobals) careerTr.usedGlobals.add(g);
         // (a THPS3 global of a THUG2 script's name is never brought: THPS3's message styles are structures, THUG2's
         // scripts of the same names - panel_message_goal - that messageRewrite's create_panel_message runs)
         for (const g of [...careerTr.usedGlobals]) if (port.thug2.scripts.has(g)) careerTr.usedGlobals.delete(g);
+        port.careerPedReport += `; the peds' own globals: ${pedGlobals.length}${
+            pedGlobals.length ? ` (${pedGlobals.map((g) => qb.nameText(g, names)).join(", ")})` : ""
+        }`;
         port.careerGlobals = careerTr.globalsNs();
         port.careerVarsNs = vars.helpersNs();
         const leftOut = new Map(careerTr.leftOut);

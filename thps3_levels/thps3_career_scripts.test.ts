@@ -73,6 +73,7 @@ const code = (...lines: string[][]): Buffer =>
         lines.flatMap((line) => [
             ...line.map((w) => {
                 if (w === "=") return Buffer.from([0x07]);
+                if (w === "<") return Buffer.from([0x2d]); // (a parameter: `<name>`)
                 const b = Buffer.alloc(5);
                 b[0] = 0x16;
                 b.writeUInt32LE(qb.checksum(w), 1);
@@ -110,6 +111,36 @@ test("ped animations: every name after Anim = up to the next key, through the sc
     assert.deepEqual(
         [...cs.pedAnims(scripts, [qb.checksum("A")])].sort(),
         ["StuckPull", "Punch", "push"].map(qb.checksum).sort(),
+    );
+});
+
+test("ped animations named by a parameter: the values calls and the structures they name give it", () => {
+    // (sk3_pedscripts: ImpressPed_Startup GrommetParams -> ImpressPed_Waiting: Obj_CycleAnim Anim = <Idle2>)
+    const scripts = new Map<number, Buffer>([
+        [qb.checksum("A"), code(["Startup", "GrommetParams"], ["Waiting", "Idle3", "=", "Wave"])],
+        [qb.checksum("Startup"), code(["Waiting"])],
+        [
+            qb.checksum("Waiting"),
+            code(["Obj_CycleAnim", "Anim", "=", "<", "Idle2"], ["Obj_PlayAnim", "Anim", "=", "<", "Idle3"]),
+        ],
+    ]);
+    const globals = new Map<number, qb.QbValue>([
+        [
+            qb.checksum("GrommetParams"),
+            new qb.Struct([
+                [new qb.Name(qb.checksum("Idle2")), new qb.Name(qb.checksum("GrommetIdle"))],
+                [new qb.Name(qb.checksum("Walk")), new qb.Name(qb.checksum("NotPlayed"))],
+            ]),
+        ],
+        [
+            qb.checksum("ChickParams"),
+            new qb.Struct([[new qb.Name(qb.checksum("Idle2")), new qb.Name(qb.checksum("Unnamed"))]]),
+        ],
+    ]);
+    // (the parameters' own names are no animations; ChickParams isn't named by the scripts run)
+    assert.deepEqual(
+        [...cs.pedAnims(scripts, [qb.checksum("A")], globals)].sort(),
+        ["GrommetIdle", "Wave"].map(qb.checksum).sort(),
     );
 });
 

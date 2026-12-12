@@ -581,10 +581,20 @@ export function goalPeds(
 
 // The animations (their names' checksums) the scripts a ped runs play: every name after `Anim =` up to the
 // statement's next `key =` (a random choice lists several: `Anim = t2f Punch t2e push`). `roots`: the peds' scripts.
-export function pedAnims(scripts: ReadonlyMap<number, Uint8Array>, roots: readonly number[]): Set<number> {
+// An animation named by a parameter (`Anim = <Idle2>` - sk3_pedscripts' people: ImpressPed_Waiting) is the parameter's
+// value, not its name: every value the reached scripts give that key (`Idle2 = GrommetIdle` in a call) and every one a
+// structure in `globals` they name gives it (`ImpressPed_Startup GrommetParams`: GrommetParams' Idle2 = GrommetIdle).
+export function pedAnims(
+    scripts: ReadonlyMap<number, Uint8Array>,
+    roots: readonly number[],
+    globals: ReadonlyMap<number, qb.QbValue> = new Map(),
+): Set<number> {
     const anim = c("Anim");
     const out = new Set<number>();
     const seen = new Set<number>();
+    const params = new Set<number>(); // the parameters an Anim names
+    const given = new Map<number, Set<number>>(); // key -> the names the scripts' `key = name` give it
+    const named = new Set<number>(); // the globals the scripts name
     const todo = [...roots];
     while (todo.length) {
         const s = todo.pop()!;
@@ -598,15 +608,29 @@ export function pedAnims(scripts: ReadonlyMap<number, Uint8Array>, roots: readon
             if (t !== 0x16) continue;
             const v = p.readUInt32LE(0);
             if (scripts.has(v)) todo.push(v);
+            if (globals.has(v)) named.add(v);
+            if (toks[i + 1]?.[1] === 0x07 && toks[i + 2]?.[1] === 0x16 && toks[i - 1]?.[1] !== 0x2d) {
+                const values = given.get(v) ?? new Set<number>();
+                values.add(toks[i + 2]![2].readUInt32LE(0));
+                given.set(v, values);
+            }
             if (v !== anim || toks[i + 1]?.[1] !== 0x07) continue;
             for (let k = i + 2; k < toks.length; k++) {
                 const [, tk, pk] = toks[k]!;
                 if (EOL.has(tk)) break;
                 if (tk !== 0x16) continue;
                 if (toks[k + 1]?.[1] === 0x07) break;
-                out.add(pk.readUInt32LE(0));
+                if (toks[k - 1]?.[1] === 0x2d) params.add(pk.readUInt32LE(0));
+                else out.add(pk.readUInt32LE(0));
             }
         }
+    }
+    for (const key of params) for (const v of given.get(key) ?? []) out.add(v);
+    for (const g of named) {
+        const value = globals.get(g);
+        if (!(value instanceof qb.Struct)) continue;
+        for (const [k, v] of value.entries)
+            if (k !== null && params.has(k.value) && v instanceof qb.Name) out.add(v.value);
     }
     return out;
 }

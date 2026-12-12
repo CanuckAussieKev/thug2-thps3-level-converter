@@ -14,7 +14,8 @@
 // JS_Mid_Lamp_ShakeTrigger) gets a copy per node (`<script>__<node>`), and so does every script between the node's
 // TriggerScript and it that other nodes reach too, their calls renamed to the copies (a script only that node reaches
 // is changed in place; a TriggerScript copied is the node's TriggerScript then). A script no node reaches (a level's
-// start scripts) runs for no node: its statements are left as they are (nothing, as THUG2 does). Done on the
+// start scripts, a shared script only other levels' nodes run) runs for no node: no links, so no statements (round
+// THPS3GOALS part 2: each such script's other statements kept). Done on the
 // translator's sources before translation (scriptPort.Source token lists), so everything after - the translation's
 // checks (a link not converted: its statement left out), thps3_create_once, the career's goal-ped walk - sees plain
 // named statements.
@@ -33,7 +34,7 @@ export interface LinksReport {
     statements: number; // `<command> Links` statements in the scripts nodes reach
     expanded: number; // ...rewritten to statements naming the links
     copies: number; // per-node script copies made
-    noNode: number; // statements in scripts no node reaches (left as they are)
+    noNode: number; // statements in scripts no node of the level reaches (no running node, no links: left out)
     made: Map<number, string>; // the copies' names
 }
 
@@ -193,6 +194,10 @@ export function expandLinks(
     for (const [s, n] of withLinks) {
         const rs = reachers.get(s) ?? [];
         if (!rs.length) {
+            // (no node of this level runs it - a shared script another level's nodes run, or one only a start script
+            // reaches: it runs for no node, which has no links - THPS3's `Create Links` there makes nothing. The
+            // rule's statement per link: none.)
+            where.get(s)!.scripts.set(s, expandBody(body(s), [], new Map()));
             report.noNode += n;
             continue;
         }
@@ -259,6 +264,6 @@ export function reportText(r: LinksReport): string {
     return (
         `Links statements (a node command on the running node's links): ${r.statements} in scripts nodes run, ` +
         `${r.expanded} made statements naming the links, ${r.copies} script copies per node; ` +
-        `${r.noNode} in scripts no node runs (left as they are)`
+        `${r.noNode} in scripts no node of the level runs (no links to name: left out)`
     );
 }

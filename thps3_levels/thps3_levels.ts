@@ -54,6 +54,7 @@ import * as thugproGoals from "thug2-thugpro-compat/thugpro_goals.ts";
 import * as thugproKills from "thug2-thugpro-compat/thugpro_kills.ts";
 import * as collfix from "./collfix.ts";
 import * as thps3 from "./thps3.ts";
+import { rewriteBouncyGo } from "./thps3_bouncy.ts";
 import * as thps3Cameras from "./thps3_cameras.ts";
 import * as thps3Career from "./thps3_career.ts";
 import * as careerScripts from "./thps3_career_scripts.ts";
@@ -1116,6 +1117,7 @@ export class Port {
     careerLevelFiles: string[] = []; // (the THPS3 script files naming CareerLevelIs)
     careerLevel: scriptPort.Source | null = null;
     careerGoals = new Set<string>();
+    careerGoalScripts: number[] = []; // (the scripts its goal parameters run around the goals' cameras - thps3Career.goalScriptNames)
     careerScripts = new Map<number, Buffer>();
     careerGlobals = "";
     careerReport = "";
@@ -1885,7 +1887,12 @@ export function portScripts(
                 },
             );
         const careerTr = translator(careerNames, vars);
-        const careerOut = careerTr.run(roots);
+        // (and the scripts THPS3's GameStart / EndGame run around the goals' cameras - thps3Career.goalScriptNames: the
+        // goals script names them, the classic intro runs them)
+        const goalScriptRoots: [number, scriptPort.Context][] = port.careerGoalScripts.map((s) => [s, scriptPort.NONE]);
+        const careerOut = careerTr.run([...roots, ...goalScriptRoots.filter(([s]) => careerTr.canBring(s))]);
+        const lostGoalScripts = goalScriptRoots.filter(([s]) => !careerTr.canBring(s)).length;
+        if (lostGoalScripts) throw new FormatError(`${base}: ${lostGoalScripts} goal parameter script(s) not found`);
         // (round CAREER3c: THPS3's peds whose own scripts reach a goal's Got_ script keep them in the career -
         // careerScripts.goalPeds. Their scripts are translated apart, as run by a ped (scriptPort.PED), keeping THPS3's
         // animation commands that name an animation of THPS3's people's sets; a first run with every converted ped's
@@ -2898,13 +2905,16 @@ export function convertNodeArray(
                 false,
             );
         const [sources, r] = thps3Links.expandLinks([...port.sources, port.level], array, names, triggers);
-        port.levelSources = sources;
+        // (THPS3's BouncyObj_Go as the rigid body's RigidBody_SetVelocities - thps3_bouncy.ts)
+        let bouncyGo: number;
+        [port.levelSources, bouncyGo] = rewriteBouncyGo(sources);
+        if (port.careerLevelSources !== null) [port.careerLevelSources] = rewriteBouncyGo(port.careerLevelSources);
         // (the copies' names in the files' name tables - read from the level sources)
         for (const [k, v] of r.made) {
             port.level.names.set(k, v);
             port.careerLevel?.names.set(k, v);
         }
-        linksReport = thps3Links.reportText(r);
+        linksReport = `${thps3Links.reportText(r)}; BouncyObj_Go: ${bouncyGo} made RigidBody_SetVelocities`;
     }
     const environment = qb.checksum("EnvironmentObject");
     const isEnvironment = (n: QbValue): n is Struct => {
@@ -3545,6 +3555,7 @@ export function cmdConvert(args: Args): void {
             port.careerLevel = null;
             port.careerQ = null;
             port.careerGoals = new Set();
+            port.careerGoalScripts = [];
             if (careerOf !== undefined && careerOf.competition === null) {
                 // (CareerLevelIs decided for this level - careerScripts.careerEdit)
                 const remade = new Map(
@@ -3565,6 +3576,7 @@ export function cmdConvert(args: Args): void {
                 port.careerProvided = [
                     ...new Set([...port.careerProvided, ...careerScripts.varHelperNames([port.careerLevel])]),
                 ];
+                port.careerGoalScripts = thps3Career.goalScriptNames(careerOf).map((n) => qb.checksum(n));
                 port.careerGoals = new Set(
                     thps3Career.goalIds(careerOf, name, {
                         skate: [],

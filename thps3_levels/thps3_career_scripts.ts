@@ -483,7 +483,7 @@ export function varHelperNames(sources: readonly scriptPort.Source[]): number[] 
 // Airport's family - ajc / alf / cpf_scripts.qb). The free-skate port makes THPS3's peds THUG2's ped AI (thps3_levels.ts
 // pedestrian()), so those scripts never run there. The rule: in the career, a ped keeps its own THPS3 TriggerScript when
 // that script - through what it runs (calls, gotos, spawned scripts, exception handlers: any script it names), the
-// objects it creates and the objects it sends an exception to (their own scripts, which then run: peds, and since
+// objects it creates and the objects it sends an exception or a flag to (their own scripts, which then run: peds, and since
 // round THPS3GOALS any object node - Canada's grommets send EXCEPTION_GROMMET_IMPRESSED to the game object
 // TRG_Grommet_Counter, whose handler counts them and wins the goal) - reaches a goal's Got_ script. Read over the
 // career copy's translated scripts (what would run), not THPS3's.
@@ -498,9 +498,12 @@ export const PED_SOURCES: readonly string[] = ["sk3_pedscripts.qb"];
 // The statements' commands that start another ped's script running: Create name=<ped> (the ped made, its
 // TriggerScript run) - also as the translation writes it, thps3_levels.ts CREATE_ONCE (IsAlive first: round SUBHOUSES;
 // before round THPS3GOALS this list missed it, and every ped made by a Create lost its own script in the career:
-// Suburbia's axe-carrying Thin Man) - and SendException <ex> name=<ped> (the handler its script set runs).
+// Suburbia's axe-carrying Thin Man) - and SendException <ex> name=<ped> (the handler its script set runs), and
+// SendFlag name=<object> <flag> (the object's running script reads it - Obj_FlagSet: Airport's pickpockets flag
+// TRG_GO_TerroristCounter, whose loop counts them and wins the goal; before round THPS3GOALS part 2 this list missed it,
+// and the pickpockets were THUG2's walking peds in the career).
 export const CREATE_ONCE_NAME = "thps3_create_once";
-const STARTS_PED = new Set(["Create", CREATE_ONCE_NAME, "SendException"].map(c));
+const STARTS_PED = new Set(["Create", CREATE_ONCE_NAME, "SendException", "SendFlag"].map(c));
 
 // Per script: the scripts it names (any name that is a translated script) and the objects (`objects`: node name ->
 // its TriggerScript) its Create / SendException statements name.

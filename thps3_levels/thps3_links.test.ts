@@ -101,9 +101,9 @@ test("a script nodes with different links run: a copy per node, the calls leadin
     assert.equal(names.get(c("Squash__P2")), "Squash__P2");
 });
 
-test("a script no node runs keeps its Links statement", () => {
+test("a script no node runs has its Links statement left out (no links to name - THPS3GOALS)", () => {
     const src = new scriptPort.Source(file([["Startup", [["Create", "Links"]]]]), "level");
     const [out, report] = links.expandLinks([src], [], new Map(), new Map());
     assert.equal(report.noNode, 1);
-    assert.ok(words(out[0]!.scripts.get(qb.checksum("Startup"))!).includes(qb.checksum("Links")));
+    assert.ok(!words(out[0]!.scripts.get(qb.checksum("Startup"))!).includes(qb.checksum("Links")));
 });

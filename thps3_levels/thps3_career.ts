@@ -107,6 +107,7 @@ export interface CareerLevel {
     unlockFlag: string | null;
     scores: ScoreGoal[]; // a goals level's
     texts: Map<string, string>; // the goals' texts by THPS3's key (Goal_SKATE_Text...)
+    scripts: Map<string, string>; // the goal parameters' scripts by THPS3's key (Goal_Start_Script...), NullScript's left out
     competition: Competition | null;
 }
 
@@ -247,6 +248,7 @@ export function readCareer(qbs: readonly qb.QbFile[]): Career {
             unlockFlag: flag instanceof qb.Name ? g.name(flag.value) : null,
             scores: [],
             texts: new Map(),
+            scripts: new Map(),
             competition: null,
         };
         for (const ws of branch) {
@@ -265,6 +267,8 @@ export function readCareer(qbs: readonly qb.QbFile[]): Career {
                     structs.filter((s) => s),
                 ))
                     if (typeof v === "string") level.texts.set(g.name(k), v);
+                    else if (v instanceof qb.Name && g.name(v.value) !== "NullScript")
+                        level.scripts.set(g.name(k), g.name(v.value));
             } else if (isName(ws[0], "CompIntroSequence")) {
                 const intro = compIntro.get(levelNum)?.find((s) => isName(s[0], "CompIntroSequence2"));
                 if (intro === undefined) throw new FormatError(`CompIntroSequence: no ${levelNum} branch`);
@@ -440,6 +444,68 @@ function viewCameras(level: CareerLevel, kind: GoalCameraKind, cameras: Readonly
           }`;
 }
 
+// The scripts THPS3's goal parameters name and its GameStart / EndGame (goal_scripts.qb) run around the goals' cameras
+// (round THPS3GOALS): the run's start - `< Goal_Start_Script` before the fly-over, `< Goal_Start_End_Script` after the
+// score goals and S-K-A-T-E, `< Goal_Trickspot_Start_Script` before the trick spot's camera, `< Goal_Scripted<n>_Start_Script`
+// once its camera has started and `< Goal_Scripted<n>_End_Script` when it has ended (both only for a goal not yet got) -
+// and the run's end: `< Goal_Complete_Start_Script` before the cameras, `< Goal_Scripted<n>_Complete_Start_Script` /
+// `_Complete_End_Script` around a goal just got's. They set the level up for the cameras: Airport's
+// CPF_AP_GoalStartScript makes its areas and shows them (a restart had hidden EndArea - the fly-over saw holes),
+// Canada's close-ups put the bully and the grommets in view... THUG2's classic intro (PlayClassicIntroCameras) ran none.
+// Goal_End_Script and Goal_Complete_End_Script, which some levels set, run nowhere in THPS3 (no script names them and
+// the executable holds neither checksum). Each goes on the goal it runs with: `view_goals_scripts` (the start) and
+// `view_goals_complete_scripts` (the end), {listed_start listed_end} for the goal while it is listed, {always_start always_end}
+// whether it is listed or not (the level's own: on its first goal / the last of its score goals and S-K-A-T-E). The
+// classic intro's overlay runs them (make_menu_level - ported_careers.ts).
+type GoalScriptSlot = "listed_start" | "listed_end" | "always_start" | "always_end";
+const SCRIPTED: readonly FlagGoal[] = ["Scripted1", "Scripted2", "Scripted3"];
+const GOAL_SCRIPTS: readonly {
+    key: string;
+    goal: GoalCameraKind | "first" | "lastScore";
+    complete: boolean;
+    slot: GoalScriptSlot;
+}[] = [
+    { key: "Goal_Start_Script", goal: "first", complete: false, slot: "always_start" },
+    { key: "Goal_Start_End_Script", goal: "lastScore", complete: false, slot: "always_end" },
+    { key: "Goal_Trickspot_Start_Script", goal: "TrickSpot", complete: false, slot: "listed_start" },
+    ...SCRIPTED.flatMap((g) => [
+        { key: `Goal_${g}_Start_Script`, goal: g, complete: false, slot: "listed_start" as const },
+        { key: `Goal_${g}_End_Script`, goal: g, complete: false, slot: "listed_end" as const },
+        { key: `Goal_${g}_Complete_Start_Script`, goal: g, complete: true, slot: "listed_start" as const },
+        { key: `Goal_${g}_Complete_End_Script`, goal: g, complete: true, slot: "listed_end" as const },
+    ]),
+    { key: "Goal_Complete_Start_Script", goal: "first", complete: true, slot: "always_start" },
+];
+
+// The goal scripts of a level (GOAL_SCRIPTS) its career runs: their names.
+export function goalScriptNames(level: CareerLevel): string[] {
+    return GOAL_SCRIPTS.map((s) => level.scripts.get(s.key)).filter((n): n is string => n !== undefined);
+}
+
+// ` view_goals_scripts={...} view_goals_complete_scripts={...}` of goal `kind` ("" for none); `order`: the goals in the
+// order the goals script adds them.
+function goalScripts(
+    level: CareerLevel,
+    kind: GoalCameraKind | "Competition",
+    order: readonly (GoalCameraKind | "Competition")[],
+): string {
+    const scores = order.filter((k) => k === "HighScore" || k === "ProScore" || k === "SickScore" || k === "Skate");
+    const out: string[] = [];
+    for (const complete of [false, true]) {
+        const fields: string[] = [];
+        for (const s of GOAL_SCRIPTS) {
+            if (s.complete !== complete) continue;
+            const name = level.scripts.get(s.key);
+            if (name === undefined) continue;
+            const owner = s.goal === "first" ? order[0] : s.goal === "lastScore" ? (scores.at(-1) ?? order[0]) : s.goal;
+            if (owner === kind) fields.push(`${s.slot}=${name}`);
+        }
+        if (fields.length)
+            out.push(` ${complete ? "view_goals_complete_scripts" : "view_goals_scripts"}={${fields.join(" ")}}`);
+    }
+    return out.join("");
+}
+
 // A career level's goals script (NeverScript), `name`: the script's name; `goals`: its pick-up goals (careerLevelQb);
 // `cameras`: the level's cameras the career loads, by name in lower case.
 export function goalsScript(
@@ -449,10 +515,18 @@ export function goalsScript(
     cameras: ReadonlyMap<string, CareerCamera> = new Map(),
 ): string {
     const lines = [`script ${name} {`];
+    const order: (GoalCameraKind | "Competition")[] = [
+        ...level.scores.map((s) => s.kind),
+        ...(goals.skate !== null ? (["Skate"] as const) : []),
+        ...(goals.tape !== null ? (["SecretTape"] as const) : []),
+        ...goals.flags,
+        ...(level.competition !== null ? (["Competition"] as const) : []),
+    ];
+    const scripts = (kind: GoalCameraKind | "Competition"): string => goalScripts(level, kind, order);
     for (const s of level.scores) {
         const text = nsString(goalText(s.text));
         lines.push(
-            `    AddGoal_${s.kind} unlimited_time classic_mode_goal score=${s.score} goal_text=${text} view_goals_text=${text}${viewCameras(level, s.kind, cameras)}`,
+            `    AddGoal_${s.kind} unlimited_time classic_mode_goal score=${s.score} goal_text=${text} view_goals_text=${text}${viewCameras(level, s.kind, cameras)}${scripts(s.kind)}`,
         );
     }
     // (S-K-A-T-E and the tape as THUG2's classic pick-up goals, as its own classic levels add them - AP's AddGoal_Skate
@@ -461,13 +535,13 @@ export function goalsScript(
         const text = nsString(goalText(level.texts.get("Goal_SKATE_Text") ?? ""));
         const ids = goals.skate.map((n, i) => `${"SKATE"[i]}_obj_id=${n}`).join(" ");
         lines.push(
-            `    AddGoal_Skate unlimited_time classic_mode_goal ${ids} goal_text=${text} view_goals_text=${text}${viewCameras(level, "Skate", cameras)}`,
+            `    AddGoal_Skate unlimited_time classic_mode_goal ${ids} goal_text=${text} view_goals_text=${text}${viewCameras(level, "Skate", cameras)}${scripts("Skate")}`,
         );
     }
     if (goals.tape !== null) {
         const text = nsString(goalText(level.texts.get("Goal_Tape_Text") ?? ""));
         lines.push(
-            `    AddGoal_SecretTape unlimited_time classic_mode_goal secret_tape_id=${goals.tape} goal_text=${text} view_goals_text=${text}${viewCameras(level, "SecretTape", cameras)}`,
+            `    AddGoal_SecretTape unlimited_time classic_mode_goal secret_tape_id=${goals.tape} goal_text=${text} view_goals_text=${text}${viewCameras(level, "SecretTape", cameras)}${scripts("SecretTape")}`,
         );
     }
     // (the trick spot and the scripted goals: THUG2's gaps goal of one flag, got_1 - set by the career's copy of the
@@ -478,7 +552,7 @@ export function goalsScript(
         lines.push(
             `    GoalManager_CreateGoalName goal_type="${kind}" classic_mode_goal`,
             `    GoalManager_AddGoal name=<goal_id> {`,
-            `        params={Goal_Gaps_GenericParams unlimited_time classic_mode_goal goal_text=${text} view_goals_text=${text} goal_flags=[got_1]${viewCameras(level, kind, cameras)}}`,
+            `        params={Goal_Gaps_GenericParams unlimited_time classic_mode_goal goal_text=${text} view_goals_text=${text} goal_flags=[got_1]${viewCameras(level, kind, cameras)}${scripts(kind)}}`,
             `    }`,
         );
     }
@@ -499,7 +573,7 @@ export function goalsScript(
             `            time=${COMPETITION_RUN_SECONDS}`,
             `            bronze=${nsNumber(c.bronze)} silver=${nsNumber(c.silver)} gold=${nsNumber(c.gold)}`,
             `            bronze_score=${c.bronzeScore} silver_score=${c.silverScore} gold_score=${c.goldScore}`,
-            `            bail=${nsNumber(c.bail)}`,
+            `            bail=${nsNumber(c.bail)}${scripts("Competition")}`,
             ...(c.restartNode !== null ? [`            restart_node=${c.restartNode}`] : []),
             `        }`,
             `    }`,

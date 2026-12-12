@@ -39,6 +39,7 @@ const code = (...lines: string[][]): Buffer =>
         lines.flatMap((line) => [
             ...line.map((w) => {
                 if (w === "=") return Buffer.from([0x07]);
+                if (w === "<") return Buffer.from([0x2d]); // (a parameter: `<name>`)
                 const b = Buffer.alloc(5);
                 b[0] = 0x16;
                 b.writeUInt32LE(qb.checksum(w), 1);
@@ -76,6 +77,36 @@ test("ped animations: every name after Anim = up to the next key, through the sc
     assert.deepEqual(
         [...cs.pedAnims(scripts, [qb.checksum("A")])].sort(),
         ["StuckPull", "Punch", "push"].map(qb.checksum).sort(),
+    );
+});
+
+test("ped animations named by a parameter: the values calls and the structures they name give it", () => {
+    // (sk3_pedscripts: ImpressPed_Startup GrommetParams -> ImpressPed_Waiting: Obj_CycleAnim Anim = <Idle2>)
+    const scripts = new Map<number, Buffer>([
+        [qb.checksum("A"), code(["Startup", "GrommetParams"], ["Waiting", "Idle3", "=", "Wave"])],
+        [qb.checksum("Startup"), code(["Waiting"])],
+        [
+            qb.checksum("Waiting"),
+            code(["Obj_CycleAnim", "Anim", "=", "<", "Idle2"], ["Obj_PlayAnim", "Anim", "=", "<", "Idle3"]),
+        ],
+    ]);
+    const globals = new Map<number, qb.QbValue>([
+        [
+            qb.checksum("GrommetParams"),
+            new qb.Struct([
+                [new qb.Name(qb.checksum("Idle2")), new qb.Name(qb.checksum("GrommetIdle"))],
+                [new qb.Name(qb.checksum("Walk")), new qb.Name(qb.checksum("NotPlayed"))],
+            ]),
+        ],
+        [
+            qb.checksum("ChickParams"),
+            new qb.Struct([[new qb.Name(qb.checksum("Idle2")), new qb.Name(qb.checksum("Unnamed"))]]),
+        ],
+    ]);
+    // (the parameters' own names are no animations; ChickParams isn't named by the scripts run)
+    assert.deepEqual(
+        [...cs.pedAnims(scripts, [qb.checksum("A")], globals)].sort(),
+        ["GrommetIdle", "Wave"].map(qb.checksum).sort(),
     );
 });
 
@@ -326,4 +357,48 @@ test("the made NeverScript says not as ! (NOT would be a name - a call of a scri
     const text = cs.careerScriptsNs("foun", ["TrickSpot", "Scripted1"]);
     assert.doesNotMatch(text, /\bNOT\b/);
     assert.match(text, /if ! IsInBail/);
+});
+
+test("goal peds: followed through the create-once rewrite and through the objects the peds' scripts tell", () => {
+    // (Suburbia's Thin Man: his script creates the axe man with thps3_create_once; Canada's grommets: their script
+    // sends the counter object its exception, whose handler calls Got_Scripted2)
+    const scripts = new Map<number, Buffer>([
+        [qb.checksum("ThinScript"), code([cs.CREATE_ONCE_NAME, "Name", "=", "Axe"])],
+        [qb.checksum("AxeScript"), code(["Got_Scripted1"])],
+        [qb.checksum("GromScript"), code(["SendException", "EX_IMPRESSED", "Name", "=", "Counter"])],
+        [qb.checksum("CounterScript"), code(["Obj_SetException", "Ex", "=", "EX_IMPRESSED", "Scr", "=", "Count"])],
+        [qb.checksum("Count"), code(["Got_Scripted2"])],
+    ]);
+    const peds = new Map(
+        [
+            ["Thin", "ThinScript"],
+            ["Axe", "AxeScript"],
+            ["Grom", "GromScript"],
+        ].map(([p, s]) => [qb.checksum(p!), qb.checksum(s!)]),
+    );
+    const objects = new Map([[qb.checksum("Counter"), qb.checksum("CounterScript")]]);
+    assert.deepEqual(cs.goalPeds(scripts, peds, objects).sort(), ["Thin", "Axe", "Grom"].map(qb.checksum).sort());
+});
+
+test("CareerLevelIs is decided for the level the career copy is for", () => {
+    const name = (text: string): Buffer => {
+        const b = Buffer.alloc(5);
+        b[0] = 0x16;
+        b.writeUInt32LE(qb.checksum(text), 1);
+        return b;
+    };
+    const ifLine = (level: string): Buffer =>
+        Buffer.concat([Buffer.from([0x25]), name("CareerLevelIs"), name(level), Buffer.from([0x01])]);
+    const data = Buffer.concat([
+        Buffer.from([0x01]),
+        ifLine("LevelNum_Canada"),
+        ifLine("LevelNum_Rio"),
+        Buffer.from([0x00]),
+    ]);
+    const edited = cs.careerEdit(data, "LevelNum_Canada");
+    assert.equal(edited.readUInt32LE(3), qb.checksum(scriptPort.ALWAYS));
+    assert.equal(edited.readUInt32LE(3 + 12), qb.checksum(scriptPort.NEVER));
+    // (no level: left as it is)
+    assert.ok(cs.careerEdit(data).equals(data));
+    assert.ok(cs.namesCareerLevel(data));
 });

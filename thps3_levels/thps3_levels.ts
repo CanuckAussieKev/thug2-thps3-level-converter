@@ -57,9 +57,11 @@ import * as thugproKills from "thug2-thugpro-compat/thugpro_kills.ts";
 import * as collfix from "./collfix.ts";
 import * as proximCull from "./proxim_cull.ts";
 import * as thps3 from "./thps3.ts";
+import { rewriteBouncyGo } from "./thps3_bouncy.ts";
 import * as thps3Cameras from "./thps3_cameras.ts";
 import * as thps3Career from "./thps3_career.ts";
 import * as careerScripts from "./thps3_career_scripts.ts";
+import * as thps3Links from "./thps3_links.ts";
 import * as thps3Music from "./thps3_music.ts";
 import { Thps3Peds } from "./thps3_peds.ts";
 import { ROTATION_REWRITES } from "./thps3_rotation.ts";
@@ -1110,8 +1112,15 @@ export class Port {
     // (null: not a career level), its career goal ids; what portScripts made of them - the scripts the career's .qb
     // replaces or adds, the globals they use, a report line
     careerSources: scriptPort.Source[] = [];
+    // (this level's translator sources with THPS3's Links statements made to name the links - thps3_links.ts; null:
+    // [...sources, level] / [...careerSources, careerLevel])
+    levelSources: scriptPort.Source[] | null = null;
+    careerLevelSources: scriptPort.Source[] | null = null;
+    careerAllSources: scriptPort.Source[] = []; // (CareerLevelIs undecided)
+    careerLevelFiles: string[] = []; // (the THPS3 script files naming CareerLevelIs)
     careerLevel: scriptPort.Source | null = null;
     careerGoals = new Set<string>();
+    careerGoalScripts: number[] = []; // (the scripts its goal parameters run around the goals' cameras - thps3Career.goalScriptNames)
     careerScripts = new Map<number, Buffer>();
     careerGlobals = "";
     careerReport = "";
@@ -1206,7 +1215,7 @@ export const PED_SCRIPTS = `script ${PED_WALK} {\n    Ped_InitAI \n}\nscript ${P
 // and the bucket director three times at a career's start, one bucket left hanging (round SUBHOUSES). A Create of a
 // pedestrian / game object / level object / vehicle node by name runs CREATE_ONCE (IsAlive first); prefix= creates
 // and other classes (geometry, rails: switched, not made) are as they were.
-export const CREATE_ONCE = "thps3_create_once";
+export const CREATE_ONCE = careerScripts.CREATE_ONCE_NAME;
 export const CREATE_ONCE_SCRIPT = `script ${CREATE_ONCE} {\n    if ! IsAlive name=<name> {\n        Create name=<name> \n    } \n}\n`;
 const OBJECT_CLASSES = new Set(["pedestrian", "gameobject", "levelobject", "vehicle"]);
 export function objectNodeNames(converted: readonly Struct[], names: Names): Set<number> {
@@ -1392,15 +1401,20 @@ export class PortedNodes {
             .map((f): qb.Entry => [null, key(this.names, f)]);
     }
 
-    private levelObject(node: Struct, what: string): Struct {
-        // A LevelObject (moved by its scripts; drawn with the sector of its name - movingSector).
+    private levelObject(node: Struct, what: string, bouncy = false): Struct {
+        // A LevelObject (moved by its scripts; drawn with the sector of its name - movingSector). `bouncy`: THPS3's
+        // BouncyObject class - THPS3 knocks it about when the skater hits it (Suburbia's bins, the fence's and the
+        // pumpkins' pieces, Cruise Ship's chunks): THUG2's Bouncy flag, which makes a LevelObject a rigid body
+        // (create_node_object 0x00468EC0 - as the THPS4 converter's bouncy props; round THPS3GOALS. Before, a static
+        // LevelObject: a bin made by `Create Links` stood still).
         const n = this.names;
         this.moving.add(nameOf(node));
-        this.count(what);
+        this.count(bouncy ? `${what}, bouncy (THUG2 rigid bodies)` : what);
         const links = this.linksToWaypoints(node);
         return this.made(
             [
                 ...this.base(node, "LevelObject"),
+                ...(bouncy ? ([[null, key(n, "Bouncy")]] as qb.Entry[]) : []),
                 [key(n, "Type"), key(n, "Normal")],
                 ...this.flags(node),
                 [key(n, "SuspendDistance"), 0],
@@ -1409,7 +1423,7 @@ export class PortedNodes {
                 ...(links ? [[key(n, "Links"), links] as qb.Entry] : []),
             ],
             node,
-            scriptPort.OBJECT,
+            bouncy ? scriptPort.BOUNCY : scriptPort.OBJECT,
         );
     }
 
@@ -1437,7 +1451,7 @@ export class PortedNodes {
         return new Struct([[key(this.names, "Class"), key(this.names, "LeftOut")]]);
     }
 
-    private modelObject(node: Struct, clumps: ReadonlySet<number>, what: string): Struct {
+    private modelObject(node: Struct, clumps: ReadonlySet<number>, what: string, bouncy: boolean): Struct {
         // A game / bouncy object drawn with a model: a clump of the level's .dff (model=<name>: Cruise Ship's
         // sailboats, deck chairs...) or a rigid model of Data\Models (model="police_car") - a LevelObject with a copy
         // of the geometry; THPS3's goal models (letters, stat points, tapes, deck icons) are left out. Else: no model.
@@ -1445,7 +1459,7 @@ export class PortedNodes {
         const name = nameOf(node);
         if (model instanceof Name && clumps.has(model.value) && this.port !== null) {
             this.port.copies.set(name, model.value);
-            return this.levelObject(node, what);
+            return this.levelObject(node, what, bouncy);
         }
         if (typeof model === "string") {
             if (GOAL_MODELS.some((g) => model.toLowerCase().startsWith(g))) {
@@ -1455,7 +1469,7 @@ export class PortedNodes {
             }
             if (this.port?.model(model)) {
                 this.port.vehicles.set(name, model);
-                return this.levelObject(node, what);
+                return this.levelObject(node, what, bouncy);
             }
         }
         return this.leftOut("objects whose model isn't converted left out");
@@ -1467,8 +1481,10 @@ export class PortedNodes {
         const name = node.get("Name");
         if (!(name instanceof Name) || !(node.get("Position") instanceof Vector)) return null;
         if (cls === "gameobject" || cls === "bouncyobject") {
-            if (node.get("model") !== undefined) return this.modelObject(node, clumps, "moving objects (models)");
-            if (clumps.has(name.value)) return this.levelObject(node, "moving objects");
+            const bouncy = cls === "bouncyobject";
+            if (node.get("model") !== undefined)
+                return this.modelObject(node, clumps, "moving objects (models)", bouncy);
+            if (clumps.has(name.value)) return this.levelObject(node, "moving objects", bouncy);
             // (no geometry: nothing to show)
             if (cls === "bouncyobject") return null;
             const links = this.linksToWaypoints(node);
@@ -1767,7 +1783,7 @@ export function portScripts(
     // (THUG2 runs a TriggerScript without checking it exists). Returns [{name: bytes}, the setup script as
     // NeverScript text or null, the THPS3 globals the scripts use as NeverScript text, a report line].
     if (port.level === null) throw new TypeError("no level source");
-    const sources = [...port.sources, port.level];
+    const sources = port.levelSources ?? [...port.sources, port.level];
     const allowed = new Set([...scriptPort.DEFAULT_SOURCES, "level"]);
     const allNames = new Set<number>();
     for (const n of array) if (n instanceof Struct && n.get("Name") instanceof Name) allNames.add(nameOf(n));
@@ -1856,9 +1872,10 @@ export function portScripts(
             part = "career",
         ): scriptPort.Translator =>
             new scriptPort.Translator(
-                [...port.careerSources, careerLevel],
+                port.careerLevelSources ?? [...port.careerSources, careerLevel],
                 port.thug2,
-                (label) => allowed.has(label),
+                // (a goal ped's own scripts - round THPS3GOALS: THPS3's people's behaviours they call, PED_SOURCES)
+                (label) => allowed.has(label) || (ped !== null && careerScripts.PED_SOURCES.includes(label)),
                 nodeNames,
                 allNames,
                 names,
@@ -1889,16 +1906,23 @@ export function portScripts(
                 },
             );
         const careerTr = translator(careerNames);
-        const careerOut = careerTr.run(roots);
+        // (and the scripts THPS3's GameStart / EndGame run around the goals' cameras - thps3Career.goalScriptNames: the
+        // goals script names them, the classic intro runs them)
+        const goalScriptRoots: [number, scriptPort.Context][] = port.careerGoalScripts.map((s) => [s, scriptPort.NONE]);
+        const careerOut = careerTr.run([...roots, ...goalScriptRoots.filter(([s]) => careerTr.canBring(s))]);
+        const lostGoalScripts = goalScriptRoots.filter(([s]) => !careerTr.canBring(s)).length;
+        if (lostGoalScripts) throw new FormatError(`${base}: ${lostGoalScripts} goal parameter script(s) not found`);
         // (round CAREER3c: THPS3's peds whose own scripts reach a goal's Got_ script keep them in the career -
         // careerScripts.goalPeds. Their scripts are translated apart, as run by a ped (scriptPort.PED), keeping THPS3's
         // animation commands that name an animation of THPS3's people's sets; a first run with every converted ped's
         // THPS3 TriggerScript finds them, the second translates theirs)
         const pedScripts = new Map<number, number>();
+        const objectScripts = new Map<number, number>(); // (every object node's: the ones a ped's script may start)
         const pedSets = new Map<number, string>(); // ped -> its THPS3 animation set (THPS3's own people only)
         for (const n of array) {
             if (!(n instanceof Struct) || !(n.get("Name") instanceof Name) || !nodeNames.has(nameOf(n))) continue;
             const s = n.get("TriggerScript");
+            if (OBJECT_CLASSES.has(nodes.classOf(n, names)) && s instanceof Name) objectScripts.set(nameOf(n), s.value);
             if (nodes.classOf(n, names) !== "pedestrian" || !(s instanceof Name)) continue;
             pedScripts.set(nameOf(n), s.value);
             const model = n.get("model") ?? n.get("Model");
@@ -1911,7 +1935,7 @@ export function portScripts(
         const probe = translator(new Map(names), animsOf(pedSets.values()), "career peds").run(
             [...pedScripts.values()].map(pedRoot),
         );
-        const goalPeds = careerScripts.goalPeds(probe, pedScripts);
+        const goalPeds = careerScripts.goalPeds(new Map([...careerOut, ...probe]), pedScripts, objectScripts);
         const pedTr = translator(
             careerNames,
             animsOf(goalPeds.flatMap((p) => (pedSets.has(p) ? [pedSets.get(p)!] : []))),
@@ -1927,7 +1951,7 @@ export function portScripts(
         port.careerPeds = goalPeds.map((p) => ({
             name: p,
             script: pedScripts.get(p)!,
-            anims: careerScripts.pedAnims(careerOut, [pedScripts.get(p)!]),
+            anims: careerScripts.pedAnims(careerOut, [pedScripts.get(p)!], pedTr.globals),
         }));
         // Their career copies (the career's .qb's node array - PortedCareer_AddNodes, career-framework R7: a node of a
         // level node's name replaces it): the level's ped node with THPS3's TriggerScript in place of THUG2's ped AI and
@@ -1996,9 +2020,18 @@ export function portScripts(
         // (TPN-THPS3's replacements of ours: kept - THUGPRO's version stays the level's)
         for (const [k, code] of careerOut)
             if (!extra.replacing.has(k) && !out.get(k)?.equals(code)) port.careerScripts.set(k, code);
+        // (the goal peds' scripts are the career's too - their translator's globals go into the career's .qb with the
+        // rest: before round THPS3GOALS part 3 they were dropped, and a call naming one - sk3_pedscripts'
+        // `ImpressPed_Startup GrommetParams` - ran without its parameters: `Obj_PlayAnim Anim=<Idle2toIdle>` played no
+        // animation, which THUG2 times by its set's own header - a range the timeline can't wrap)
+        const pedGlobals = [...pedTr.usedGlobals].filter((g) => !careerTr.usedGlobals.has(g));
+        for (const g of pedGlobals) careerTr.usedGlobals.add(g);
         // (a THPS3 global of a THUG2 script's name is never brought: THPS3's message styles are structures, THUG2's
         // scripts of the same names - panel_message_goal - that messageRewrite's create_panel_message runs)
         for (const g of [...careerTr.usedGlobals]) if (port.thug2.scripts.has(g)) careerTr.usedGlobals.delete(g);
+        port.careerPedReport += `; the peds' own globals: ${pedGlobals.length}${
+            pedGlobals.length ? ` (${pedGlobals.map((g) => qb.nameText(g, names)).join(", ")})` : ""
+        }`;
         port.careerGlobals = careerTr.globalsNs();
         port.careerStylesNs = styles.stylesNs();
         const leftOut = new Map(careerTr.leftOut);
@@ -2921,6 +2954,31 @@ export function convertNodeArray(
     // TP-13 .. TP-17: THUGPRO's hand edits, into THPS3's array itself (q's: objectSectors places the game objects
     // from it too)
     const [editReport, removedNames] = applyNodeEdits(array, names, ctfCompat.edits);
+    // (THPS3's `<command> Links` statements made to name the running node's links - thps3_links.ts; the career's copy
+    // too, from the same TriggerScripts)
+    let linksReport = "";
+    if (port !== null && port.level !== null) {
+        const triggers = thps3Links.triggerScripts(array);
+        if (port.careerLevel !== null)
+            [port.careerLevelSources] = thps3Links.expandLinks(
+                [...port.careerSources, port.careerLevel],
+                array,
+                names,
+                triggers,
+                false,
+            );
+        const [sources, r] = thps3Links.expandLinks([...port.sources, port.level], array, names, triggers);
+        // (THPS3's BouncyObj_Go as the rigid body's RigidBody_SetVelocities - thps3_bouncy.ts)
+        let bouncyGo: number;
+        [port.levelSources, bouncyGo] = rewriteBouncyGo(sources);
+        if (port.careerLevelSources !== null) [port.careerLevelSources] = rewriteBouncyGo(port.careerLevelSources);
+        // (the copies' names in the files' name tables - read from the level sources)
+        for (const [k, v] of r.made) {
+            port.level.names.set(k, v);
+            port.careerLevel?.names.set(k, v);
+        }
+        linksReport = `${thps3Links.reportText(r)}; BouncyObj_Go: ${bouncyGo} made RigidBody_SetVelocities`;
+    }
     const environment = qb.checksum("EnvironmentObject");
     const isEnvironment = (n: QbValue): n is Struct => {
         if (!(n instanceof Struct)) return false;
@@ -3214,6 +3272,7 @@ export function convertNodeArray(
     report += `\n  ${ctfReport}`;
     if (spawnReport) report += `\n  ${spawnReport}`;
     if (editReport) report += `\n  ${editReport}`;
+    if (linksReport) report += `\n  ${linksReport}`;
     if (railReport) report += `\n  ${railReport}`;
     for (const line of newReport) report += `\n${line}`;
     return [text, hidden, triggers, report, scripts, setup !== null];
@@ -3507,6 +3566,9 @@ export function cmdConvert(args: Args): void {
         port.careerSources = sortedGlobQb(scriptsDir).map(
             (p) => new scriptPort.Source(careerScripts.careerEdit(read(p)), path.win32.basename(p).toLowerCase()),
         );
+        // (the files whose copy depends on the career level - careerScripts.namesCareerLevel: remade per level below)
+        port.careerLevelFiles = sortedGlobQb(scriptsDir).filter((p) => careerScripts.namesCareerLevel(read(p)));
+        port.careerAllSources = port.careerSources;
         port.careerQbs = scriptNames(args.thps3, careerScripts.careerEdit);
         port.careerTrickNames = careerScripts.thug2TrickNames(
             [
@@ -3552,6 +3614,8 @@ export function cmdConvert(args: Args): void {
             port.drawn = drawnSectors(world);
             port.sectors = new Set(world.sectors.map((sec) => sec.checksum));
             port.level = new scriptPort.Source(edit(read(qbFile)), "level");
+            port.levelSources = null;
+            port.careerLevelSources = null;
             port.clumps = new Set(clumps.map((c) => c.checksum));
             port.moving = new Set();
             port.vehicles = new Map();
@@ -3562,9 +3626,25 @@ export function cmdConvert(args: Args): void {
             port.careerLevel = null;
             port.careerQ = null;
             port.careerGoals = new Set();
+            port.careerGoalScripts = [];
             if (careerOf !== undefined && careerOf.competition === null) {
-                port.careerLevel = new scriptPort.Source(careerScripts.careerEdit(read(qbFile)), "level"); // (not TP-41's: as careerSources)
-                port.careerQ = new qb.QbFile(careerScripts.careerEdit(read(qbFile)), qbFile);
+                // (CareerLevelIs decided for this level - careerScripts.careerEdit)
+                const remade = new Map(
+                    port.careerLevelFiles.map((p) => [
+                        path.win32.basename(p).toLowerCase(),
+                        new scriptPort.Source(
+                            careerScripts.careerEdit(read(p), careerOf.levelNum),
+                            path.win32.basename(p).toLowerCase(),
+                        ),
+                    ]),
+                );
+                port.careerSources = port.careerAllSources.map((s) => remade.get(s.label) ?? s);
+                port.careerLevel = new scriptPort.Source(
+                    careerScripts.careerEdit(read(qbFile), careerOf.levelNum),
+                    "level",
+                ); // (not TP-41's: as careerSources)
+                port.careerQ = new qb.QbFile(careerScripts.careerEdit(read(qbFile), careerOf.levelNum), qbFile);
+                port.careerGoalScripts = thps3Career.goalScriptNames(careerOf).map((n) => qb.checksum(n));
                 port.careerGoals = new Set(
                     thps3Career.goalIds(careerOf, name, {
                         skate: [],

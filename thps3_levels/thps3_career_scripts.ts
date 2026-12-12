@@ -56,8 +56,12 @@ const GAP_TRICK = "thps3_career_gap_trick";
 export const CAREER_PROVIDED: readonly number[] = [...GOT_SCRIPTS.keys(), START_GAP_TRICK].map(c);
 
 // THPS3 script file bytes with the career's decided conditions written in (same length: the command's checksum
-// replaced by script_port's ALWAYS / NEVER marker, as TP-41's editScripts does).
-export function careerEdit(data: Buffer): Buffer {
+// replaced by script_port's ALWAYS / NEVER marker, as TP-41's editScripts does). `levelNum`: the career level the copy
+// is for (its levels.qb LevelNum_ name - thps3_career.ts CareerLevel.levelNum): `if CareerLevelIs <LevelNum_X>` is
+// decided too, true for that level only - THPS3 compares its career's level number with the constant; THUG2's
+// CareerLevelIs is its story mode's, never a ported career's (round THPS3GOALS: Canada's grommets'
+// ImpressPed_Praise sends the goal counter TRG_Grommet_Counter its exception only `if CareerLevelIs LevelNum_Canada`).
+export function careerEdit(data: Buffer, levelNum: string | null = null): Buffer {
     let toks: qb.Token[];
     try {
         toks = [...qb.tokens(data)];
@@ -77,6 +81,8 @@ export function careerEdit(data: Buffer): Buffer {
             };
             let marker: string | null = null;
             if (word(k) === c("IsCareerMode")) marker = scriptPort.ALWAYS;
+            if (levelNum !== null && word(k) === c("CareerLevelIs") && word(k + 1) !== null)
+                marker = word(k + 1) === c(levelNum) ? scriptPort.ALWAYS : scriptPort.NEVER;
             if (word(k) === c("ProfileEquals") && word(k + 1) === c("trickstyle") && line[k + 2]?.[1] === 0x07) {
                 if (word(k + 3) === c("street")) marker = scriptPort.ALWAYS;
                 else if (word(k + 3) === c("vert")) marker = scriptPort.NEVER;
@@ -91,6 +97,13 @@ export function careerEdit(data: Buffer): Buffer {
     }
     flush();
     return out;
+}
+
+// Whether a file's bytes name CareerLevelIs (its career copy depends on the level: careerEdit's levelNum).
+export function namesCareerLevel(data: Buffer): boolean {
+    const want = Buffer.alloc(4);
+    want.writeUInt32LE(c("CareerLevelIs"));
+    return data.includes(want);
 }
 
 // THPS3's on-screen messages in the career copy (round SUBHOUSES): `LaunchPanelMessage "<text>" properties=<style>`
@@ -466,15 +479,30 @@ export function gotCalls(scripts: ReadonlyMap<number, Uint8Array>): Map<FlagGoal
 // Airport's family - ajc / alf / cpf_scripts.qb). The free-skate port makes THPS3's peds THUG2's ped AI (thps3_levels.ts
 // pedestrian()), so those scripts never run there. The rule: in the career, a ped keeps its own THPS3 TriggerScript when
 // that script - through what it runs (calls, gotos, spawned scripts, exception handlers: any script it names), the
-// peds it creates and the peds it sends an exception to (their own scripts, which then run) - reaches a goal's Got_
-// script. Read over the career copy's translated scripts (what would run), not THPS3's.
+// objects it creates and the objects it sends an exception or a flag to (their own scripts, which then run: peds, and since
+// round THPS3GOALS any object node - Canada's grommets send EXCEPTION_GROMMET_IMPRESSED to the game object
+// TRG_Grommet_Counter, whose handler counts them and wins the goal) - reaches a goal's Got_ script. Read over the
+// career copy's translated scripts (what would run), not THPS3's.
+
+// THPS3's script files of its people's behaviours (Data\Scripts\sk3_pedscripts.qb: SK3_ImpressMePed, the
+// ImpressPed_* states, the generic ped reactions), which a goal ped's own script calls - Canada's grommets
+// (AJC_Can_Script_Grommet: SK3_ImpressMePed, which praises the skater and sends the goal's counter its exception).
+// The free-skate port leaves them out (THUG2's ped AI runs its peds - script_port.DEFAULT_SOURCES); a career ped that
+// keeps its THPS3 script keeps these too (round THPS3GOALS).
+export const PED_SOURCES: readonly string[] = ["sk3_pedscripts.qb"];
 
 // The statements' commands that start another ped's script running: Create name=<ped> (the ped made, its
-// TriggerScript run) and SendException <ex> name=<ped> (the handler its script set runs).
-const STARTS_PED = new Set(["Create", "SendException"].map(c));
+// TriggerScript run) - also as the translation writes it, thps3_levels.ts CREATE_ONCE (IsAlive first: round SUBHOUSES;
+// before round THPS3GOALS this list missed it, and every ped made by a Create lost its own script in the career:
+// Suburbia's axe-carrying Thin Man) - and SendException <ex> name=<ped> (the handler its script set runs), and
+// SendFlag name=<object> <flag> (the object's running script reads it - Obj_FlagSet: Airport's pickpockets flag
+// TRG_GO_TerroristCounter, whose loop counts them and wins the goal; before round THPS3GOALS part 2 this list missed it,
+// and the pickpockets were THUG2's walking peds in the career).
+export const CREATE_ONCE_NAME = "thps3_create_once";
+const STARTS_PED = new Set(["Create", CREATE_ONCE_NAME, "SendException", "SendFlag"].map(c));
 
-// Per script: the scripts it names (any name that is a translated script) and the peds its Create / SendException
-// statements name.
+// Per script: the scripts it names (any name that is a translated script) and the objects (`objects`: node name ->
+// its TriggerScript) its Create / SendException statements name.
 function scriptEdges(
     scripts: ReadonlyMap<number, Uint8Array>,
     peds: ReadonlyMap<number, number>,
@@ -506,9 +534,15 @@ function scriptEdges(
 }
 
 // The peds (THPS3 node names) whose own TriggerScript reaches a Got_ script (the rule above). `peds`: node name -> its
-// THPS3 TriggerScript; `scripts`: the translated scripts of a run with those scripts among the roots.
-export function goalPeds(scripts: ReadonlyMap<number, Uint8Array>, peds: ReadonlyMap<number, number>): number[] {
-    const edges = scriptEdges(scripts, peds);
+// THPS3 TriggerScript; `objects`: every object node's (peds' too) - the ones a script may start; `scripts`: the
+// translated scripts of a run with those scripts among the roots.
+export function goalPeds(
+    scripts: ReadonlyMap<number, Uint8Array>,
+    peds: ReadonlyMap<number, number>,
+    objects: ReadonlyMap<number, number> = peds,
+): number[] {
+    const edges = scriptEdges(scripts, new Map([...objects, ...peds]));
+    const started = new Map([...objects, ...peds]);
     const got = new Set([...GOT_SCRIPTS.keys()].map(c));
     const reaches = new Map<number, boolean>();
     const visit = (start: number): boolean => {
@@ -520,7 +554,7 @@ export function goalPeds(scripts: ReadonlyMap<number, Uint8Array>, peds: Readonl
             const e = edges.get(s);
             if (e === undefined) continue;
             for (const v of e.names) if (got.has(v)) return true;
-            const next = [...e.scripts, ...[...e.peds].map((p) => peds.get(p)!)];
+            const next = [...e.scripts, ...[...e.peds].map((p) => started.get(p)!)];
             for (const n of next) {
                 if (seen.has(n)) continue;
                 seen.add(n);
@@ -543,10 +577,20 @@ export function goalPeds(scripts: ReadonlyMap<number, Uint8Array>, peds: Readonl
 
 // The animations (their names' checksums) the scripts a ped runs play: every name after `Anim =` up to the
 // statement's next `key =` (a random choice lists several: `Anim = t2f Punch t2e push`). `roots`: the peds' scripts.
-export function pedAnims(scripts: ReadonlyMap<number, Uint8Array>, roots: readonly number[]): Set<number> {
+// An animation named by a parameter (`Anim = <Idle2>` - sk3_pedscripts' people: ImpressPed_Waiting) is the parameter's
+// value, not its name: every value the reached scripts give that key (`Idle2 = GrommetIdle` in a call) and every one a
+// structure in `globals` they name gives it (`ImpressPed_Startup GrommetParams`: GrommetParams' Idle2 = GrommetIdle).
+export function pedAnims(
+    scripts: ReadonlyMap<number, Uint8Array>,
+    roots: readonly number[],
+    globals: ReadonlyMap<number, qb.QbValue> = new Map(),
+): Set<number> {
     const anim = c("Anim");
     const out = new Set<number>();
     const seen = new Set<number>();
+    const params = new Set<number>(); // the parameters an Anim names
+    const given = new Map<number, Set<number>>(); // key -> the names the scripts' `key = name` give it
+    const named = new Set<number>(); // the globals the scripts name
     const todo = [...roots];
     while (todo.length) {
         const s = todo.pop()!;
@@ -560,15 +604,29 @@ export function pedAnims(scripts: ReadonlyMap<number, Uint8Array>, roots: readon
             if (t !== 0x16) continue;
             const v = p.readUInt32LE(0);
             if (scripts.has(v)) todo.push(v);
+            if (globals.has(v)) named.add(v);
+            if (toks[i + 1]?.[1] === 0x07 && toks[i + 2]?.[1] === 0x16 && toks[i - 1]?.[1] !== 0x2d) {
+                const values = given.get(v) ?? new Set<number>();
+                values.add(toks[i + 2]![2].readUInt32LE(0));
+                given.set(v, values);
+            }
             if (v !== anim || toks[i + 1]?.[1] !== 0x07) continue;
             for (let k = i + 2; k < toks.length; k++) {
                 const [, tk, pk] = toks[k]!;
                 if (EOL.has(tk)) break;
                 if (tk !== 0x16) continue;
                 if (toks[k + 1]?.[1] === 0x07) break;
-                out.add(pk.readUInt32LE(0));
+                if (toks[k - 1]?.[1] === 0x2d) params.add(pk.readUInt32LE(0));
+                else out.add(pk.readUInt32LE(0));
             }
         }
+    }
+    for (const key of params) for (const v of given.get(key) ?? []) out.add(v);
+    for (const g of named) {
+        const value = globals.get(g);
+        if (!(value instanceof qb.Struct)) continue;
+        for (const [k, v] of value.entries)
+            if (k !== null && params.has(k.value) && v instanceof qb.Name) out.add(v.value);
     }
     return out;
 }

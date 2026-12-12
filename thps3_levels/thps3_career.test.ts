@@ -17,6 +17,7 @@ const level = (over: Partial<career.CareerLevel>): career.CareerLevel => ({
     unlockFlag: null,
     scores: [],
     texts: new Map(),
+    scripts: new Map(),
     competition: null,
     ...over,
 });
@@ -356,4 +357,42 @@ test("the career's .qb: the custom skater's stat points as career nodes the fram
     const part = career.careerLevelQb(level({}), "foun", array.slice(1), names, rule);
     assert.equal(part.goals.statPoints, undefined);
     assert.match(part.report.join("\n"), /stat points left out - 4 of the 5/);
+});
+
+test("the goal parameters' scripts go on the goals they run with (THPS3GOALS)", () => {
+    const lvl = level({
+        scores: [
+            { kind: "HighScore", score: 1000, text: "a" },
+            { kind: "ProScore", score: 2000, text: "b" },
+        ],
+        scripts: new Map([
+            ["Goal_Start_Script", "LevelStart"],
+            ["Goal_Start_End_Script", "LevelStartEnd"],
+            ["Goal_Scripted1_Start_Script", "S1Start"],
+            ["Goal_Scripted1_Complete_End_Script", "S1CompleteEnd"],
+            ["Goal_Complete_Start_Script", "LevelComplete"],
+        ]),
+    });
+    const text = career.goalsScript(lvl, "x_career_goals", { skate: null, tape: null, flags: ["Scripted1"] });
+    const lines = text.split("\n");
+    const first = lines.find((l) => l.includes("AddGoal_"))!;
+    assert.match(
+        first,
+        / view_goals_scripts=\{always_start=LevelStart\} view_goals_complete_scripts=\{always_start=LevelComplete\}/,
+    );
+    assert.match(
+        lines.find((l) => l.includes("AddGoal_ProScore"))!,
+        / view_goals_scripts=\{always_end=LevelStartEnd\}/,
+    );
+    assert.match(
+        text,
+        /goal_flags=\[got_1\][^\n]* view_goals_scripts=\{listed_start=S1Start\} view_goals_complete_scripts=\{listed_end=S1CompleteEnd\}/,
+    );
+    assert.deepEqual(career.goalScriptNames(lvl).sort(), [
+        "LevelComplete",
+        "LevelStart",
+        "LevelStartEnd",
+        "S1CompleteEnd",
+        "S1Start",
+    ]);
 });

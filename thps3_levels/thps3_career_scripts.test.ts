@@ -236,3 +236,47 @@ test("the made NeverScript says not as ! (NOT would be a name - a call of a scri
     assert.doesNotMatch(text, /\bNOT\b/);
     assert.match(text, /if ! IsInBail/);
 });
+
+test("goal peds: followed through the create-once rewrite and through the objects the peds' scripts tell", () => {
+    // (Suburbia's Thin Man: his script creates the axe man with thps3_create_once; Canada's grommets: their script
+    // sends the counter object its exception, whose handler calls Got_Scripted2)
+    const scripts = new Map<number, Buffer>([
+        [qb.checksum("ThinScript"), code([cs.CREATE_ONCE_NAME, "Name", "=", "Axe"])],
+        [qb.checksum("AxeScript"), code(["Got_Scripted1"])],
+        [qb.checksum("GromScript"), code(["SendException", "EX_IMPRESSED", "Name", "=", "Counter"])],
+        [qb.checksum("CounterScript"), code(["Obj_SetException", "Ex", "=", "EX_IMPRESSED", "Scr", "=", "Count"])],
+        [qb.checksum("Count"), code(["Got_Scripted2"])],
+    ]);
+    const peds = new Map(
+        [
+            ["Thin", "ThinScript"],
+            ["Axe", "AxeScript"],
+            ["Grom", "GromScript"],
+        ].map(([p, s]) => [qb.checksum(p!), qb.checksum(s!)]),
+    );
+    const objects = new Map([[qb.checksum("Counter"), qb.checksum("CounterScript")]]);
+    assert.deepEqual(cs.goalPeds(scripts, peds, objects).sort(), ["Thin", "Axe", "Grom"].map(qb.checksum).sort());
+});
+
+test("CareerLevelIs is decided for the level the career copy is for", () => {
+    const name = (text: string): Buffer => {
+        const b = Buffer.alloc(5);
+        b[0] = 0x16;
+        b.writeUInt32LE(qb.checksum(text), 1);
+        return b;
+    };
+    const ifLine = (level: string): Buffer =>
+        Buffer.concat([Buffer.from([0x25]), name("CareerLevelIs"), name(level), Buffer.from([0x01])]);
+    const data = Buffer.concat([
+        Buffer.from([0x01]),
+        ifLine("LevelNum_Canada"),
+        ifLine("LevelNum_Rio"),
+        Buffer.from([0x00]),
+    ]);
+    const edited = cs.careerEdit(data, "LevelNum_Canada");
+    assert.equal(edited.readUInt32LE(3), qb.checksum(scriptPort.ALWAYS));
+    assert.equal(edited.readUInt32LE(3 + 12), qb.checksum(scriptPort.NEVER));
+    // (no level: left as it is)
+    assert.ok(cs.careerEdit(data).equals(data));
+    assert.ok(cs.namesCareerLevel(data));
+});

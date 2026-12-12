@@ -4054,6 +4054,10 @@ ${thps3Career.loadCamerasScript(name, usedCameras)}`,
     if (careerLevels.size) {
         fs.mkdirSync(path.join(out, "careers"), { recursive: true });
         const json = thps3Career.careerJson(career, careerLevels, careerStats);
+        // (round CAREERPHYSICS) THPS3's physics.qb beside the career (its `physics`)
+        const physics = sortedGlobQb(scriptsDir).find((p) => path.win32.basename(p).toLowerCase() === "physics.qb");
+        if (physics === undefined) exitWith(`${scriptsDir}: physics.qb not found`);
+        fs.writeFileSync(path.join(out, "careers", thps3Career.PHYSICS_FILE), fs.readFileSync(physics));
         // (round C4MUSIC) THPS3's soundtrack: its songs into streams\music, the career's playlist (thps3_music.ts)
         json.music = thps3Music.writeMusic(args.thps3, out, report);
         fs.writeFileSync(path.join(out, "careers", "thps3.json"), `${JSON.stringify(json, null, 2)}\n`);

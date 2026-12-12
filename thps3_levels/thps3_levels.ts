@@ -58,6 +58,7 @@ import * as thps3 from "./thps3.ts";
 import * as thps3Cameras from "./thps3_cameras.ts";
 import * as thps3Career from "./thps3_career.ts";
 import * as careerScripts from "./thps3_career_scripts.ts";
+import * as thps3Music from "./thps3_music.ts";
 import { Thps3Peds } from "./thps3_peds.ts";
 import { ROTATION_REWRITES } from "./thps3_rotation.ts";
 import * as thugproNew from "./thugpro_new.ts";
@@ -3368,7 +3369,7 @@ export function lighting(lightsQ: QbFile | null, script: number | null): Record<
 // --- convert -------------------------------------------------------------------------------------------------------
 
 export interface Args {
-    command: "convert" | "selfcheck";
+    command: "convert" | "selfcheck" | "music";
     levels: string[];
     thug2: string;
     thps3: string;
@@ -3920,6 +3921,8 @@ ${thps3Career.loadCamerasScript(name, usedCameras)}`,
     if (careerLevels.size) {
         fs.mkdirSync(path.join(out, "careers"), { recursive: true });
         const json = thps3Career.careerJson(career, careerLevels, careerStats);
+        // (round C4MUSIC) THPS3's soundtrack: its songs into streams\music, the career's playlist (thps3_music.ts)
+        json.music = thps3Music.writeMusic(args.thps3, out, report);
         fs.writeFileSync(path.join(out, "careers", "thps3.json"), `${JSON.stringify(json, null, 2)}\n`);
         report.push(`career: careers/thps3.json (${careerLevels.size} levels)`);
     }
@@ -3930,6 +3933,20 @@ ${thps3Career.loadCamerasScript(name, usedCameras)}`,
     print(report.join("\n"));
     print(`wrote ${out} (${manifest.levels.length} levels)`);
     print(staging.installHint(out));
+}
+
+// (round C4MUSIC) `music`: only the soundtrack - the songs into an existing staging folder's streams\music and its
+// careers/thps3.json's playlist (a full convert does the same).
+export function cmdMusic(args: Args): number {
+    const out = args.out || path.join(args.thug2, STAGING);
+    const careerFile = path.join(out, "careers", "thps3.json");
+    if (!fs.existsSync(careerFile)) exitWith(`${careerFile} not found: convert the career first`);
+    const report: string[] = [];
+    const json = JSON.parse(fs.readFileSync(careerFile, "utf-8")) as Record<string, unknown>;
+    json.music = thps3Music.writeMusic(args.thps3, out, report);
+    fs.writeFileSync(careerFile, `${JSON.stringify(json, null, 2)}\n`);
+    print(report.join("\n"));
+    return 0;
 }
 
 // --- self-check ----------------------------------------------------------------------------------------------------
@@ -4003,12 +4020,12 @@ export function cmdSelfcheck(args: Args): number {
 
 const USAGE =
     "usage: thps3_levels.ts [-h] [--thug2 THUG2] [--thps3 THPS3] [--out OUT] [--ns NS] [--no-objects] " +
-    "[--no-scripts] [--no-mips] [--legacy-names] [--compat {thugpro,none}] [--thugpro THUGPRO] [--no-thugpro-new] [--no-port-changes] [--no-collfix] [--collfix] [--thug2-peds] [--hd-textures [{2,4}]] [--hd-model MODEL] [--hd-max N] [--hd-min N] [--hd-cache DIR] [--hd-cache-clear] [--hd-no-match] [--hd-no-compress] [--hd-tool EXE] [--hd-gpu ID] [--extra [EXTRA ...]] {convert,selfcheck} [levels ...]";
+    "[--no-scripts] [--no-mips] [--legacy-names] [--compat {thugpro,none}] [--thugpro THUGPRO] [--no-thugpro-new] [--no-port-changes] [--no-collfix] [--collfix] [--thug2-peds] [--hd-textures [{2,4}]] [--hd-model MODEL] [--hd-max N] [--hd-min N] [--hd-cache DIR] [--hd-cache-clear] [--hd-no-match] [--hd-no-compress] [--hd-tool EXE] [--hd-gpu ID] [--extra [EXTRA ...]] {convert,selfcheck,music} [levels ...]";
 
 const HELP = `${USAGE}
 
 positional arguments:
-  {convert,selfcheck}
+  {convert,selfcheck,music}
   levels               THPS3 level folders (default: all but the park editor's)
 
 options:
@@ -4141,8 +4158,8 @@ export function parseCommandLine(argv: readonly string[]): Args {
     }
     const command = positionals[0];
     if (command === undefined) usageError("the following arguments are required: command");
-    if (command !== "convert" && command !== "selfcheck")
-        usageError(`argument command: invalid choice: '${command}' (choose from convert, selfcheck)`);
+    if (command !== "convert" && command !== "selfcheck" && command !== "music")
+        usageError(`argument command: invalid choice: '${command}' (choose from convert, selfcheck, music)`);
     const profile = values["--compat"];
     if (profile !== undefined && !(compat.PROFILES as readonly string[]).includes(profile))
         usageError(`argument --compat: invalid choice: '${profile}' (choose from ${compat.PROFILES.join(", ")})`);
@@ -4208,6 +4225,7 @@ export function main(argv: readonly string[] = process.argv.slice(2)): number {
     // (the install root or the game folder itself: C:\Games\THUG2 -> C:\Games\THUG2\Game - thug2-level-converter-core/lib/install.ts)
     args.thug2 = resolveInstall(args.thug2, "thug2");
     if (args.command === "selfcheck") return cmdSelfcheck(args);
+    if (args.command === "music") return cmdMusic(args);
     cmdConvert(args);
     return 0;
 }

@@ -38,7 +38,7 @@ import {
 import * as scriptPort from "thug2-level-converter-core/level_port/script_port.ts";
 import * as staging from "thug2-level-converter-core/level_port/staging.ts";
 import * as tex from "thug2-level-converter-core/level_port/tex.ts";
-import type * as thug2Col from "thug2-level-converter-core/level_port/thug2_col.ts";
+import * as thug2Col from "thug2-level-converter-core/level_port/thug2_col.ts";
 import * as thug2Scene from "thug2-level-converter-core/level_port/thug2_scene.ts";
 import { trisToStrip } from "thug2-level-converter-core/level_port/tri_strip.ts";
 import { exitWith, isMain, print, runMain } from "thug2-level-converter-core/lib/cli.ts";
@@ -3674,6 +3674,28 @@ export function cmdConvert(args: Args): void {
             thugproNew: tpNew,
             solid: port !== null ? port.solid : new Set(),
         });
+        // (THUG2 plays the sounds of the terrains a level's LoadTerrain loads: every terrain the written collision's
+        // faces have - its hand edits applied - is loaded: nodes.withLoadTerrain, round TERRAINSOUND)
+        const faceTerrains = nodes.terrainNames(
+            nodes.colTerrains(
+                thug2Col.readCol(fs.readFileSync(path.join(levelDir, `${name}.col.xbx`)), name, [thug2Col.VERSION], {
+                    tree: false,
+                }),
+            ),
+        );
+        text = nodes.withLoadTerrain(text, faceTerrains);
+        writeLevelQb(
+            args.ns,
+            text,
+            qbPath,
+            scripts,
+            port,
+            tpNew,
+            null,
+            pc.on("PC-THPS3-4"),
+            pc.on("PC-THPS3-18"),
+            goalNames,
+        );
         // (TrickObject / Cluster stay on every node as THPS3 has them and THUGPRO keeps them: the graffiti code
         // tolerates one without a scene sector - PC-THPS3-6 retired, round TPPASS2-GEO)
         const withoutTricks = text;

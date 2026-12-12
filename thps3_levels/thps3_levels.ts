@@ -3414,6 +3414,8 @@ export function cmdConvert(args: Args): void {
     const globalQbs = scriptNames(args.thps3, edit);
     let port: Port | null = null;
     if (!args.noScripts) {
+        // (round NODROP: every script THPS3 defines, in any of its files - a script it defines nowhere is no drop)
+        scriptPort.knowGameScriptsIn(path.join(resolveInstall(args.thps3, "thps3"), "Data"));
         port = new Port(
             new scriptPort.Thug2(args.thug2),
             sortedGlobQb(scriptsDir).map(

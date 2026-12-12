@@ -229,20 +229,33 @@ test("THPS3's own career", { skip: !fs.existsSync(thps3) && "THPS3 not installed
         tape: "TRG_Goal_Secret_Tape",
         statPoints: STAT_POINTS,
     });
-    // (the custom skater's stats: all 5, no points to spend; run / flip_speed at their mean)
+    // (the custom skater's stats: THPS3's nine, all 5, no points to spend; the stats screen's rows in its order)
     const stats = career.readCareerStats(scriptNames("C:/Games/THPS3"));
     assert.deepEqual(stats.start, {
         air: 5,
-        run: 5,
+        hangtime: 5,
         ollie: 5,
         speed: 5,
         spin: 5,
         switch: 5,
-        flip_speed: 5,
         rail_balance: 5,
         lip_balance: 5,
         manual_balance: 5,
     });
+    assert.deepEqual(
+        stats.names.map((n) => `${n.name}:${n.label}`),
+        [
+            "air:Air",
+            "hangtime:Hangtime",
+            "ollie:Ollie",
+            "speed:Speed",
+            "spin:Spin",
+            "switch:Switch",
+            "rail_balance:Rail Balance",
+            "lip_balance:Lip Balance",
+            "manual_balance:Manual Balance",
+        ],
+    );
     assert.equal(stats.points_available, 0);
 });
 

@@ -628,19 +628,7 @@ export function readPickupRule(qbs: readonly qb.QbFile[]): PickupRule {
 
 // --- the career's stats (round C3STATS) ----------------------------------------------------------------------------
 
-// THUG2's stats (its stat_names, the classic stats screen's rows) and THPS3's (the profiles' fields).
-export const THUG2_STATS = [
-    "air",
-    "run",
-    "ollie",
-    "speed",
-    "spin",
-    "switch",
-    "flip_speed",
-    "rail_balance",
-    "lip_balance",
-    "manual_balance",
-] as const;
+// THPS3's stats (the profiles' fields).
 export const THPS3_STATS = [
     "air",
     "hangtime",
@@ -654,15 +642,47 @@ export const THPS3_STATS = [
 ] as const;
 
 export interface CareerStats {
-    start: Record<string, number>; // THUG2's stats, each skater stat's starting value
+    start: Record<string, number>; // THPS3's stats, each one's starting value
     points_available: number; // the stat points to spend at the start
+    // THPS3's stats screen's rows, in its order (round CAREERPHYSICS): casmenu.qb's cas_stats_children (each row's
+    // text) beside cas_stats_display_children (each row's stat: its request_stat_change field_id); THPS3 has no
+    // descriptions
+    names: { name: string; label: string }[];
     source: string;
 }
 
+// THPS3's physics.qb: staged as careers/<PHYSICS_FILE> (the career's `physics`, the pipeline's career_physics.ts).
+export const PHYSICS_FILE = "thps3_physics.qb";
+
+function statNames(g: Globals): CareerStats["names"] {
+    const labels = g.value("cas_stats_children");
+    const rows = g.value("cas_stats_display_children");
+    if (!Array.isArray(labels) || !Array.isArray(rows) || labels.length !== rows.length)
+        throw new FormatError("casmenu.qb: cas_stats_children / cas_stats_display_children not read");
+    const byChecksum = new Map<number, string>(THPS3_STATS.map((s) => [qb.checksum(s), s]));
+    const out: CareerStats["names"] = [];
+    for (let i = 0; i < rows.length; i++) {
+        const labelRow = labels[i];
+        const row = rows[i];
+        const label = labelRow instanceof qb.Struct ? labelRow.get("text") : undefined;
+        const handlers = row instanceof qb.Struct ? row.get("eventhandlers") : undefined;
+        let stat: string | undefined;
+        for (const h of Array.isArray(handlers) ? handlers : []) {
+            const params = h instanceof qb.Struct ? h.get("params") : undefined;
+            const field = params instanceof qb.Struct ? params.get("field_id") : undefined;
+            if (field instanceof qb.Name) stat ??= byChecksum.get(field.value);
+        }
+        if (stat === undefined || typeof label !== "string")
+            throw new FormatError(`casmenu.qb: the stats screen's row ${i} isn't one of THPS3's stats`);
+        out.push({ name: stat, label });
+    }
+    if (out.length !== THPS3_STATS.length) throw new FormatError(`casmenu.qb: ${out.length} stat rows, 9 expected`);
+    return out;
+}
+
 // The career's starting stats: the custom skater's (skater_profile.qb master_skater_list, name=custom - the skater the
-// career's pick-ups are THPS3's for, PickupRule), its points_available too. THPS3's stats THUG2 has keep their value;
-// THUG2's two THPS3 hasn't (run, flip_speed) start at the custom skater's mean, rounded - its stats are all 5, so 5.
-// THPS3's hangtime has no THUG2 stat (left out, LEFT_OUT). A stat point (AwardStatPoint, THPS3.exe 0x00424700 ->
+// career's pick-ups are THPS3's for, PickupRule), its points_available too: THPS3's nine stats (round CAREERPHYSICS:
+// hangtime with them, no run or flip_speed - the career plays on THPS3's physics). A stat point (AwardStatPoint, THPS3.exe 0x00424700 ->
 // 0x004BCBB0) adds one to points_available; ApplyStatChange (0x00424770 -> 0x004BCF10) moves points between it and a
 // stat - a rise refused without the points, a fall gives them back - within the stats menu element's range, 0..10
 // (0x004D3640: lower 0, upper 10, delta 1), as THUG2's classic stats screen does (stats_change_menu_right / _left).
@@ -678,16 +698,13 @@ export function readCareerStats(qbs: readonly qb.QbFile[]): CareerStats {
           )
         : undefined;
     if (custom === undefined) throw new FormatError("skater_profile.qb: master_skater_list's custom skater not found");
-    const own = new Map<string, number>();
-    for (const stat of THPS3_STATS) own.set(stat, num(custom.get(stat), `the custom skater's ${stat}`));
-    const values = [...own.values()];
-    const mean = Math.round(values.reduce((a, b) => a + b, 0) / values.length);
     const start: Record<string, number> = {};
-    for (const stat of THUG2_STATS) start[stat] = own.get(stat) ?? mean;
+    for (const stat of THPS3_STATS) start[stat] = num(custom.get(stat), `the custom skater's ${stat}`);
     return {
         start,
         points_available: num(custom.get("points_available"), "the custom skater's points_available"),
-        source: "scripts/skater_profile.qb master_skater_list (name=custom); THPS3.exe AwardStatPoint 0x004BCBB0, ApplyStatChange 0x004BCF10, the stats element's range 0x004D3640",
+        names: statNames(g),
+        source: "scripts/skater_profile.qb master_skater_list (name=custom); scripts/casmenu.qb cas_stats_children, cas_stats_display_children; THPS3.exe AwardStatPoint 0x004BCBB0, ApplyStatChange 0x004BCF10, the stats element's range 0x004D3640",
     };
 }
 
@@ -914,6 +931,8 @@ export function careerJson(
         points: { kind: "none" },
         // (the career's own stats and stat points, put on the skater while it runs - readCareerStats)
         ...(stats !== undefined ? { stats } : {}),
+        // (round CAREERPHYSICS: THPS3's skater physics - its physics.qb, staged beside the career as PHYSICS_FILE)
+        physics: { qb: PHYSICS_FILE, source: "THPS3 Data\\Scripts\\physics.qb" },
         levels,
         left_out: leftOut,
     };
@@ -921,11 +940,6 @@ export function careerJson(
 
 // THPS3's career pieces this port doesn't carry yet (round CAREER3's record has the evidence).
 export const LEFT_OUT: readonly { what: string; reason: string; source: string }[] = [
-    {
-        what: "the hangtime stat",
-        reason: "THUG2's skaters have no hangtime stat (its ten: stat_names); the career's stats are THUG2's, run and flip_speed starting at the custom skater's mean",
-        source: "scripts/skater_profile.qb master_skater_list",
-    },
     {
         what: "the stat points' bob and the pros' named points (Possession / Demerit / Mullet... Points)",
         reason: "the pick-ups spin as THPS3's (Obj_RotX 90, Obj_RotZ 250) without the Obj_MoveToRelPos bob; the named points are the pros' and secret skaters' - the custom skater's are Stat Points",

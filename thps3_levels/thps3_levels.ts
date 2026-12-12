@@ -55,6 +55,7 @@ import * as compat from "thug2-thugpro-compat/profile.ts";
 import * as thugproGoals from "thug2-thugpro-compat/thugpro_goals.ts";
 import * as thugproKills from "thug2-thugpro-compat/thugpro_kills.ts";
 import * as collfix from "./collfix.ts";
+import * as proximCull from "./proxim_cull.ts";
 import * as thps3 from "./thps3.ts";
 import * as thps3Cameras from "./thps3_cameras.ts";
 import * as thps3Career from "./thps3_career.ts";
@@ -2060,6 +2061,16 @@ export function portScripts(
     // the proximity nodes: their script when it's brought along and does something; without one, left out (a
     // placeholder keeps the Links)
     let proxims = 0;
+    // (round CULL2: the nodes that only cull by the camera's place get their showing side - proxim_cull.ts; read in
+    // the level's scripts and the career's copy: kept as they were when the two disagree)
+    const cullView: proximCull.NodeView = {
+        byName: new Map([...byName].map(([k, n]) => [k, { drawn: proximCull.isDrawnNode(n, names) }])),
+        names: [...byName.keys()],
+        text: (v) => names.get(v) ?? "",
+    };
+    const careerCode = new Map([...out, ...port.careerScripts]);
+    const culls = new Map<string, number>();
+    const culled: string[] = [];
     for (const [nodeName, script] of made.proxims) {
         const node = byName.get(nodeName);
         if (node === undefined) continue;
@@ -2067,6 +2078,23 @@ export function portScripts(
         if (code !== undefined && scriptPort.doesSomething(code)) {
             node.entries.push([new Name(trigger), new Name(script)]);
             proxims += 1;
+            const source = array.find(
+                (n) => n instanceof Struct && n.get("Name") instanceof Name && nameOf(n) === nodeName,
+            );
+            const sourceLinks = source instanceof Struct ? source.get("Links") : undefined;
+            const links = (Array.isArray(sourceLinks) ? sourceLinks : []).flatMap((v) => {
+                const to = typeof v === "number" ? array[v] : undefined;
+                return to instanceof Struct && to.get("Name") instanceof Name ? [nameOf(to)] : [];
+            });
+            const level = proximCull.verdict(proximCull.readProxim(script, out, cullView, links));
+            const career = proximCull.verdict(proximCull.readProxim(script, careerCode, cullView, links));
+            const side = "cull" in level && "cull" in career && level.cull === career.cull ? level.cull : null;
+            const why = side !== null ? `cull, ${side} shown` : "cull" in level ? "career differs" : level.kept;
+            culls.set(why, (culls.get(why) ?? 0) + 1);
+            if (side !== null) {
+                node.entries.push([key(names, "ShownSide"), key(names, side === "inside" ? "Inside" : "Outside")]);
+                culled.push(`${qb.nameText(nodeName, names)} ${side}`);
+            }
         } else {
             node.entries.splice(0, node.entries.length, [key(names, "Class"), key(names, "LeftOut")]);
         }
@@ -2084,7 +2112,15 @@ export function portScripts(
     const report =
         (missing.length ? `TPN-THPS3: set on scripts ours hasn't (not added): ${missing.join(", ")}\n  ` : "") +
         `scripts: ${out.size} brought along (${bytes} bytes), ${dropped} trigger scripts not; ${proxims} proximity ` +
-        `nodes watching; made ${valueText(made.counts)}; left out ${leftOutCount} statements: ` +
+        `nodes watching (${
+            [...culls]
+                .sort((a, b) => compareStr(a[0], b[0]))
+                .map(([k, v]) => `${k} ${v}`)
+                .join(", ") || "none"
+        }); ` +
+        `made ${valueText(made.counts)}; ` +
+        (culled.length ? `proximity nodes that only cull (ShownSide): ${culled.join(", ")}; ` : "") +
+        `left out ${leftOutCount} statements: ` +
         worst
             .slice(0, 12)
             .map(([k, v]) => `${k} x${v}`)

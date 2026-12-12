@@ -44,6 +44,11 @@ const OPS: ReadonlyMap<number, string> = new Map([
     [0x04, "}"],
 ]);
 
+// (round GOALFLOW) The sound THPS3 plays for a stat point: goal_scripts.qb Got_STAT_POINT's `PlaySound gapsound
+// Vol=100` (the levels' own sound scripts load shared\gapsound; one that doesn't - Burnside, Roswell - was silent in
+// THPS3 too).
+export const STAT_POINT_SOUND = "gapsound";
+
 export function words(statement: qb.Statement): Word[] {
     const out: Word[] = [];
     for (const [t, p] of statement) {
@@ -793,6 +798,7 @@ export function careerLevelQb(
     // The custom skater's stat points (every career level's, the competitions' too: CreateTrickPoints2 runs in every
     // career level's StartRunScript), there from the start: the framework's ported_career_stat_point picks one up -
     // AwardStatPoint, its career flag - and leaves it out once its flag is set (THPS3's Goal_STAT_POINT / Got_STAT_POINT).
+    // (round GOALFLOW: with THPS3's sound - STAT_POINT_SOUND)
     if (statNodes.size === rule.statPoints.length) {
         const flagNames = rule.statPoints.map((_, i) => key(statPointFlag(thug2Level, i + 1)));
         goals.statPoints = rule.statPoints.map((_, i) =>
@@ -804,6 +810,7 @@ export function careerLevelQb(
                     new qb.Struct([
                         [key("flag"), flagNames[i]!],
                         [key("flags"), flagNames],
+                        [key("sound"), key(STAT_POINT_SOUND)],
                     ]),
                 ],
             ]),

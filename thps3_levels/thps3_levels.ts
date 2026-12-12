@@ -1114,6 +1114,7 @@ export class Port {
     careerReport = "";
     careerProvided: number[] = []; // (the counters' scripts every career copy may call - careerScripts.varHelperNames)
     careerVarsNs = ""; // (the level's counters' scripts - careerScripts.CareerVars)
+    careerMessageNames = new Map<number, string>(); // (the names THPS3's ported messages add - MessageStyles; GOALFLOW)
     // (round CAREER3c: the peds that keep their own THPS3 scripts in the career - careerScripts.goalPeds - with the
     // animations those scripts play; careerPedNodes: their career copies as NeverScript, careerPedReport a line;
     // linkGapReport: the link gaps' start nodes, their Links kept - round CAREER3e)
@@ -1824,6 +1825,7 @@ export function portScripts(
     port.careerGlobals = "";
     port.careerReport = "";
     port.careerVarsNs = "";
+    port.careerMessageNames = new Map();
     port.careerPeds = [];
     port.careerPedReport = "";
     port.linkGapReport = "";
@@ -1833,6 +1835,14 @@ export function portScripts(
         const careerLevel = port.careerLevel;
         const careerNames = new Map(names);
         const vars = new careerScripts.CareerVars((v) => careerNames.get(v) ?? `#${hex8(v)}`);
+        // (round GOALFLOW: THPS3's message styles, as THUG2 scripts - careerScripts.MessageStyles)
+        const styleGlobals = new Map<number, qb.QbValue>();
+        for (const source of port.careerSources) for (const [k, v] of source.globals) styleGlobals.set(k, v);
+        const styles = new careerScripts.MessageStyles(
+            styleGlobals,
+            (v) => careerNames.get(v) ?? `#${hex8(v)}`,
+            port.careerMessageNames,
+        );
         const translator = (
             names: Names,
             v: careerScripts.CareerVars,
@@ -1860,7 +1870,7 @@ export function portScripts(
                             ...(ped !== null ? careerScripts.animRewrites(ped) : []),
                             ...careerScripts.cameraRewrites(port.careerCameras),
                         ]),
-                        port.thug2.scripts,
+                        styles,
                         port.careerTrickNames,
                     ),
                     shownPrefixes: shown,
@@ -1981,7 +1991,7 @@ export function portScripts(
         // scripts of the same names - panel_message_goal - that messageRewrite's create_panel_message runs)
         for (const g of [...careerTr.usedGlobals]) if (port.thug2.scripts.has(g)) careerTr.usedGlobals.delete(g);
         port.careerGlobals = careerTr.globalsNs();
-        port.careerVarsNs = vars.helpersNs();
+        port.careerVarsNs = vars.helpersNs() + styles.stylesNs();
         const leftOut = new Map(careerTr.leftOut);
         for (const [k, v] of pedTr.leftOut) leftOut.set(k, (leftOut.get(k) ?? 0) + v);
         const careerLeft = [...leftOut].sort((a, b) => b[1] - a[1] || compareStr(a[0], b[0]));
@@ -3793,6 +3803,7 @@ export function cmdConvert(args: Args): void {
             const qbNames: Names = new Map();
             for (const g of globalQbs) for (const [k, v] of g.names) qbNames.set(k, v);
             for (const [k, v] of q.names) qbNames.set(k, v);
+            for (const [k, v] of port?.careerMessageNames ?? []) if (!qbNames.has(k)) qbNames.set(k, v);
             // (the career copy's scripts: not those TP-73 / TPN-THPS3 put in place of ours - those stay the level's)
             const ownScripts = new Map<number, Buffer>();
             const replaced: string[] = [];

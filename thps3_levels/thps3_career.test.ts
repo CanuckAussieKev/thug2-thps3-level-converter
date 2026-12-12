@@ -348,7 +348,7 @@ test("the career's .qb: the custom skater's stat points as career nodes the fram
         );
         assert.match(
             c.text,
-            /params=\{\s+flag=foun_stat_point_3\s+flags=\[foun_stat_point_1, foun_stat_point_2, foun_stat_point_3, foun_stat_point_4, foun_stat_point_5\]\s+\}/,
+            /params=\{\s+flag=foun_stat_point_3\s+flags=\[foun_stat_point_1, foun_stat_point_2, foun_stat_point_3, foun_stat_point_4, foun_stat_point_5\]\s+sound=gapsound\s+\}/,
         );
         assert.doesNotMatch(c.text, /TRG_Stat_Point_A01/);
     }

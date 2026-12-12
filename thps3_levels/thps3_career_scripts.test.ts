@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as qb from "thug2-level-converter-core/level_port/qb.ts";
 import * as scriptPort from "thug2-level-converter-core/level_port/script_port.ts";
+import { Float } from "thug2-level-converter-core/lib/numbers.ts";
 import * as cs from "./thps3_career_scripts.ts";
 
 const word = (text: string): scriptPort.Tok => scriptPort.nameTok(qb.checksum(text), 0);
@@ -195,8 +196,113 @@ test("THUG2's trick names: Name= texts, not files", () => {
     assert.deepEqual(cs.thug2TrickNames([data]), ["BS 50-50", "Melon"]);
 });
 
-test("messages: THPS3's panel / local messages as create_panel_message; an icon-only one left out", () => {
-    const rw = cs.messageRewrite(new Set([qb.checksum("panel_message_goalcomplete")]));
+// (round GOALFLOW) THPS3's styles: goal_scripts.qb's panel_message_goal as THPS3 has it (cut short) and a held one
+const v2 = (x: number, y: number): qb.Vector => new qb.Vector("pair", [x, y]);
+const key = (entries: [string, qb.QbValue][]): qb.Struct =>
+    new qb.Struct(entries.map(([k, v]) => [new qb.Name(qb.checksum(k)), v]));
+const styleNames = new Map(
+    ["panel_message_goal", "panel_message_XtoContinue", "message_prop_default", "blue_props"].map(
+        (n): [number, string] => [qb.checksum(n), n],
+    ),
+);
+const styleGlobals = new Map<number, qb.QbValue>([
+    [
+        qb.checksum("message_prop_default"),
+        key([
+            ["font", "small.fnt"],
+            [
+                "key_points",
+                [
+                    key([
+                        ["pos", v2(320, 224)],
+                        ["alpha", 0],
+                        ["time", 0],
+                    ]),
+                    key([
+                        ["alpha", 128],
+                        ["time", 1],
+                    ]),
+                ],
+            ],
+        ]),
+    ],
+    // (a style built on another: its fields under its own)
+    [
+        qb.checksum("blue_props"),
+        new qb.Struct([
+            [null, new qb.Name(qb.checksum("message_prop_default"))],
+            [new qb.Name(qb.checksum("font")), "title.fnt"],
+        ]),
+    ],
+    [
+        qb.checksum("panel_message_goal"),
+        key([
+            ["font", "title.fnt"],
+            [
+                "colors",
+                [
+                    new qb.Struct([
+                        [null, new qb.Vector("vector", [128, 128, 128])],
+                        [new qb.Name(qb.checksum("alpha")), 70],
+                    ]),
+                ],
+            ],
+            [
+                "key_points",
+                [
+                    key([
+                        ["pos", v2(320, 200)],
+                        ["alpha", 0],
+                        ["scale", 0.3],
+                        ["time", 0],
+                    ]),
+                    key([
+                        ["pos", v2(320, 212)],
+                        ["alpha", 130],
+                        ["scale", new Float(1.01)],
+                        ["time", new Float(0.4)],
+                    ]),
+                    key([["time", 1.8]]),
+                    key([
+                        ["pos", v2(320, 222)],
+                        ["alpha", 0],
+                        ["scale", 0.25],
+                        ["time", 2.2],
+                    ]),
+                ],
+            ],
+        ]),
+    ],
+    [
+        qb.checksum("panel_message_XtoContinue"),
+        key([
+            ["font", "small.fnt"],
+            [
+                "key_points",
+                [
+                    key([
+                        ["pos", v2(330, 410)],
+                        ["alpha", 0],
+                        ["time", 0],
+                    ]),
+                    key([
+                        ["alpha", 128],
+                        ["time", 0.2],
+                    ]),
+                    key([["time", 1000000000]]),
+                    key([
+                        ["alpha", 0],
+                        ["time", 7],
+                    ]),
+                ],
+            ],
+        ]),
+    ],
+]);
+
+test("messages: THPS3's panel / local messages as create_panel_message in THPS3's style; an icon-only one left out", () => {
+    const styles = new cs.MessageStyles(styleGlobals, (n) => styleNames.get(n) ?? "");
+    const rw = cs.messageRewrite(styles);
     const out = rw([
         word("LaunchPanelMessage"),
         str("1 of 5 Valves Un-Jammed"),
@@ -206,13 +312,33 @@ test("messages: THPS3's panel / local messages as create_panel_message; an icon-
     ])!;
     assert.equal(out[0]!.name(), qb.checksum(cs.CREATE_PANEL_MESSAGE));
     assert.deepEqual(strings(out), ["1 of 5 Valves Un-Jammed"]);
-    assert.equal(out.at(-1)!.name(), qb.checksum("panel_message_goal"));
-    const done = rw([word("LaunchLocalMessage"), str("You've found an axe!"), word("panel_message_goalcomplete")])!;
-    assert.equal(done.at(-1)!.name(), qb.checksum("panel_message_goalcomplete"));
+    assert.equal(out.at(-1)!.name(), qb.checksum("thps3_style_panel_message_goal"));
+    assert.ok(out.some((t) => t.name() === qb.checksum("testtitle")));
+    // (no style: THPS3's default, message_prop_default)
+    const plain = rw([word("LaunchPanelMessage"), str("1 of 5 Pumpkins Squashed")])!;
+    assert.equal(plain.at(-1)!.name(), qb.checksum("thps3_style_message_prop_default"));
+    const blue = rw([word("LaunchLocalMessage"), str("Blue"), word("blue_props")])!;
+    assert.ok(blue.some((t) => t.name() === qb.checksum("testtitle")));
+    assert.ok(styles.stylesNs().includes("script thps3_style_blue_props {\n    DoMorph time=0.0 pos=(320.0, 224.0)"));
+    // (a style THPS3 doesn't define: THUG2's goal message)
+    const done = rw([word("LaunchLocalMessage"), str("You've found an axe!"), word("panel_message_unknown")])!;
+    assert.equal(done.at(-1)!.name(), qb.checksum("panel_message_goal"));
     assert.equal(
         rw([word("LaunchLocalMessage"), word("id"), eq(), word("A01"), str("@"), word("panel_message_PickUp")]),
         null,
     );
+    rw([word("LaunchLocalMessage"), str("Press X"), word("panel_message_XtoContinue")]);
+    const ns = styles.stylesNs();
+    // (key times are times from the start: DoMorph steps between them; the message goes after the last key)
+    assert.ok(ns.includes("script thps3_style_panel_message_goal {"));
+    assert.ok(ns.includes("    DoMorph time=0.0 pos=(320.0, 200.0) scale=0.3 alpha=0.0"));
+    assert.ok(ns.includes("    DoMorph time=0.4 pos=(320.0, 212.0) scale=1.01 alpha=1.0"));
+    assert.ok(ns.includes("    DoMorph time=1.4 pos=(320.0, 212.0) scale=1.01 alpha=1.0"));
+    assert.ok(ns.includes("    DoMorph time=0.4 pos=(320.0, 222.0) scale=0.25 alpha=0.0\n    Die\n}"));
+    // (a key "until taken away": the message stays - no Die)
+    const held = ns.slice(ns.indexOf("script thps3_style_panel_message_xtocontinue"));
+    assert.ok(!held.includes("Die"));
+    assert.ok(held.includes("    DoMorph time=0.2 pos=(330.0, 410.0) scale=1.0 alpha=1.0"));
 });
 
 test('cut scene cameras: Name="Cam_x" as a name, the camera recorded', () => {

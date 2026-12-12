@@ -42,7 +42,7 @@ SHA-256 checked) and the converter finds it there; or pass `--ns <ns>` / set `NE
 
 `convert` writes `<thug2>\thug2-decomp-thps3\` (not read by the game) - or `--out <folder>`, which must be new, empty or an earlier output (any other folder is refused,
 nothing in it touched); naming levels converts only those and keeps the others; without level names it converts the default
-set (thps3_levels/README.md). `--hd-textures` upscales the textures with Real-ESRGAN (optional: the content pipeline's `hd_textures/fetch.ts` downloads it). The [THUG2 content pipeline](https://github.com/CanuckAussieKev/thug2-content-pipeline)'s
+set (thps3_levels/README.md). The [THUG2 content pipeline](https://github.com/CanuckAussieKev/thug2-content-pipeline)'s
 `menu_level/make_menu_level.ts` then installs every converted game's levels into the game's data overlay and level
 select. In the decomp, where the pipeline installs this converter, the same commands are
 

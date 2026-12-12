@@ -21,6 +21,7 @@
 //   career's script watches the combo instead (GetNumberOfTrickOccurrences, the skater's score pot, IsInBail).
 import * as qb from "thug2-level-converter-core/level_port/qb.ts";
 import * as scriptPort from "thug2-level-converter-core/level_port/script_port.ts";
+import { Float } from "thug2-level-converter-core/lib/numbers.ts";
 import type { FlagGoal } from "./thps3_career.ts";
 
 const c = qb.checksum;
@@ -96,13 +97,14 @@ export function careerEdit(data: Buffer): Buffer {
 // and `LaunchLocalMessage [id=<id>] "<text>" <style>` - a counting goal's progress ("3 of 5 Valves Un-Jammed",
 // Foundry's CJR_Foun_Valve_Counter_Hit), a pick-up's, a goal's lines. THUG2's LaunchPanelMessage does nothing and it
 // has no LaunchLocalMessage, so they never showed: each becomes THUG2's create_panel_message with the text (and the
-// id), its style THUG2's panel-message script of THPS3's style name when THUG2 has one (panel_message_goal,
-// panel_message_goalcomplete, panel_message_death...), else THUG2's goal message (panel_message_goal). A message
-// rewritten to null is left out (the translator drops a statement its rewrite refuses). `styles`: the
-// names of THUG2's scripts (scriptPort.Thug2.scripts).
+// id) in THPS3's own style (round GOALFLOW: MessageStyles - before, THUG2's panel-message script of the style's name
+// or THUG2's goal title, panel_message_goal, which stays on screen: THPS3's counters' "2 of 5" and "3 of 5" were
+// drawn over each other). A message rewritten to null is left out (the translator drops a statement its rewrite
+// refuses).
 export const MESSAGE_COMMANDS = ["LaunchPanelMessage", "LaunchLocalMessage"] as const;
+export const DEFAULT_STYLE = "message_prop_default";
 export const CREATE_PANEL_MESSAGE = "create_panel_message";
-export function messageRewrite(styles: ReadonlySet<number>): (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null {
+export function messageRewrite(styles: MessageStyles): (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null {
     return (toks) => {
         const i = toks[0]!.i;
         const text = toks.find((t, k) => k > 0 && (t.t === 0x1b || t.t === 0x1c) && toks[k - 1]?.t !== 0x07);
@@ -124,19 +126,168 @@ export function messageRewrite(styles: ReadonlySet<number>): (toks: scriptPort.T
         const out = [scriptPort.nameTok(c(CREATE_PANEL_MESSAGE), i)];
         if (id !== null) out.push(scriptPort.nameTok(c("id"), i), eq(), scriptPort.nameTok(id.name()!, i));
         out.push(scriptPort.nameTok(c("text"), i), eq(), new scriptPort.Tok(text.t, text.p, i));
-        const thug2Style = style !== null && styles.has(style) ? style : c("panel_message_goal");
-        out.push(scriptPort.nameTok(c("style"), i), eq(), scriptPort.nameTok(thug2Style, i));
+        // (no style named: THPS3's default, message_prop_default - LaunchPanelMessage's, THPS3.exe 0x0045B790, and
+        // skutils.qb's LaunchLocalMessage's)
+        const ported = styles.use(style ?? c(DEFAULT_STYLE));
+        if (ported === null) {
+            // (a style THPS3 doesn't define: THUG2's goal message - none of the career's)
+            out.push(scriptPort.nameTok(c("style"), i), eq(), scriptPort.nameTok(c("panel_message_goal"), i));
+            return out;
+        }
+        const tok = (t: number): scriptPort.Tok => new scriptPort.Tok(t, Buffer.alloc(0), i);
+        const int = (v: number): scriptPort.Tok => {
+            const b = Buffer.alloc(4);
+            b.writeInt32LE(v);
+            return new scriptPort.Tok(0x17, b, i);
+        };
+        const named = (text: string): scriptPort.Tok => scriptPort.nameTok(styles.named(text), i);
+        out.push(named("font_face"), eq(), named(ported.font));
+        out.push(named("rgba"), eq(), tok(0x05), ...ported.rgba.map(int), tok(0x06));
+        out.push(scriptPort.nameTok(c("style"), i), eq(), named(ported.script));
         return out;
     };
 }
 
+// THPS3's message styles (round GOALFLOW): a style is a global structure (goal_scripts.qb's panel_message_goal...) -
+// its font, colours and key_points: the message's place, scale and alpha at times from its start. THPS3.exe reads
+// them at 0x004571D0 / 0x00457760: a key's missing pos, scale or alpha is the key before's (the first's: the base -
+// 0, 1, 128); `time` (seconds from the start, times 1000) is the time the key is reached; each frame the message moves
+// on to the next key once its time has come (one key a frame: a key whose time has passed is reached on the next
+// frame), in between it is interpolated linearly (0x004574C0); after the last key the message is gone. A key
+// time of 100000 s and more is THPS3's "until taken away" (panel_message_XtoContinue's 1000000000, the pick-ups'
+// 1200: kept - its message has an id that a later message or script replaces). Each style a message names becomes a
+// THUG2 screen-element script, thps3_style_<name>: DoMorph to each key, then Die. Its font is THUG2's font for THPS3's
+// (FONTS) and its colour THPS3's first colour, given to create_panel_message.
+export interface PortedStyle {
+    script: string;
+    font: string;
+    rgba: readonly number[];
+}
+// THPS3's fonts (Data\Fonts) -> THUG2's of the same use: the big title / goal fonts, the small text, the trick and
+// score fonts.
+export const FONTS: ReadonlyMap<string, string> = new Map([
+    ["title", "testtitle"],
+    ["large", "testtitle"],
+    ["font2", "dialog"],
+    ["small", "small"],
+    ["trick", "newtrickfont"],
+    ["score", "timerfont"],
+]);
+const UNTIL_TAKEN_AWAY = 100000; // (seconds)
+export class MessageStyles {
+    private readonly globals: ReadonlyMap<number, qb.QbValue>;
+    private readonly text: (n: number) => string;
+    private readonly used = new Map<number, { style: PortedStyle; lines: string[] }>();
+    private readonly names: Map<number, string> | null;
+    // (`names`: the career's name table - the names the rewritten messages add are put in it)
+    constructor(
+        globals: ReadonlyMap<number, qb.QbValue>,
+        text: (n: number) => string,
+        names: Map<number, string> | null = null,
+    ) {
+        this.globals = globals;
+        this.text = text;
+        this.names = names;
+    }
+
+    // The checksum of `text`, a name the rewritten messages write (put in the career's name table).
+    named(text: string): number {
+        this.names?.set(c(text), text);
+        return c(text);
+    }
+
+    // The ported style of THPS3's style `name` (null: THPS3 defines none).
+    use(name: number): PortedStyle | null {
+        const done = this.used.get(name);
+        if (done !== undefined) return done.style;
+        const value = this.globals.get(name);
+        if (!(value instanceof qb.Struct)) return null;
+        const fontFile = this.field(value, "font");
+        const fontName = typeof fontFile === "string" ? fontFile.replace(/\.fnt$/i, "").toLowerCase() : "";
+        const colours = this.field(value, "colors");
+        const first = Array.isArray(colours) ? colours[0] : undefined;
+        let rgba = [128, 128, 128, 128];
+        if (first instanceof qb.Struct) {
+            const colour = first.entries.find(([k, v]) => k === null && v instanceof qb.Vector)?.[1] as
+                | qb.Vector
+                | undefined;
+            const alpha = numberOf(first.get("alpha"));
+            if (colour !== undefined) rgba = [...colour.values.slice(0, 3).map(Math.round), 128];
+            if (alpha !== null) rgba[3] = Math.round(alpha);
+        }
+        const script = `thps3_style_${this.text(name).toLowerCase()}`;
+        const style: PortedStyle = { script, font: FONTS.get(fontName) ?? "testtitle", rgba };
+        const keys = this.field(value, "key_points");
+        this.used.set(name, { style, lines: styleLines(script, Array.isArray(keys) ? keys : []) });
+        return style;
+    }
+
+    // A style's field: its own, else its base styles' (a style naming another global structure as an unnamed entry -
+    // skutils.qb's blue_box_props = { default_box_props ... } - has that one's fields under its own; the last named
+    // base first).
+    private field(style: qb.Struct, key: string, depth = 0): qb.QbValue | undefined {
+        const own = style.get(key);
+        if (own !== undefined || depth > 8) return own;
+        for (const [k, v] of [...style.entries].reverse()) {
+            const base = k === null && v instanceof qb.Name ? this.globals.get(v.value) : undefined;
+            const found = base instanceof qb.Struct ? this.field(base, key, depth + 1) : undefined;
+            if (found !== undefined) return found;
+        }
+        return undefined;
+    }
+
+    // The scripts of the styles used, as NeverScript text.
+    stylesNs(): string {
+        const lines = [...this.used.values()]
+            .sort((a, b) => (a.style.script < b.style.script ? -1 : a.style.script > b.style.script ? 1 : 0))
+            .flatMap((u) => u.lines);
+        return lines.length ? `${lines.join("\n")}\n` : "";
+    }
+}
+
+function numberOf(value: qb.QbValue | undefined): number | null {
+    if (typeof value === "number") return value;
+    return value instanceof Float ? value.value : null;
+}
+const num = (v: number): string => (Number.isInteger(v) ? `${v}.0` : String(Math.round(v * 10000) / 10000));
+export function styleLines(script: string, keys: readonly qb.QbValue[]): string[] {
+    const lines = [`script ${script} {`];
+    let pos: readonly number[] = [0, 0];
+    let scale = 1;
+    let alpha = 128;
+    let before = 0;
+    let held = false;
+    keys.forEach((key, k) => {
+        if (!(key instanceof qb.Struct)) return;
+        const at = key.get("pos");
+        if (at instanceof qb.Vector) pos = at.values;
+        scale = numberOf(key.get("scale")) ?? scale;
+        alpha = numberOf(key.get("alpha")) ?? alpha;
+        const time = numberOf(key.get("time")) ?? 0;
+        if (time >= UNTIL_TAKEN_AWAY) {
+            held = true;
+            return;
+        }
+        if (held) return;
+        const step = k === 0 ? 0 : Math.max(0, time - before);
+        before = Math.max(before, time);
+        lines.push(
+            `    DoMorph time=${num(step)} pos=(${num(pos[0] ?? 0)}, ${num(pos[1] ?? 0)}) scale=${num(scale)} ` +
+                `alpha=${num(Math.min(alpha, 128) / 128)}`,
+        );
+    });
+    if (!held) lines.push("    Die");
+    lines.push("}");
+    return lines;
+}
+
 // The translator's rewrites for the career copy (scriptPort TranslatorOptions.rewrites): GetGoal, StartGapTrick and
-// THPS3's messages (messageRewrite - `styles`: THUG2's script names).
+// THPS3's messages (messageRewrite - `styles`: THPS3's message styles, MessageStyles).
 export function careerRewrites(
     level: string,
     goals: ReadonlySet<string>,
     base: ReadonlyMap<number, (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null> = new Map(),
-    styles: ReadonlySet<number> | null = null,
+    styles: MessageStyles | null = null,
     trickNames: readonly string[] = [],
 ): Map<number, (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null> {
     const out = new Map(base);

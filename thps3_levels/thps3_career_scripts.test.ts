@@ -346,7 +346,11 @@ const styleGlobals = new Map<number, qb.QbValue>([
     ],
 ]);
 
-test("messages: THPS3's panel / local messages as create_panel_message in THPS3's style; an icon-only one left out", () => {
+// (the value after `key =` in a rewritten statement)
+const argValue = (toks: scriptPort.Tok[], key: string): scriptPort.Tok | undefined =>
+    toks[toks.findIndex((t, k) => t.name() === qb.checksum(key) && toks[k + 1]?.t === 0x07) + 2];
+
+test("messages: THPS3's panel / local messages as THPS3's text box in its style and font; an icon-only one left out", () => {
     const styles = new cs.MessageStyles(styleGlobals, (n) => styleNames.get(n) ?? "");
     const rw = cs.messageRewrite(styles);
     const out = rw([
@@ -356,15 +360,37 @@ test("messages: THPS3's panel / local messages as create_panel_message in THPS3'
         eq(),
         word("panel_message_goal"),
     ])!;
-    assert.equal(out[0]!.name(), qb.checksum(cs.CREATE_PANEL_MESSAGE));
-    assert.deepEqual(strings(out), ["1 of 5 Valves Un-Jammed"]);
+    assert.equal(out[0]!.name(), qb.checksum(cs.PANEL_MESSAGE));
+    assert.deepEqual(strings(out), ["1 of 5 Valves Un-Jammed", "thps3_font_title"]);
     assert.equal(out.at(-1)!.name(), qb.checksum("thps3_style_panel_message_goal"));
-    assert.ok(out.some((t) => t.name() === qb.checksum("testtitle")));
+    // (round T3COMP: THPS3's own font - title.fnt -, its style's box; a style without dims: the default style's)
+    assert.equal(argValue(out, "font_face")!.name(), qb.checksum("thps3_font_title"));
+    assert.equal(argValue(out, "dims")!.t, 0x1f);
+    assert.deepEqual([argValue(out, "dims")!.p.readFloatLE(0), argValue(out, "dims")!.p.readFloatLE(4)], [320, 112]);
+    // (no id: the style's slot)
+    assert.equal(argValue(out, "id")!.name(), qb.checksum("thps3_message_panel_message_goal"));
     // (no style: THPS3's default, message_prop_default)
     const plain = rw([word("LaunchPanelMessage"), str("1 of 5 Pumpkins Squashed")])!;
     assert.equal(plain.at(-1)!.name(), qb.checksum("thps3_style_message_prop_default"));
+    assert.equal(argValue(plain, "id")!.name(), qb.checksum("thps3_message_message_prop_default"));
+    assert.equal(argValue(plain, "font_face")!.name(), qb.checksum("thps3_font_small"));
     const blue = rw([word("LaunchLocalMessage"), str("Blue"), word("blue_props")])!;
-    assert.ok(blue.some((t) => t.name() === qb.checksum("testtitle")));
+    assert.equal(argValue(blue, "font_face")!.name(), qb.checksum("thps3_font_title"));
+    // (an id-less local message: THPS3's one local slot, id 0)
+    assert.equal(argValue(blue, "id")!.name(), qb.checksum(cs.LOCAL_SLOT));
+    // (a text the script was given - UnlockNormalLvl's <S_Name> - is passed on, not taken for the style)
+    const named = rw([
+        word("LaunchLocalMessage"),
+        word("id"),
+        eq(),
+        word("complete"),
+        new scriptPort.Tok(0x2d, Buffer.alloc(0), 0),
+        word("S_Name"),
+        word("panel_message_goal"),
+    ])!;
+    assert.equal(argValue(named, "text")!.t, 0x2d);
+    assert.equal(named.at(-1)!.name(), qb.checksum("thps3_style_panel_message_goal"));
+    assert.equal(argValue(named, "id")!.name(), qb.checksum("complete"));
     assert.ok(styles.stylesNs().includes("script thps3_style_blue_props {\n    DoMorph time=0.0 pos=(320.0, 224.0)"));
     // (a style THPS3 doesn't define: THUG2's goal message)
     const done = rw([word("LaunchLocalMessage"), str("You've found an axe!"), word("panel_message_unknown")])!;
@@ -501,6 +527,54 @@ test("a blank message with an id takes that id's message away (round COMPS: Bott
     );
     // (an icon without an id: still left out)
     assert.equal(rw([word("LaunchLocalMessage"), str("@"), word("panel_message_PickUp")]), null);
+    // (round T3COMP: a blank text without an id empties its slot - the style's for LaunchPanelMessage, THPS3.exe
+    // 0x004594D0; the competitions' `LaunchPanelMessage "" properties=Panel_Message_CompRule`)
+    for (const blank of ["", " "])
+        assert.deepEqual(
+            rw([word("LaunchPanelMessage"), str(blank), word("properties"), eq(), word("panel_message_goal")])!.map(
+                (t) => t.name(),
+            ),
+            [
+                qb.checksum("kill_panel_message_if_it_exists"),
+                qb.checksum("id"),
+                null,
+                qb.checksum("thps3_message_panel_message_goal"),
+            ],
+        );
+    // (and a message of the same style comes into the same slot: the one before it goes)
+    const first = rw([
+        word("LaunchPanelMessage"),
+        str("Final Results"),
+        word("properties"),
+        eq(),
+        word("panel_message_goal"),
+    ])!;
+    const second = rw([
+        word("LaunchPanelMessage"),
+        str("1st Place"),
+        word("properties"),
+        eq(),
+        word("panel_message_goal"),
+    ])!;
+    assert.equal(argValue(first, "id")!.name(), argValue(second, "id")!.name());
+});
+
+test("THPS3's message script: its font loaded, a text box, the style run on it (round T3COMP)", () => {
+    const styles = new cs.MessageStyles(styleGlobals, (n) => styleNames.get(n) ?? "");
+    assert.equal(styles.stylesNs(), "");
+    cs.messageRewrite(styles)([
+        word("LaunchPanelMessage"),
+        str("Hi"),
+        word("properties"),
+        eq(),
+        word("panel_message_goal"),
+    ]);
+    const ns = styles.stylesNs();
+    assert.ok(ns.startsWith(`script ${cs.PANEL_MESSAGE} {\n    LoadFont <font_file>\n`));
+    assert.ok(ns.includes("type=TextBlockElement"));
+    assert.ok(ns.includes("dims=<dims>"));
+    assert.ok(ns.includes("RunScriptOnScreenElement id=<id> <style>"));
+    assert.deepEqual([...styles.fonts], ["thps3_font_title"]);
 });
 
 test("THPS3's one camera animation: a new one replaces what plays, finished reads no name (round COMPS)", () => {

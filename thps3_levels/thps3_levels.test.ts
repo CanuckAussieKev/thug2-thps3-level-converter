@@ -24,6 +24,7 @@ import {
     legacyName,
     levelName,
     PAUSE_REWRITES,
+    skaterGotoRewrite,
     solidCollision,
     textureChecksum,
     toThug2Material,
@@ -591,4 +592,25 @@ test("free skate keeps the career's commands; PauseSkaters / UnPauseSkaters paus
 
 test("THPS3's kill commands are kept as THUG2's of the names, in free skate and the career (round WATERKILL)", () => {
     for (const m of ["KillSkater", "SK3_KillSkater", "SK3_KillSkater_Water"]) assert.ok(FREE_SKATE_KEPT.includes(m), m);
+});
+
+test("MakeSkaterGoto to a state given by a parameter is kept, outside a restart's script (round T3COMP)", () => {
+    const goto = scriptPort.nameTok(qb.checksum("MakeSkaterGoto"), 0);
+    const param = [
+        new scriptPort.Tok(0x2d, Buffer.alloc(0), 0),
+        scriptPort.nameTok(qb.checksum("CompSkaterWaitStart"), 0),
+    ];
+    const restart = qb.checksum("TRG_Restart_Script");
+    const wait = qb.checksum("Comp_Wait_RunStart");
+    let current = wait;
+    const rewrite = skaterGotoRewrite(new Set(), new Set([restart]), () => current);
+    const toks = [goto, ...param];
+    // (THPS3's Comp_Wait_RunStart: the skater held at the start until X)
+    assert.equal(rewrite(toks), toks);
+    current = restart;
+    assert.equal(rewrite(toks), null);
+    // (a literal state: core's rule as before)
+    current = wait;
+    const literal = [goto, scriptPort.nameTok(qb.checksum("SkaterJudgedAnims_Idle"), 0)];
+    assert.deepEqual(rewrite(literal), literal);
 });

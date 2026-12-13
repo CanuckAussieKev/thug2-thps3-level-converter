@@ -1176,6 +1176,7 @@ export class Port {
     careerCameras = new Set<string>(); // (the cameras the career copy's cut scenes play - careerScripts.cameraRewrites)
     levelCameras = new Set<string>(); // (round LEFTOUT34B: the cameras free skate's scripts play - the level's LoadCameras)
     levelStylesNs = ""; // (round LEFTOUT34B: THPS3's message styles free skate's messages use)
+    levelMessageNames = new Map<number, string>(); // (round T3COMP: the names free skate's ported messages add)
     streams = new Set<number>(); // (round NODROP: the streams the levels' scripts play - thps3Music.writeStreams)
     // (round LEFTOUT34: the level's particle systems by their name's checksum - thps3.bspParticleSystems; the texture
     // stems the made particle objects use, and the texture names they came from - thps3_particles.ts)
@@ -1274,6 +1275,26 @@ export const SAME_AS_THUG2: readonly string[] = [
     "SK3_KillSkater",
     "SK3_KillSkater_Water",
 ];
+
+// MakeSkaterGoto in THPS3's scripts: core's rule (script_port skaterGotoRewrite - a literal state kept where THUG2's
+// skater has it, THPS3's holding states left out of its restarts' scripts) and a state given by a parameter (round
+// T3COMP): THPS3's competition sequences' `MakeSkaterGoto <CompSkaterWaitStart>` (comp_scripts.qb lines 141 and 275, the
+// only two in THPS3's scripts) go to the caller's script, brought with the step's parameters (thps3_career.ts
+// compStepScripts) - kept as THPS3 runs it, outside a restart's script. Core's rule reads a literal state only and left
+// them out: the skater wasn't held at the start while a heat waited for X - he skated, and the X that began the heat
+// put him back at the start.
+export function skaterGotoRewrite(
+    holds: ReadonlySet<number>,
+    restarts: ReadonlySet<number>,
+    current: () => number | null,
+): (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null {
+    const literal = scriptPort.skaterGotoRewrite(holds, restarts, current);
+    return (toks) => {
+        if (toks[1]?.t !== 0x2d || toks[2]?.t !== 0x16) return literal(toks);
+        const script = current();
+        return script !== null && restarts.has(script) ? null : toks;
+    };
+}
 
 // THPS3's PauseSkaters / UnPauseSkaters (THPS3.exe 0x0041E5D0 / 0x0041E6E0) pause and resume the run clock as well as the
 // skaters (the skate module's byte +0x70, 0x0044A150 - what its PauseClock / UnpauseClock set): THUG2's with the engine's
@@ -1908,19 +1929,25 @@ export function portScripts(
         ...["LoadTerrain", PED_WALK, PED_STAND, ANIMAL_BIRD, ANIMAL_SHARK, CAR, CAR_BUS, CREATE_ONCE].map(qb.checksum),
         ...extra.provided, // (TPN-THPS3: THUGPRO's new scripts, added to the file after)
         qb.checksum(careerScripts.PLAY_CAM), // (free skate's PlaySkaterCamAnim - careerScripts.playCamNs, in the level text)
+        qb.checksum(careerScripts.PANEL_MESSAGE), // (round T3COMP: free skate's messages - with its styles, in the level text)
     ]);
     const createOnce = createOnceRewrite(objectNodeNames(converted, names));
     // (round LEFTOUT34B: free skate's messages in THPS3's styles and its cut scenes' cameras, as the career's)
     const freeStyleGlobals = new Map<number, qb.QbValue>();
     for (const source of port.careerAllSources) for (const [k, v] of source.globals) freeStyleGlobals.set(k, v);
-    const freeStyles = new careerScripts.MessageStyles(freeStyleGlobals, (v) => names.get(v) ?? `#${hex8(v)}`, names);
+    port.levelMessageNames = new Map();
+    const freeStyles = new careerScripts.MessageStyles(
+        freeStyleGlobals,
+        (v) => names.get(v) ?? `#${hex8(v)}`,
+        port.levelMessageNames,
+    );
     port.levelCameras = new Set();
     // (round LEFTOUT34B: MakeSkaterGoto by core's rule - script_port skaterGotoRewrite: kept where THUG2's skater has the
     // state; THPS3's holding states left out of its restarts' scripts)
     const holds = scriptPort.holdingStates(sources);
     const restarts = scriptPort.restartScripts(array);
     const skaterGoto = (current: () => number | null): ((toks: scriptPort.Tok[]) => scriptPort.Tok[] | null) =>
-        scriptPort.skaterGotoRewrite(holds, restarts, current);
+        skaterGotoRewrite(holds, restarts, current);
     let freeTr: scriptPort.Translator | null = null;
     const tr = new scriptPort.Translator(
         sources,
@@ -2025,6 +2052,7 @@ export function portScripts(
             names: Names,
             ped: ReadonlySet<number> | null = null,
             part = "career",
+            sources: readonly string[] = [],
         ): scriptPort.Translator => {
             const running: { tr: scriptPort.Translator | null } = { tr: null };
             running.tr = new scriptPort.Translator(
@@ -2033,6 +2061,7 @@ export function portScripts(
                 // (a goal ped's own scripts - round THPS3GOALS: THPS3's people's behaviours they call, PED_SOURCES)
                 (label) =>
                     allowed.has(label) ||
+                    sources.includes(label) ||
                     (ped !== null && careerScripts.PED_SOURCES.includes(label)) ||
                     (port.careerCompRoots.length > 0 && careerScripts.COMP_SOURCES.includes(label)),
                 nodeNames,
@@ -2130,6 +2159,19 @@ export function portScripts(
         const pedOut = pedTr.run(goalPeds.map((p) => pedRoot(pedScripts.get(p)!)));
         let pedConflicts = 0;
         for (const [k, code] of pedOut) {
+            const there = careerOut.get(k);
+            if (there !== undefined && !there.equals(code)) pedConflicts += 1;
+            else careerOut.set(k, code);
+        }
+        // (round T3COMP) THPS3's level unlock - the career's unlock_script (thps3Career.UNLOCK_SCRIPT), which the pipeline
+        // runs at the run's end with the opened level's name: translated on its own with its file allowed (nothing else of
+        // goal_scripts.qb comes in with it - it calls none of its scripts) into the career's .qb
+        const unlockOut = translator(careerNames, null, "career unlock", [thps3Career.UNLOCK_SOURCE]).run([
+            [qb.checksum(thps3Career.UNLOCK_SCRIPT), scriptPort.NONE],
+        ]);
+        if (!unlockOut.has(qb.checksum(thps3Career.UNLOCK_SCRIPT)))
+            throw new FormatError(`${base}: THPS3's ${thps3Career.UNLOCK_SCRIPT} not translated`);
+        for (const [k, code] of unlockOut) {
             const there = careerOut.get(k);
             if (there !== undefined && !there.equals(code)) pedConflicts += 1;
             else careerOut.set(k, code);
@@ -3513,6 +3555,7 @@ export function writeLevelQb(
         }
         if (tpNew !== null) for (const [k, v] of tpNew.names) if (!names.has(k)) names.set(k, v);
         for (const [k, v] of moreNames) if (!names.has(k)) names.set(k, v);
+        for (const [k, v] of port.levelMessageNames) if (!names.has(k)) names.set(k, v);
         const data = scriptPort.appendScripts(read(file), all, names);
         fs.writeFileSync(file, data);
     }
@@ -4263,6 +4306,7 @@ ${thps3Career.loadCamerasScript(name, usedCameras)}`,
                     careerScripts.START_GAP_TRICK,
                     careerScripts.CREATE_PANEL_MESSAGE,
                     careerScripts.KILL_PANEL_MESSAGE,
+                    careerScripts.PANEL_MESSAGE,
                     careerScripts.PLAY_CAM,
                     CREATE_ONCE,
                 ])

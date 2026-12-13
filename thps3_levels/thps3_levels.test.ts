@@ -739,7 +739,8 @@ test("MakeSkaterGoto to a state given by a parameter is kept, outside a restart'
 });
 
 // (round BATCH10) what THUGPRO's node edits are judged by: a sector collides unless all its faces are THPS3's
-// non-collidable (0x10); a model only when the port gives it collision - every THPS3 vehicle (round T3LA) and
+// non-collidable (0x10); a model only when the port makes the skater meet it - every THPS3 vehicle (round T3LA; its box
+// since round T3CARS) and
 // PC-THPS3-15's props (the bucket, a GameObject) - Skater Island's SI_ParticlesOff draws a box, collided with by nothing.
 test("levelCollides: sectors with a collidable face, every vehicle, the solid props", () => {
     const sector = (name: string, faceFlags?: number[]): thps3.Sector =>
@@ -766,16 +767,18 @@ test("levelCollides: sectors with a collidable face, every vehicle, the solid pr
     assert.equal(collides(qb.checksum("SI_ParticlesOff")), false);
 });
 
-test("THPS3's cars keep their own scripts; their Car_Generic01 call is THUG2's, silent (round T3LA)", () => {
-    const toks = [scriptPort.nameTok(qb.checksum("Car_Generic01"), 0), scriptPort.nameTok(qb.checksum("TurnDist"), 0)];
-    const out = CAR_REWRITES.get(qb.checksum("Car_Generic01"))!(toks);
+test("THPS3's cars keep their own scripts, THPS3's Car_Generic01 among them, silent (rounds T3LA, T3CARS)", () => {
+    const own = qb.checksum("THPS3_Car_Generic01");
+    const toks = [scriptPort.nameTok(own, 0), scriptPort.nameTok(qb.checksum("TurnDist"), 0)];
+    const out = CAR_REWRITES.get(own)!(toks);
     assert.deepEqual(
         out.map((t) => t.name()),
-        [qb.checksum("Car_Generic01"), qb.checksum("TurnDist"), qb.checksum("NoSound")],
+        [own, qb.checksum("TurnDist"), qb.checksum("NoSound")],
     );
+    assert.equal(CAR_REWRITES.has(qb.checksum("Car_Generic01")), false);
 });
 
-test("waypoints keep THPS3's SpawnObjScript for its own walkers; a THUG2 stand-in's path keeps it off (round SHPPED)", () => {
+test("waypoints keep THPS3's SpawnObjScript for its own walkers (its cars too); a THUG2 stand-in's path keeps it off (rounds SHPPED, T3CARS)", () => {
     // (the class names the node arrays name - nodes.classOf reads them through the names)
     const names = new Map(["Waypoint", "GameObject", "Pedestrian", "Vehicle"].map((c) => [qb.checksum(c), c]));
     const wp = (name: string, script: string | null, links: number[] = []): Struct =>
@@ -804,7 +807,7 @@ test("waypoints keep THPS3's SpawnObjScript for its own walkers; a THUG2 stand-i
             [n("Links"), [5]],
         ]),
         wp("PedPath", "RampSettings"),
-        // (6-7: a THPS3 car as THUG2's - its own script, THUG2's Car_Generic01 drives it: round T3LA)
+        // (6-7: a THPS3 car - its own model and scripts since round T3CARS: its path's spawn script runs)
         new Struct([
             [n("Name"), n("Car")],
             [n("Class"), n("Vehicle")],
@@ -815,14 +818,15 @@ test("waypoints keep THPS3's SpawnObjScript for its own walkers; a THUG2 stand-i
         wp("CarPath", "RespawnCar"),
     ];
     const plan = planWaypointSpawns(converted, names, () => true);
-    assert.equal(plan.kept, 2);
-    assert.equal(plan.standIn, 2);
-    assert.deepEqual([...plan.drop], [converted[5], converted[7]]);
+    assert.equal(plan.kept, 3);
+    assert.equal(plan.standIn, 1);
+    assert.deepEqual([...plan.drop], [converted[5]]);
     assert.deepEqual(
         plan.roots.map(([s, c]) => [s, c]),
         [
             [qb.checksum("Splash"), scriptPort.OBJECT],
             [qb.checksum("BreakWall"), scriptPort.OBJECT],
+            [qb.checksum("RespawnCar"), scriptPort.VEHICLE],
         ],
     );
 });

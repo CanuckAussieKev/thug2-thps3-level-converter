@@ -106,9 +106,12 @@ start of offline free skate (start_state.ts: node flags, then the start scripts 
   (thug2-level-converter-core/level_port/script_port.ts) and run from a setup script; peds as THPS3's own people (models, skeletons and
   animations: thps3_skin.ts, thps3_peds.ts; `--thug2-peds`: THUG2's people)
   driven by THUG2's ped AI, pros and crowds as THUG2's people, resting birds and
-  sharks as THUG2's animals, traffic as THUG2's cars running THPS3's own car scripts (their Car_Generic01 THUG2's,
-  silent), other vehicles and moving game objects as LevelObjects of their THPS3 models (the vehicles solid - their
-  drawn model's collision, as THPS3's knock the skater down or carry him), proximity nodes as THUG2's own ProximNodes (their `if inside` THUG2's Inside) - what's brought and what's
+  sharks as THUG2's animals, every vehicle (traffic, police cars, karts, boats, planes) as a THUG2 Vehicle with its
+  THPS3 model on a skeleton of its own - wheels steered and spun - running THPS3's own scripts (Car_Generic01 and the
+  other names THUG2 also has under THPS3_ names; silent), made when THPS3 makes it, meeting the skater by its box as
+  THPS3's did - Carplant / CarBail / FlailLeft (thps3_vehicles.ts; the engine's car contact) -, THUGPRO's Vehicle sets
+  (TPN-THPS3-3) and PC-THPS3-15's props as LevelObjects (solid: their drawn model's collision), moving game objects as
+  LevelObjects of their THPS3 models, proximity nodes as THUG2's own ProximNodes (their `if inside` THUG2's Inside) - what's brought and what's
   left out per level. Obj_RotX / Y / Z with `deceleration` (a drag in THPS3, "slow
   down to `speed`" in THUG2 - as is, the turn runs away) are rewritten to what THPS3 does: thps3_rotation.ts. Kill zones: trigger scripts that call SK3_KillSkater(_Water) or a
   level script that does (CJR_Foun_Kill_Skater_Molten...) become THUG2's SK3_KillSkater(_Water) with the call's

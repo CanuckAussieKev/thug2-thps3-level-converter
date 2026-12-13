@@ -75,6 +75,7 @@ import * as thps3Prefixes from "./thps3_prefixes.ts";
 import { ROTATION_REWRITES } from "./thps3_rotation.ts";
 import * as thps3Save from "./thps3_save.ts";
 import * as thps3Sounds from "./thps3_sounds.ts";
+import * as thps3Vehicles from "./thps3_vehicles.ts";
 import * as thugproNew from "./thugpro_new.ts";
 
 export { mipDown, trisToStrip }; // (level_port since the split)
@@ -428,6 +429,66 @@ export function writeGoalModel(port: Port, model: string, out: string, mips: boo
     );
 }
 
+// (round T3CARS) A THPS3 vehicle model (Data\Models\<model>) as a THUG2 car model on THPS3's car skeleton -
+// models\thps3\<model>\thps3_<model>.mdl.xbx / .tex.xbx / .qb (thps3_vehicles.ts): one sector per bone, its
+// atomics' geometry in the bone's space (the root's: the body; a wheel frame's: the wheel), the hierarchy putting the
+// bones where THPS3's frames are; no collision (THPS3's vehicles have none: the skater meets its box). The .qb is the
+// model's node array, empty (the node array component loads it).
+export function writeVehicleModel(port: Port, model: string, out: string, ns: string, mips: boolean): string {
+    const found = port.model(model);
+    if (found === null) throw new FormatError(`THPS3's Data\\Models\\${model} not found`);
+    const [clump, tdx] = found;
+    const lower = model.toLowerCase();
+    const stem = `${thps3Vehicles.STEM_PREFIX}${lower}`;
+    const slots = thps3Vehicles.boneSlots(clump, model);
+    const sectors: thps3.Sector[] = [];
+    const bones: number[] = [];
+    const mats: ObjectMaterial[] = [];
+    for (const slot of [...new Set(slots.values())].sort((a, b) => a - b)) {
+        const made = movingSector(clump, stem, mats.length, {
+            only: (a) => slots.get(a.frame) === slot,
+            checksum: qb.checksum(`${stem}_${thps3Vehicles.BONES[slot]!}`),
+        });
+        if (made === null) continue;
+        sectors.push(made[0]);
+        bones.push(slot);
+        mats.push(...made[1]);
+    }
+    if (!sectors.length) throw new FormatError(`THPS3's ${model} model has no geometry`);
+    const textures = convertTextures(tdx, mips);
+    const known = new Set(textures.textures.map((t) => t.checksum));
+    const raw = mats.map(([, m]) => m);
+    const checksums = mats.map(([c]) => c);
+    const materials = raw.map((m, i) => toThug2Material(checksums[i]!, m, known));
+    const warnings: string[] = [];
+    const sceneIn = { sectors: sceneSectors(sectors, raw, checksums, new Set()) };
+    const used = new Set(sceneIn.sectors.flatMap((s) => s.meshes.map((mesh) => mesh.material)));
+    const scene = geometry.convertScene(
+        sceneIn,
+        warnings,
+        materials.filter((m) => used.has(m.checksum)),
+    );
+    const boneOf = new Map(sectors.map((s, i) => [s.checksum, bones[i]!]));
+    for (const s of scene.sectors) s.bone = boneOf.get(s.checksum)!;
+    scene.hierarchyCount = thps3Vehicles.BONES.length;
+    scene.tail = thps3Vehicles.hierarchy(clump, slots);
+    const dir = path.join(out, "models", thps3Vehicles.MODELS_FOLDER, lower);
+    fs.mkdirSync(dir, { recursive: true });
+    let data = thug2Scene.writeScene(scene);
+    thug2Scene.readScene(data, stem);
+    fs.writeFileSync(path.join(dir, `${stem}.mdl.xbx`), data);
+    tex.checkLoadable(textures, stem);
+    data = tex.writeTex(textures);
+    tex.readTex(data, stem);
+    fs.writeFileSync(path.join(dir, `${stem}.tex.xbx`), data);
+    common.nsCompile(ns, `${stem}_NodeArray = [\n]\n`, path.join(dir, `${stem}.qb`));
+    const wheels = [...slots.values()].filter((s) => s >= 2).length;
+    return (
+        `vehicle model ${thps3Vehicles.thug2Model(model)}: ${scene.sectors.length} sector(s), ${wheels} wheel bone(s), ` +
+        `${textures.textures.length} texture(s)${warnings.length ? `; ${[...new Set(warnings)].join("; ")}` : ""}`
+    );
+}
+
 // --- scene and collision -------------------------------------------------------------------------------------------
 
 export const SECTOR_FLAGS = (0x80002000 | thug2Scene.SEC_TEXCOORDS | thug2Scene.SEC_COLORS) >>> 0; // (as thug2-thps4-level-converter/thps4_levels' sectors)
@@ -526,6 +587,9 @@ export function movingSector(
     clump: thps3.Clump,
     level: string,
     firstMaterial: number,
+    // (round T3CARS: a vehicle model's bone - thps3_vehicles.ts) only the atomics `only` takes, their geometry as it
+    // is (in its frame's space: the bone's), the sector named `checksum`
+    bone?: { only: (atomic: thps3.Atomic) => boolean; checksum: number },
 ): [thps3.Sector, ObjectMaterial[]] | null {
     // A game object's clump as one sector in the object's own space (THUG2's LevelObject: the model component clones
     // the sector of the node's name and draws it at the object's position and orientation - THUG2's own LevelObject
@@ -540,9 +604,11 @@ export function movingSector(
     let allStrips = true;
     clump.atomics.forEach((atomic, n) => {
         if (!(atomic.geometry >= 0 && atomic.geometry < clump.geometries.length)) return;
+        if (bone !== undefined && !bone.only(atomic)) return;
         const g = clump.geometries[atomic.geometry]!;
         if (!g.positions.length || !g.triangles.length) return;
-        const toObject = frameTransform(clump.frames, atomic.frame);
+        const toObject =
+            bone !== undefined ? (p: readonly number[]) => [...p] : frameTransform(clump.frames, atomic.frame);
         const baseVertex = positions.length;
         const base = firstMaterial + materials.length;
         g.materials.forEach((m, i) => {
@@ -563,7 +629,7 @@ export function movingSector(
     });
     if (!triangles.length) return null;
     const sec: thps3.Sector = {
-        checksum: clump.checksum,
+        checksum: bone?.checksum ?? clump.checksum,
         materialBase: 0,
         positions,
         colors,
@@ -1170,6 +1236,7 @@ export class Port {
     clumps = new Set<number>();
     moving = new Set<number>();
     vehicles = new Map<number, string>(); // node name -> model name (the level's vehicles made LevelObjects of their models)
+    carModels = new Map<string, string>(); // (round T3CARS) lower-case model name -> THPS3 name: the vehicles made Vehicles (thps3_vehicles.ts writes their models)
     drawn = new Set<number>(); // the level's atomic sectors with a scene sector (drawnSectors)
     sectors = new Set<number>(); // all its atomic sectors (each a collision object)
     solid = new Set<number>(); // moving LevelObjects made solid (PC-THPS3-15): their sectors get collision
@@ -1390,30 +1457,14 @@ export function createOnceRewrite(
     ]);
 }
 export const FEMALE = "random_female_profile";
-// THPS3's cars as THUG2's (the models THUG2's own levels drive with Car_Generic01): (parts of THPS3's model name, THUG2
-// models - one picked by the car's name), the last the default. Their trigger scripts: THPS3's own (CAR_REWRITES).
-export const CAR_MODELS: readonly [readonly string[], readonly string[]][] = [
-    [["police"], ["veh\\veh_cop\\veh_cop.mdl"]],
-    [["van", "microbus", "icecream", "bus"], ["veh\\veh_van\\veh_van.mdl"]],
-    [["pickup"], ["veh\\veh_rust\\veh_rust.mdl", "veh\\veh_van\\veh_van.mdl"]],
-    [
-        [],
-        [
-            "veh\\veh_sedan\\veh_sedan.mdl",
-            "veh\\veh_galaxie\\veh_galaxie.mdl",
-            "veh\\veh_chevy_impala\\veh_chevy_impala.mdl",
-            "veh\\veh_custom\\veh_custom.mdl",
-        ],
-    ],
-];
-// THPS3's car scripts call THPS3's Car_Generic01 (sk3_scripts.qb), which THUG2 has under the same name and the same
-// parameters (TurnDist, Bus, NoSound, NoSkater): the call stays, THUG2's runs (the Translator prefers THUG2's script
-// of a name), silent - THPS3's car sounds aren't converted.
+// THPS3's traffic runs THPS3's own Car_Generic01 (round T3CARS: under thps3Vehicles.OWN_PREFIX's name - THUG2 has a
+// script of the name), which plays THPS3's car loop unless told NoSound: THPS3's car sounds are the game's own (not
+// loaded by its scripts - not converted, thps3_sounds.ts), so the call stays silent as before.
 export const CAR_REWRITES: ReadonlyMap<number, (toks: scriptPort.Tok[]) => scriptPort.Tok[]> = new Map([
-    [qb.checksum("Car_Generic01"), scriptPort.withBareFlag("NoSound")],
+    [qb.checksum(`${thps3Vehicles.OWN_PREFIX}Car_Generic01`), scriptPort.withBareFlag("NoSound")],
 ]);
-// The port's stand-ins: THUG2's ped AI in place of THPS3's walkers (pedestrian()) - their scripts -, and THPS3's cars
-// as THUG2's (car(): a THUG2 car model, Class=Vehicle Type=Car, driven by THUG2's Car_Generic01 - CAR_REWRITES).
+// The port's stand-ins: THUG2's ped AI in place of THPS3's walkers (pedestrian()) - their scripts. (THPS3's vehicles
+// are THPS3's own since round T3CARS: its models, its scripts - vehicle().)
 export const STAND_IN_SCRIPTS: readonly string[] = [PED_WALK, PED_STAND];
 // THPS3's goal models (career pickups): left out.
 export const GOAL_MODELS = ["letter_", "stat_point", "deck_icon", "secret_tape"];
@@ -1484,8 +1535,8 @@ export class PortedNodes {
     readonly triggers: Trigger[] = [];
     readonly scripts = new Set<number>();
     readonly moving = new Set<number>(); // the LevelObjects' names (their clumps become sectors in their own space)
-    // (round T3LA) THPS3's vehicles made LevelObjects (the cars' own scripts not THUG2's Car_Generic01: police cars, vans,
-    // trains, boats...): solid - vehicleSolid
+    // (round T3LA) THPS3's vehicles made LevelObjects: solid - since round T3CARS only those kept LevelObjects
+    // (levelObjectVehicles)
     readonly vehicles = new Set<number>();
     readonly animals = new Set<string>(); // THUG2 animal skeletons used (their animations loaded: loadAnimsNs)
     readonly ownSets = new Map<string, Set<string>>(); // THPS3's people: animation set -> its models the level has
@@ -1494,10 +1545,20 @@ export class PortedNodes {
     readonly counts = new Map<string, number>();
     private index: Map<QbValue, number> | null = null;
 
-    constructor(names: Names, array: readonly QbValue[], port: Port | null = null) {
+    // (round T3CARS) the Vehicle nodes kept LevelObjects (vehicle()); the number made Vehicles of THPS3's models
+    readonly levelObjectVehicles: ReadonlySet<number>;
+    madeVehicles = 0;
+
+    constructor(
+        names: Names,
+        array: readonly QbValue[],
+        port: Port | null = null,
+        levelObjectVehicles: ReadonlySet<number> = new Set(),
+    ) {
         this.names = names;
         this.array = array;
         this.port = port;
+        this.levelObjectVehicles = levelObjectVehicles;
         for (const node of array) {
             if (node instanceof Struct && nodes.classOf(node, names) === "pedestrian") {
                 for (const link of this.linksToWaypoints(node) ?? []) {
@@ -1571,9 +1632,9 @@ export class PortedNodes {
                 ...(bouncy ? ([[null, key(n, "Bouncy")]] as qb.Entry[]) : []),
                 [key(n, "Type"), key(n, "Normal")],
                 ...this.flags(node),
-                [key(n, "SuspendDistance"), 0],
-                [key(n, "lod_dist1"), 10000],
-                [key(n, "lod_dist2"), 10001],
+                // (THPS3's vehicles move wherever the camera is: never suspended; THPS3's LOD models not used - every
+                // object is drawn at full detail)
+                [null, key(n, "NeverSuspend")],
                 ...(links ? [[key(n, "Links"), links] as qb.Entry] : []),
             ],
             node,
@@ -1687,17 +1748,17 @@ export class PortedNodes {
             );
         }
         if (cls === "vehicle") {
-            // THPS3's traffic (a trigger script calling Car_Generic01, as THUG2's): THUG2's own cars on the same
-            // waypoints (car).
-            if (this.callsCarGeneric(node)) return this.car(node);
-            // THPS3's other vehicles (Tokyo's bullet trains and planes, Cruise Ship's boats, the snowmobiles) are path
-            // followers moved by their scripts (Obj_FollowPathLinked...): LevelObjects of their models' geometry.
             const model = node.get("model");
             if (!(typeof model === "string" && this.port?.model(model)))
                 return this.leftOut("vehicles without a rigid model left out");
-            this.port.vehicles.set(name.value, model);
-            this.vehicles.add(name.value);
-            return this.levelObject(node, "vehicles");
+            // (THUGPRO's Vehicle sets - TPN-THPS3-3, its model on the node - and PC-THPS3-15's solid movers - the user's
+            // decision 2026-10-21: our LevelObjects - stay LevelObjects of THPS3's model, as before round T3CARS)
+            if (this.levelObjectVehicles.has(name.value)) {
+                this.port.vehicles.set(name.value, model);
+                this.vehicles.add(name.value);
+                return this.levelObject(node, "vehicles kept LevelObjects (TPN-THPS3-3 / PC-THPS3-15)");
+            }
+            return this.vehicle(node, model);
         }
         if (cls === "animatingobject") return this.animating(node);
         if (cls === "proximnode") return this.proxim(node);
@@ -1821,54 +1882,39 @@ export class PortedNodes {
         return s;
     }
 
-    callsCarGeneric(node: Struct): boolean {
-        // Whether the node's trigger script calls Car_Generic01 (THPS3's traffic script; THUG2 has its own of the name,
-        // for its Vehicle objects - run by a LevelObject it crashes: no vehicle components).
-        const script = node.get("TriggerScript");
-        if (!(script instanceof Name) || this.port === null) return false;
-        const car = qb.checksum("Car_Generic01");
-        for (const source of [this.port.level, ...this.port.sources]) {
-            if (source === null) throw new TypeError("'NoneType' object has no attribute 'scripts'");
-            const body = source.scripts.get(script.value);
-            if (body !== undefined) return body.some((t) => t.t === 0x16 && t.name() === car);
-        }
-        return false;
-    }
-
-    car(node: Struct): Struct {
-        // A THPS3 car as THUG2's level cars (THUG2's LA: Class=Vehicle, a THUG2 car model, skeletonName=car, running
-        // THUG2's Car_Generic01 along the linked waypoints) - a THUG2 model like THPS3's (THUG2 can't draw THPS3's
-        // models as a vehicle: skeleton). Only the ones there at the start: THPS3's spare cars (not CreatedAtStart)
-        // are made by its car scripts, not brought along.
+    vehicle(node: Struct, model: string): Struct {
+        // (round T3CARS) A THPS3 vehicle as THUG2's Vehicle with THPS3's own model on THPS3's car skeleton
+        // (thps3_vehicles.ts: its wheels turned by THUG2's car physics as THPS3 turned them), running its own trigger
+        // script along its own waypoints, made when THPS3 makes it (CreatedAtStart, else a script's Create), THPS3's
+        // Type; no collision, rails or skitching (THPS3's models have none) - the skater meets THPS3's box
+        // (ContactBoxMin / ContactBoxMax: the engine's car contact, CarPlant / CarBail / FlailLeft as THPS3.exe
+        // 0x004AA4E0). Before the round: THUG2 look-alike car models running THUG2's Car_Generic01 for the cars THPS3
+        // made at the start (the 45 it made later left out), LevelObjects for the rest.
         const n = this.names;
+        const [clump] = this.port!.model(model)!;
+        this.port!.carModels.set(model.toLowerCase(), model);
+        this.madeVehicles += 1;
+        const [lo, hi] = thps3Vehicles.contactBox(clump);
+        const type = node.get("Type");
         const links = this.linksToWaypoints(node);
-        if (!node.hasFlag("CreatedAtStart") || !links) return this.leftOut("cars not there at the start left out");
-        const modelValue = node.get("model");
-        const model = typeof modelValue === "string" ? modelValue : "";
-        const text = model.toLowerCase();
-        const name = n.get(nameOf(node)) ?? "";
-        let choices = (CAR_MODELS.find(([parts]) => parts.some((p) => text.includes(p))) ??
-            CAR_MODELS[CAR_MODELS.length - 1]!)[1] as readonly string[];
-        const assets = this.port!.assets;
-        const existing = choices.filter((c) => assets.modelExists(c));
-        choices = existing.length ? existing : [pedsCars.FALLBACK_CAR];
-        const chosen = choices[qb.checksum(name) % choices.length]!;
-        this.count("cars (THUG2's)");
-        // (round T3LA: the car runs THPS3's own trigger script - its ground snap, constant height, Lowrider spawn and
-        // Car_Generic01's TurnDist / Bus / PathNum -, whose Car_Generic01 is THUG2's: CAR_REWRITES. Before, every car
-        // ran `Car_Generic01 NoSound` and kept to its waypoints' height, which THPS3's cars only snapped from: Los
-        // Angeles' drove 30-45 units above the road, and turned with THUG2's default distance)
+        this.count("vehicles (THPS3's models, Vehicles)");
+        if (!node.hasFlag("CreatedAtStart")) this.count("vehicles made by THPS3's scripts");
         return this.made(
             [
                 ...this.base(node, "Vehicle"),
-                [key(n, "Type"), key(n, "Car")],
+                [key(n, "Type"), type instanceof Name ? type : key(n, "Car")],
                 ...this.flags(node),
-                [key(n, "model"), chosen],
-                [key(n, "skeletonName"), key(n, "car")],
-                [key(n, "SuspendDistance"), 10000],
-                [key(n, "lod_dist1"), 400],
-                [key(n, "lod_dist2"), 401],
-                [key(n, "Links"), links],
+                [null, key(n, "NoCollision")],
+                [null, key(n, "NoRail")],
+                [null, key(n, "NoSkitch")],
+                [key(n, "model"), thps3Vehicles.thug2Model(model)],
+                [key(n, "skeletonName"), key(n, thps3Vehicles.SKELETON)],
+                [key(n, "SuspendDistance"), 0],
+                [key(n, "lod_dist1"), 10000],
+                [key(n, "lod_dist2"), 10001],
+                [key(n, "ContactBoxMin"), new Vector("vector", lo)],
+                [key(n, "ContactBoxMax"), new Vector("vector", hi)],
+                ...(links ? [[key(n, "Links"), links] as qb.Entry] : []),
             ],
             node,
             scriptPort.VEHICLE,
@@ -1953,23 +1999,20 @@ export function loadAnimsNs(animals: Iterable<string>, own: readonly [string, st
 }
 
 // The waypoints' SpawnObjScript plan (core path_spawns.ts planSpawns; round SHPPED). A path walked by one of the port's
-// THUG2 stand-ins - THUG2's cars and ped AI in place of THPS3's walkers, which run THUG2's scripts, not THPS3's:
+// THUG2 stand-ins - THUG2's ped AI in place of THPS3's walkers, which runs THUG2's scripts, not THPS3's:
 // STAND_IN_SCRIPTS - keeps its SpawnObjScript off, as before the round: whether THPS3's path scripts run on the
-// stand-ins is the user's decision, not this round's (Burn's car-spawn scripts end in `die` after a Create of a car the
-// port leaves out: the stand-in cars would vanish). `standIn`: how many of `drop` are such waypoints.
+// stand-ins is the user's decision, not this round's. `standIn`: how many of `drop` are such waypoints.
 export function planWaypointSpawns(
     converted: readonly Struct[],
     names: Names,
     usable: (script: number, context: scriptPort.Context) => boolean,
 ): pathSpawns.SpawnPlan & { standIn: number } {
     const standIns = new Set(STAND_IN_SCRIPTS.map(qb.checksum));
-    const car = qb.checksum("Car");
+    // (round T3CARS: THPS3's vehicles drive with THPS3's own scripts and models - their paths' spawn scripts run. Before,
+    // a THUG2 look-alike car running THUG2's Car_Generic01 was a stand-in: its paths' 119 spawn scripts were off)
     const isStandIn = (node: Struct): boolean => {
         const script = node.get("TriggerScript");
-        if (script instanceof Name && standIns.has(script.value)) return true;
-        // (round T3LA: a car keeps its own THPS3 trigger script, but THUG2's Car_Generic01 drives it - still a stand-in)
-        const type = node.get("Type");
-        return nodes.classOf(node, names) === "vehicle" && type instanceof Name && type.value === car;
+        return script instanceof Name && standIns.has(script.value);
     };
     const empty = new Struct([]);
     const ownWalkers = pathSpawns.pathContexts(
@@ -3322,6 +3365,41 @@ export function levelCollides(
     return (node) => solid.has(node);
 }
 
+// (round T3CARS) The scripts THPS3's vehicles run: their nodes' trigger scripts and the spawn scripts of the waypoints
+// they drive along (each run on the vehicle).
+export function vehicleScriptRoots(array: readonly QbValue[], names: Names): number[] {
+    const out = new Set<number>();
+    const todo: number[] = [];
+    array.forEach((node, i) => {
+        if (!(node instanceof Struct) || nodes.classOf(node, names) !== "vehicle") return;
+        const script = node.get("TriggerScript");
+        if (script instanceof Name) out.add(script.value);
+        todo.push(i);
+    });
+    const seen = new Set<number>();
+    while (todo.length) {
+        const i = todo.pop()!;
+        if (seen.has(i)) continue;
+        seen.add(i);
+        const node = array[i];
+        if (!(node instanceof Struct)) continue;
+        if (nodes.classOf(node, names) === "waypoint") {
+            const spawn = node.get(pathSpawns.SPAWN_SCRIPT);
+            if (spawn instanceof Name) out.add(spawn.value);
+        }
+        const links = node.get("Links");
+        if (Array.isArray(links))
+            for (const l of links) {
+                const j = typeof l === "number" ? l : null;
+                if (j !== null && j >= 0 && j < array.length) {
+                    const next = array[j];
+                    if (next instanceof Struct && nodes.classOf(next, names) === "waypoint") todo.push(j);
+                }
+            }
+    }
+    return [...out];
+}
+
 export function convertNodeArray(
     q: QbFile,
     globalQbs: readonly QbFile[],
@@ -3359,6 +3437,8 @@ export function convertNodeArray(
     // (THPS3's `<command> Links` statements made to name the running node's links - thps3_links.ts; the career's copy
     // too, from the same TriggerScripts)
     let linksReport = "";
+    // (round T3CARS: the vehicles' own scripts THUG2 also has, under THPS3_ names - below)
+    let ownRenames = new Map<number, string>();
     if (port !== null && port.level !== null) {
         const triggers = thps3Links.triggerScripts(array);
         if (port.careerLevel !== null)
@@ -3385,6 +3465,21 @@ export function convertNodeArray(
         [port.levelSources] = rewriteSources(port.levelSources, thps3Sounds.soundRewrites(port.sounds));
         if (port.careerLevelSources !== null)
             [port.careerLevelSources] = rewriteSources(port.careerLevelSources, thps3Sounds.soundRewrites(port.sounds));
+        // (round T3CARS: THPS3's vehicles run THPS3's own scripts - the ones THUG2 also has, Car_Generic01 and its
+        // helpers, under THPS3_ names: thps3_vehicles.ts ownScriptRenames)
+        ownRenames = thps3Vehicles.ownScriptRenames(
+            port.levelSources,
+            port.thug2.scripts,
+            vehicleScriptRoots(array, names),
+        );
+        let ownRenamed: number;
+        [port.levelSources, ownRenamed] = thps3Vehicles.renameScripts(port.levelSources, ownRenames);
+        if (port.careerLevelSources !== null)
+            [port.careerLevelSources] = thps3Vehicles.renameScripts(port.careerLevelSources, ownRenames);
+        for (const v of ownRenames.values()) {
+            port.level.names.set(qb.checksum(v), v);
+            port.careerLevel?.names.set(qb.checksum(v), v);
+        }
         // (the copies' names in the files' name tables - read from the level sources)
         for (const [k, v] of r.made) {
             port.level.names.set(k, v);
@@ -3392,7 +3487,9 @@ export function convertNodeArray(
         }
         linksReport =
             `${thps3Links.reportText(r)}; BouncyObj_Go: ${bouncyGo} made RigidBody_SetVelocities; ` +
-            `SetParticleSysVisibility: ${particleSwitches} made Visible / Invisible`;
+            `SetParticleSysVisibility: ${particleSwitches} made Visible / Invisible; vehicles' own scripts THUG2 also ` +
+            `has: ${ownRenames.size} (${ownRenamed} references) under ${thps3Vehicles.OWN_PREFIX} names` +
+            (ownRenames.size ? ` - ${[...ownRenames.values()].sort(compareStr).join(", ")}` : "");
     }
     const environment = qb.checksum("EnvironmentObject");
     const isEnvironment = (n: QbValue): n is Struct => {
@@ -3453,7 +3550,12 @@ export function convertNodeArray(
     // (every node keeps its place: the Links are indices into the array - nodes.convertNodes renumbers them; one
     // left out here is a placeholder of a class it drops)
     const kept: QbValue[] = [];
-    const made = port !== null ? new PortedNodes(names, array, port) : null;
+    // (round T3CARS: THUGPRO's Vehicle sets and PC-THPS3-15's solid movers stay LevelObjects - PortedNodes.vehicle)
+    const levelObjectVehicles = new Set([
+        ...tpNew.sets.map((s) => s.name),
+        ...movers.moversFor(pc.get("PC-THPS3-15", base.toLowerCase())?.objects, name).map((m) => qb.checksum(m.name)),
+    ]);
+    const made = port !== null ? new PortedNodes(names, array, port, levelObjectVehicles) : null;
     for (let node of array) {
         if (!(node instanceof Struct) || (node.get("Name") instanceof Name && hidden.has(nameOf(node)))) {
             kept.push(new Struct([[new Name(qb.checksum("Class")), new Name(qb.checksum("LeftOut"))]]));
@@ -3532,6 +3634,9 @@ export function convertNodeArray(
     );
     // (the kill zones' restarts from THPS3's own links - the converted sector nodes keep them since round CAREER3e)
     kills = nodes.addKillRestarts(converted, kills, names, array);
+    // (round T3CARS: the nodes' scripts among the vehicles' own ones renamed - a waypoint's SpawnObjScript Car_Decel01 is
+    // THPS3's, THPS3_Car_Decel01)
+    for (const n of thps3Vehicles.renameNodeScripts(converted, ownRenames)) names.set(qb.checksum(n), n);
     // TPN-THPS3: THUGPRO's new nodes appended (their Links by name) and its `set` fields written into ours - before the
     // scripts are brought along (their trigger scripts count) and before TP-18's rails (Foundry's wires find their
     // foun_wire cluster)
@@ -3552,6 +3657,8 @@ export function convertNodeArray(
     // vehicles we make LevelObjects (THPS3's model drawn, its scripts moving it) get CollisionMode=Geometry and their
     // drawn model's collision (convertWorld, Port.solid) - as PC-THPS3-15's props. Before, only the register's three
     // were solid: Los Angeles' police cars and looters' van, the other levels' trucks, boats and planes had none.
+    // Since round T3CARS THPS3's vehicles are THUG2 Vehicles meeting the skater as THPS3's did (its box: the engine's
+    // car contact - PortedNodes.vehicle); only the ones kept LevelObjects (levelObjectVehicles) are made solid here.
     if (port !== null && made?.vehicles.size) {
         const dropped = new Set(tpNew.sets.filter((s) => s.dropSector).map((s) => s.name));
         const listed = [...made.vehicles]
@@ -3711,6 +3818,8 @@ export function convertNodeArray(
         const own = port.peds
             ? [...made.ownSets].sort((a, b) => compareStr(a[0], b[0])).map(([set]) => port.peds!.setScript(set))
             : [];
+        // (round T3CARS: THPS3's vehicles' skeleton - thps3_vehicles.ts)
+        if (made.madeVehicles) own.push(thps3Vehicles.skeletonScript());
         text +=
             globalsText +
             (setup ?? "") +
@@ -4579,6 +4688,14 @@ ${thps3Career.loadCamerasScript(name, usedCameras)}`,
     // THPS3's pick-up models the careers' nodes draw (models\THPS3_Goals\...)
     if (port !== null)
         for (const m of [...goalModels].sort(compareStr)) report.push(writeGoalModel(port, m, out, !args.noMips));
+    // (round T3CARS) THPS3's vehicle models the levels' Vehicles draw (models\thps3\...) and their skeleton
+    if (port?.carModels.size) {
+        for (const m of [...port.carModels.values()].sort(compareStr))
+            report.push(writeVehicleModel(port, m, out, args.ns, !args.noMips));
+        fs.mkdirSync(path.join(out, "skeletons"), { recursive: true });
+        fs.writeFileSync(path.join(out, `${thps3Vehicles.SKELETON_FILE}.xbx`), thps3Vehicles.skeletonFile());
+        report.push(`vehicles: ${port.carModels.size} THPS3 models, skeleton ${thps3Vehicles.SKELETON_FILE}`);
+    }
     if (careerLevels.size) {
         fs.mkdirSync(path.join(out, "careers"), { recursive: true });
         const json = thps3Career.careerJson(career, careerLevels, careerStats);

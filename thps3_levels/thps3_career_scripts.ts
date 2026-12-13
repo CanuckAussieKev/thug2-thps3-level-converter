@@ -655,8 +655,58 @@ export function goalPeds(
     return out;
 }
 
-// The animations (their names' checksums) the scripts a ped runs play: every name after `Anim =` up to the
-// statement's next `key =` (a random choice lists several: `Anim = t2f Punch t2e push`). `roots`: the peds' scripts.
+// The animation an `Anim =` parameter names (round T3PEDS): the ONE value after `=` - a name, a parameter (`<Idle2>`),
+// or an argument random's choices (`Anim = Random(@Punch @push)`: each branch's first token). Whatever follows that
+// value is the statement's other parameters: the bare flags THPS3 writes after it (`Obj_PlayAnim Anim = GunRun Cycle`,
+// `NoRestart`, `Backwards` - 192 of THPS3's 1070 `Anim =` statements, 5 after a random) are no animations. Before,
+// every name up to the next `key =` was read as one: `Cycle` named an animation no set has, so the career left the
+// whole statement out (animRewrites) and the ped held the last clip's pose - Airport's pickpockets froze at the end of
+// GunIdletoRun and slid along their path. `at`: the value's index in `toks`; `choices(k)`: the indices where the random
+// at `k` starts its branches.
+export interface AnimToken {
+    readonly t: number;
+    readonly p: Buffer;
+}
+export function animValue(
+    toks: readonly AnimToken[],
+    at: number,
+    choices: (k: number) => readonly number[],
+): { names: number[]; params: number[] } {
+    const names: number[] = [];
+    const params: number[] = [];
+    const one = (k: number): void => {
+        const t = toks[k];
+        if (t?.t === 0x16) names.push(t.p.readUInt32LE(0));
+        else if (t?.t === 0x2d && toks[k + 1]?.t === 0x16) params.push(toks[k + 1]!.p.readUInt32LE(0));
+    };
+    const value = toks[at];
+    if (value !== undefined && scriptPort.RANDOMS.includes(value.t)) for (const k of choices(at)) one(k);
+    else one(at);
+    return { names, params };
+}
+
+// (compiled code's tokens: a random's branches start at the offsets its payload gives - script_port.Source's reading;
+// `weights`: THUG2's randoms carry a u16 weight per branch)
+function rawChoices(toks: readonly qb.Token[], weights: boolean): (k: number) => number[] {
+    const at = new Map<number, number>();
+    toks.forEach(([offset], k) => {
+        at.set(offset, k);
+    });
+    return (k) => {
+        const [offset, , p] = toks[k]!;
+        const n = p.readUInt32LE(0);
+        const base = 4 + (weights ? 2 * n : 0);
+        const out: number[] = [];
+        for (let m = 0; m < n; m++) {
+            const k2 = at.get(offset + 1 + base + 4 * m + 4 + p.readUInt32LE(base + 4 * m));
+            if (k2 !== undefined) out.push(k2);
+        }
+        return out;
+    };
+}
+
+// The animations (their names' checksums) the scripts a ped runs play: each `Anim =` value (animValue).
+// `roots`: the peds' scripts.
 // An animation named by a parameter (`Anim = <Idle2>` - sk3_pedscripts' people: ImpressPed_Waiting) is the parameter's
 // value, not its name: every value the reached scripts give that key (`Idle2 = GrommetIdle` in a call) and every one a
 // structure in `globals` they name gives it (`ImpressPed_Startup GrommetParams`: GrommetParams' Idle2 = GrommetIdle).
@@ -679,6 +729,8 @@ export function pedAnims(
         const code = scripts.get(s);
         if (code === undefined) continue;
         const toks = [...qb.tokens(code, true)];
+        const flat = toks.map(([, t, p]) => ({ t, p }));
+        const choices = rawChoices(toks, true);
         for (let i = 0; i < toks.length; i++) {
             const [, t, p] = toks[i]!;
             if (t !== 0x16) continue;
@@ -691,14 +743,9 @@ export function pedAnims(
                 given.set(v, values);
             }
             if (v !== anim || toks[i + 1]?.[1] !== 0x07) continue;
-            for (let k = i + 2; k < toks.length; k++) {
-                const [, tk, pk] = toks[k]!;
-                if (EOL.has(tk)) break;
-                if (tk !== 0x16) continue;
-                if (toks[k + 1]?.[1] === 0x07) break;
-                if (toks[k - 1]?.[1] === 0x2d) params.add(pk.readUInt32LE(0));
-                else out.add(pk.readUInt32LE(0));
-            }
+            const value = animValue(flat, i + 2, choices);
+            for (const n of value.names) out.add(n);
+            for (const n of value.params) params.add(n);
         }
     }
     for (const key of params) for (const v of given.get(key) ?? []) out.add(v);
@@ -821,7 +868,7 @@ export const PED_ANIM_COMMANDS: readonly string[] = [
     "Obj_SetAnimCycleMode",
 ];
 
-// A statement naming an animation (`Anim = <name>`, every name of a random choice) the career's peds' sets haven't is
+// A statement naming an animation (`Anim = <name>`, every choice of a random - animValue) the career's peds' sets haven't is
 // left out: THUG2 crashes playing an animation its object hasn't loaded (thps3_peds.ts, 0x00482BA0). `available`: the
 // sets' animations (Thps3Peds.setAnimNames).
 export function animRewrites(
@@ -831,12 +878,18 @@ export function animRewrites(
     const check = (toks: scriptPort.Tok[]): scriptPort.Tok[] | null => {
         for (let i = 0; i < toks.length; i++) {
             if (toks[i]!.name() !== anim || toks[i + 1]?.t !== 0x07) continue;
-            for (let k = i + 2; k < toks.length; k++) {
-                const t = toks[k]!;
-                if (t.t !== 0x16) continue;
-                if (toks[k + 1]?.t === 0x07) break;
-                if (!available.has(t.name()!)) return null;
-            }
+            // (the value alone - animValue. A parameter - `Anim = <Disgust1>`, sk3_pedscripts' people - is kept: its
+            // values are what the scripts and the structures they name give it, and pedAnims has the career load each
+            // of them - the set's own clip, else its idle. Before, the parameter's own name was checked as if it were
+            // the clip, and `<Rotate>`, `<Fidget1>`, `<Disgust1>`... were left out: Shipyard's and Canada's people stood
+            // still in their last pose.)
+            const value = animValue(toks, i + 2, (k) =>
+                (toks[k]!.targets ?? []).flatMap((target) => {
+                    const at = toks.findIndex((x) => x.i === target);
+                    return at < 0 ? [] : [at];
+                }),
+            );
+            if (value.names.some((n) => !available.has(n))) return null;
         }
         return toks;
     };

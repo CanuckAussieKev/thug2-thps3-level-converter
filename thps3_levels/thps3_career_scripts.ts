@@ -58,6 +58,15 @@ const GAP_TRICK = "thps3_career_gap_trick";
 // "Press X to Continue") waits for X let go and pressed again - THUG2's ControllerPressed, the front end's held test.
 export const UNPAUSE_FLOW = "Unpause_Game_Flow";
 export const WAIT_FOR_X = "WaitForControllerPressedX";
+// (round COMPS) THPS3's skater has one camera animation: PlaySkaterCamAnim (THPS3.exe 0x0041CBC0 -> 0x004BA6D0) puts the
+// named one in its place, whatever played - held or not -, and SkaterCamAnimFinished (0x0041CDC0 -> 0x004BA7F0) asks
+// whether that one has finished, reading no name. THUG2's keeps a list: a new animation goes in beside a held one, and
+// a finished test without a name is true only once the list is empty, with a name only for that one. So the career's
+// PlaySkaterCamAnim is thps3_play_skater_cam_anim - every animation dropped (KillSkaterCamAnim all), then THUG2's
+// PlaySkaterCamAnim with the statement's parameters - and SkaterCamAnimFinished is asked without its name: the one
+// animation there is. (The competition's end sequences ask for a camera their parameters don't name - Rio's
+// <CameraCompRules_Crowd> - after the held judges' camera: with THUG2's list they waited for ever.)
+export const PLAY_CAM = "thps3_play_skater_cam_anim";
 
 // The career's names the translator takes as the level's own (scriptPort TranslatorOptions.provided).
 export const CAREER_PROVIDED: readonly number[] = [
@@ -65,6 +74,7 @@ export const CAREER_PROVIDED: readonly number[] = [
     START_GAP_TRICK,
     UNPAUSE_FLOW,
     WAIT_FOR_X,
+    PLAY_CAM,
 ].map(c);
 
 // THPS3 script file bytes with the career's decided conditions written in (same length: the command's checksum
@@ -137,6 +147,7 @@ export function buttonGlyphs(text: Buffer): Buffer {
 }
 export const DEFAULT_STYLE = "message_prop_default";
 export const CREATE_PANEL_MESSAGE = "create_panel_message";
+export const KILL_PANEL_MESSAGE = "kill_panel_message_if_it_exists";
 export function messageRewrite(styles: MessageStyles): (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null {
     return (toks) => {
         const i = toks[0]!.i;
@@ -159,7 +170,7 @@ export function messageRewrite(styles: MessageStyles): (toks: scriptPort.Tok[]) 
         // kill_panel_message_if_it_exists id=<id> (it stayed on screen through every heat)
         if (text !== undefined && id !== null && text.p.toString("latin1").replace(/\0+$/, "").trim() === "")
             return [
-                scriptPort.nameTok(c("kill_panel_message_if_it_exists"), i),
+                scriptPort.nameTok(c(KILL_PANEL_MESSAGE), i),
                 scriptPort.nameTok(c("id"), i),
                 eq(),
                 scriptPort.nameTok(id.name()!, i),
@@ -380,6 +391,10 @@ export function careerScriptsNs(level: string, flags: readonly FlagGoal[]): stri
         lines.push(`script ${script} {`, `    GoalManager_SetGoalFlag name=${level}_classic_goal_${kind} got_1 1`, "}");
     }
     lines.push(
+        `script ${PLAY_CAM} {`,
+        "    KillSkaterCamAnim all",
+        "    PlaySkaterCamAnim <...>",
+        "}",
         `script ${UNPAUSE_FLOW} {`,
         "    FireEvent type=thps3_game_flow_unpaused",
         "}",
@@ -765,7 +780,18 @@ export function cameraRewrites(cameras: Set<string>): Map<number, (toks: scriptP
             }
             return t;
         });
-    return new Map(CAMERA_COMMANDS.map((m) => [c(m), rewrite]));
+    const out = new Map(CAMERA_COMMANDS.map((m) => [c(m), rewrite]));
+    // (round COMPS: THPS3's one camera animation - PLAY_CAM)
+    out.set(c("PlaySkaterCamAnim"), (toks) => {
+        const rewritten = rewrite(toks);
+        return [scriptPort.nameTok(c(PLAY_CAM), rewritten[0]!.i), ...rewritten.slice(1)];
+    });
+    out.set(c("SkaterCamAnimFinished"), (toks) => {
+        const rewritten = rewrite(toks);
+        const at = rewritten.findIndex((t, k) => t.name() === c("Name") && rewritten[k + 1]?.t === 0x07);
+        return at < 0 ? rewritten : [...rewritten.slice(0, at), ...rewritten.slice(at + 3)];
+    });
+    return out;
 }
 
 // The animation commands a career ped's own script keeps (core's script_port leaves them out of every level script -

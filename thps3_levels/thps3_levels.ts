@@ -4021,6 +4021,8 @@ ${thps3Career.loadCamerasScript(name, usedCameras)}`,
                     "GoalManager_HasWonGoal",
                     careerScripts.START_GAP_TRICK,
                     careerScripts.CREATE_PANEL_MESSAGE,
+                    careerScripts.KILL_PANEL_MESSAGE,
+                    careerScripts.PLAY_CAM,
                     CREATE_ONCE,
                 ])
                     scriptNamesAll.set(qb.checksum(t), t);

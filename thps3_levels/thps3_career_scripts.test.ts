@@ -448,3 +448,38 @@ test("a blank message with an id takes that id's message away (round COMPS: Bott
     // (an icon without an id: still left out)
     assert.equal(rw([word("LaunchLocalMessage"), str("@"), word("panel_message_PickUp")]), null);
 });
+
+test("THPS3's one camera animation: a new one replaces what plays, finished reads no name (round COMPS)", () => {
+    const cams = new Set<string>();
+    const rw = cs.cameraRewrites(cams);
+    const play = rw.get(qb.checksum("PlaySkaterCamAnim"))!([
+        word("PlaySkaterCamAnim"),
+        word("skater"),
+        eq(),
+        int(0),
+        word("Name"),
+        eq(),
+        str("Cam_CompEnd_Medals"),
+    ])!;
+    assert.equal(play[0]!.name(), qb.checksum(cs.PLAY_CAM));
+    assert.equal(play.at(-1)!.name(), qb.checksum("Cam_CompEnd_Medals"));
+    assert.ok(cams.has("Cam_CompEnd_Medals"));
+    const done = rw.get(qb.checksum("SkaterCamAnimFinished"))!([
+        word("SkaterCamAnimFinished"),
+        word("skater"),
+        eq(),
+        int(0),
+        word("Name"),
+        eq(),
+        word("Cam_CompEnd_Win"),
+    ])!;
+    assert.deepEqual(
+        done.map((t) => t.name()),
+        [qb.checksum("SkaterCamAnimFinished"), qb.checksum("skater"), null, null],
+    );
+    assert.ok(
+        cs
+            .careerScriptsNs("rio", [])
+            .includes(`script ${cs.PLAY_CAM} {\n    KillSkaterCamAnim all\n    PlaySkaterCamAnim <...>\n}`),
+    );
+});

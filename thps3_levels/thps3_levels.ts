@@ -56,6 +56,7 @@ import * as handEdits from "thug2-thugpro-compat/hand_edits.ts";
 import * as compat from "thug2-thugpro-compat/profile.ts";
 import * as thugproGoals from "thug2-thugpro-compat/thugpro_goals.ts";
 import * as thugproKills from "thug2-thugpro-compat/thugpro_kills.ts";
+import * as careerSave from "./career_save.ts";
 import * as collfix from "./collfix.ts";
 import { rewriteSources } from "./source_rewrites.ts";
 import * as thps3 from "./thps3.ts";
@@ -68,6 +69,7 @@ import * as thps3Music from "./thps3_music.ts";
 import * as thps3Particles from "./thps3_particles.ts";
 import { Thps3Peds } from "./thps3_peds.ts";
 import { ROTATION_REWRITES } from "./thps3_rotation.ts";
+import * as thps3Save from "./thps3_save.ts";
 import * as thugproNew from "./thugpro_new.ts";
 
 export { mipDown, trisToStrip }; // (level_port since the split)
@@ -4299,6 +4301,13 @@ ${thps3Career.loadCamerasScript(name, usedCameras)}`,
     if (careerLevels.size) {
         fs.mkdirSync(path.join(out, "careers"), { recursive: true });
         const json = thps3Career.careerJson(career, careerLevels, careerStats);
+        // (round SAVEIMPORT) THPS3's own save imported into the career: where it is, how its bits map (thps3_save.ts)
+        json.save_import = thps3Save.saveImport(
+            new careerSave.SaveConstants(globalQbs),
+            career,
+            careerLevels,
+            path.resolve(resolveInstall(args.thps3, "thps3"), ...thps3Save.SAVE_FILE),
+        );
         // (round CAREERPHYSICS) THPS3's physics.qb beside the career (its `physics`)
         const physics = sortedGlobQb(scriptsDir).find((p) => path.win32.basename(p).toLowerCase() === "physics.qb");
         if (physics === undefined) exitWith(`${scriptsDir}: physics.qb not found`);

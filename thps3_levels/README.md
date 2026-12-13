@@ -124,3 +124,13 @@ thug2-thug1-level-converter/thug1_levels (thug2-level-converter-core/level_port)
 
 Format reference: thps-formats (Morten1337, MIT - see the decomp's THIRD_PARTY_NOTICES.md) has the start of a RenderWare reader
 for THPS3 (`thps_formats/experimental/chunky.py`); the layouts here were worked out from the files themselves.
+
+## The career's save import (round SAVEIMPORT)
+
+`careers/thps3.json` carries `save_import` (thps3_save.ts): where THPS3's own save is
+(`Data\Settings\OptionsAndPros\main.opt` in the install converted from) and how its bits map onto the career - each
+goal bit of each level, the competitions' medal bits, the stat points' level flags, and the global flags the scripts use
+(a level's unlock flag as the level's open flag). The game's IMPORT THPS3 SAVE item reads it. `node
+thps3_levels/thps3_save.ts <main.opt> <careers/thps3.json>` shows what a save would import (read only). The format and
+the mapping: the decomp's docs/careers/save-import.md. save_buffer.ts / career_save.ts are the same files as the THPS4
+converter's.

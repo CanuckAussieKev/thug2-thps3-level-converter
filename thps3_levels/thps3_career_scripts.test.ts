@@ -69,14 +69,45 @@ test("goal peds: a ped's own script reaching a Got_ script through handlers, cal
     assert.deepEqual(cs.goalPeds(scripts, peds).sort(), [qb.checksum("Bully"), qb.checksum("Maker")].sort());
 });
 
-test("ped animations: every name after Anim = up to the next key, through the scripts run", () => {
+// (THUG2's compiled argument random: 0x2F, the count, a u16 weight and a u32 offset per branch - each offset from the
+// end of its own field; a branch ends in a jump 0x2E + i32)
+const name5 = (w: string): Buffer => {
+    const b = Buffer.alloc(5);
+    b[0] = 0x16;
+    b.writeUInt32LE(qb.checksum(w), 1);
+    return b;
+};
+const random2 = (a: string, b: string): Buffer => {
+    const head = Buffer.alloc(17);
+    head[0] = 0x2f;
+    head.writeUInt32LE(2, 1);
+    head.writeUInt16LE(1, 5);
+    head.writeUInt16LE(1, 7);
+    head.writeUInt32LE(4, 9); // (branch 0 right after the token: 17 - (1 + 8 + 0 + 4))
+    head.writeUInt32LE(10, 13); // (branch 1 after branch 0's name and jump: 27 - (1 + 8 + 4 + 4))
+    const jump = Buffer.from([0x2e, 5, 0, 0, 0]);
+    return Buffer.concat([head, name5(a), jump, name5(b)]);
+};
+
+test("ped animations: each Anim = value through the scripts run - a name or a random's choices, not the flags after", () => {
     const scripts = new Map<number, Buffer>([
-        [qb.checksum("A"), code(["Obj_CycleAnim", "Anim", "=", "StuckPull", "NumCycles", "=", "x"], ["B"])],
-        [qb.checksum("B"), code(["Obj_PlayAnim", "Anim", "=", "Punch", "push"])],
+        [qb.checksum("A"), code(["Obj_CycleAnim", "Anim", "=", "StuckPull", "NumCycles", "=", "x"], ["B"], ["C"])],
+        [qb.checksum("B"), code(["Obj_PlayAnim", "Anim", "=", "GunRun", "Cycle"])],
+        [
+            qb.checksum("C"),
+            Buffer.concat([
+                name5("Obj_PlayAnim"),
+                name5("Anim"),
+                Buffer.from([0x07]),
+                random2("Punch", "push"),
+                name5("NoRestart"),
+                Buffer.from([0x01]),
+            ]),
+        ],
     ]);
     assert.deepEqual(
         [...cs.pedAnims(scripts, [qb.checksum("A")])].sort(),
-        ["StuckPull", "Punch", "push"].map(qb.checksum).sort(),
+        ["StuckPull", "GunRun", "Punch", "push"].map(qb.checksum).sort(),
     );
 });
 
@@ -115,6 +146,25 @@ test("an animation the peds' sets haven't leaves its statement out", () => {
     const play = rw.get(qb.checksum("Obj_PlayAnim"))!;
     assert.ok(play([word("Obj_PlayAnim"), word("Anim"), eq(), word("Cower")]) !== null);
     assert.equal(play([word("Obj_PlayAnim"), word("Anim"), eq(), word("Idle1")]), null);
+    // (round T3PEDS: a flag after the animation is no animation - Airport's pickpockets' `Anim = GunRun Cycle`)
+    assert.ok(play([word("Obj_PlayAnim"), word("Anim"), eq(), word("Cower"), word("Cycle")]) !== null);
+    // (a parameter: its values are the scripts' - pedAnims loads them -, not its own name)
+    const param = new scriptPort.Tok(0x2d, Buffer.alloc(0), 0);
+    assert.ok(play([word("Obj_PlayAnim"), word("Anim"), eq(), param, word("Rotate"), word("Cycle")]) !== null);
+    // (a random: its choices, each checked)
+    const at = (t: scriptPort.Tok, i: number): scriptPort.Tok => new scriptPort.Tok(t.t, t.p, i, t.targets);
+    const rnd = (b: string): scriptPort.Tok[] => [
+        at(word("Obj_PlayAnim"), 0),
+        at(word("Anim"), 1),
+        at(eq(), 2),
+        new scriptPort.Tok(0x2f, Buffer.alloc(12), 3, [4, 6]),
+        at(word("Cower"), 4),
+        new scriptPort.Tok(0x2e, Buffer.alloc(4), 5, [7]),
+        at(word(b), 6),
+        at(word("Cycle"), 7),
+    ];
+    assert.ok(play(rnd("Cower")) !== null);
+    assert.equal(play(rnd("Idle1")), null);
 });
 
 test("the gap trick watch loops (NeverScript's while: a `begin` would be a name)", () => {

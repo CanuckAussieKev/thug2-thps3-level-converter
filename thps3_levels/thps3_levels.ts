@@ -2179,9 +2179,19 @@ export function portScripts(
                           : [];
                   })
                 : [];
+            // (round T3PEDS: no THUG2 ped logic - its script moves it. THUG2's ped_add_components makes the ped-logic
+            // component unless NoPedLogic, and that component owns the ped's position: the level node's
+            // `PedAI_Type=Stand` held Airport's pickpockets where they stood while their THPS3 scripts ran
+            // Obj_FollowPathLinked / Obj_StartAlongPath - they played GunRun on the spot. THPS4's peds running their
+            // own scripts are made so - thps4_scripts.ts scriptedPed.)
             const entries: qb.Entry[] = node.entries.filter(
-                ([k]) => k === null || (k.value !== qb.checksum("TriggerScript") && k.value !== qb.checksum("Links")),
+                ([k]) =>
+                    k === null ||
+                    (k.value !== qb.checksum("TriggerScript") &&
+                        k.value !== qb.checksum("Links") &&
+                        k.value !== qb.checksum("PedAI_Type")),
             );
+            entries.push([null, key(names, "NoPedLogic")]);
             entries.push([key(names, "TriggerScript"), new Name(p.script)]);
             if (linked.length) entries.push([key(names, "Links"), linked]);
             port.careerPedNodes.push(qb.toNs(new Struct(entries), names, 1));

@@ -65,6 +65,7 @@ import * as thps3Links from "./thps3_links.ts";
 import * as thps3Music from "./thps3_music.ts";
 import { Thps3Peds } from "./thps3_peds.ts";
 import { ROTATION_REWRITES } from "./thps3_rotation.ts";
+import * as thps3Tricks from "./thps3_tricks.ts";
 import * as thugproNew from "./thugpro_new.ts";
 
 export { mipDown, trisToStrip }; // (level_port since the split)
@@ -4058,6 +4059,21 @@ ${thps3Career.loadCamerasScript(name, usedCameras)}`,
         const physics = sortedGlobQb(scriptsDir).find((p) => path.win32.basename(p).toLowerCase() === "physics.qb");
         if (physics === undefined) exitWith(`${scriptsDir}: physics.qb not found`);
         fs.writeFileSync(path.join(out, "careers", thps3Career.PHYSICS_FILE), fs.readFileSync(physics));
+        // (round CAREERMOVES) THPS3's scripts beside the career - the pipeline makes its trick set from them - and its
+        // skaters' default key bindings, the career profile's (thps3_tricks.ts)
+        const staged = thps3Tricks.stageScripts(
+            scriptsDir,
+            path.join(out, "careers", thps3Tricks.SCRIPTS_FOLDER("thps3")),
+        );
+        json.trick_set = { scripts: thps3Tricks.SCRIPTS_FOLDER("thps3"), source: "THPS3 Data\\Scripts" };
+        const profile = thps3Tricks.skaterProfile(
+            sortedGlobQb(scriptsDir).map((p) => new qb.QbFile(fs.readFileSync(p), path.win32.basename(p))),
+            "THPS3 Data\\Scripts\\skater_profile.qb master_skater_list (default_trick_mapping, specials)",
+        );
+        if (profile !== undefined) json.skater_profile = profile;
+        report.push(
+            `career: THPS3's tricks - ${staged} scripts staged; skater profile ${profile === undefined ? "NONE (no custom skater)" : `${Object.keys(profile.trick_mapping).length} keys, ${profile.specials.length} specials, ${Object.keys(profile.skaters).length} pros`}`,
+        );
         // (round C4MUSIC) THPS3's soundtrack: its songs into streams\music, the career's playlist (thps3_music.ts)
         json.music = thps3Music.writeMusic(args.thps3, out, report);
         fs.writeFileSync(path.join(out, "careers", "thps3.json"), `${JSON.stringify(json, null, 2)}\n`);

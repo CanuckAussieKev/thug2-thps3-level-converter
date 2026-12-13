@@ -137,13 +137,14 @@ export function namesCareerLevel(data: Buffer): boolean {
 // drawn over each other). A message rewritten to null is left out (the translator drops a statement its rewrite
 // refuses).
 export const MESSAGE_COMMANDS = ["LaunchPanelMessage", "LaunchLocalMessage"] as const;
-// (round COMPS) THPS3's button glyph in its messages -> THUG2's: THPS3's font draws the X button as "¬" (0xAC - its
-// "Press ¬ to Continue" before WaitForControllerPressedX, comp_scripts.qb / cheats.qb; helper.qb lists the font's
-// twelve button glyphs 0xA1-0xAC, ¬ the last) where THUG2's text writes "\m0" (its own "Press \m0 to continue").
-// The only one in THPS3's messages.
-export function buttonGlyphs(text: Buffer): Buffer {
-    if (!text.includes(0xac)) return text;
-    return Buffer.from(text.toString("latin1").replaceAll("\xac", "\\m0"), "latin1");
+// (round COMPS) THPS3's message text in THUG2's writing: its button glyph - THPS3's font draws the X button as "¬"
+// (0xAC - its "Press ¬ to Continue" before WaitForControllerPressedX, comp_scripts.qb / cheats.qb; helper.qb lists the
+// font's twelve button glyphs 0xA1-0xAC, ¬ the last), THUG2's text writes "\m0" (its own "Press \m0 to continue"),
+// the only one in THPS3's messages - and its line break: "|" ("Average Of Top 2 Runs Is | Your Final Score",
+// "Congratulations! | You Won The GOLD Medal!"), THUG2's "\n" (its texts' "...\nSony Computer Entertainment Inc.").
+export function messageText(text: Buffer): Buffer {
+    if (!text.includes(0xac) && !text.includes(0x7c)) return text;
+    return Buffer.from(text.toString("latin1").replaceAll("\xac", "\\m0").replaceAll("|", "\\n"), "latin1");
 }
 export const DEFAULT_STYLE = "message_prop_default";
 export const CREATE_PANEL_MESSAGE = "create_panel_message";
@@ -180,7 +181,7 @@ export function messageRewrite(styles: MessageStyles): (toks: scriptPort.Tok[]) 
         if (text === undefined || !/[A-Za-z0-9]/.test(text.p.toString("latin1"))) return null;
         const out = [scriptPort.nameTok(c(CREATE_PANEL_MESSAGE), i)];
         if (id !== null) out.push(scriptPort.nameTok(c("id"), i), eq(), scriptPort.nameTok(id.name()!, i));
-        out.push(scriptPort.nameTok(c("text"), i), eq(), new scriptPort.Tok(text.t, buttonGlyphs(text.p), i));
+        out.push(scriptPort.nameTok(c("text"), i), eq(), new scriptPort.Tok(text.t, messageText(text.p), i));
         // (no style named: THPS3's default, message_prop_default - LaunchPanelMessage's, THPS3.exe 0x0045B790, and
         // skutils.qb's LaunchLocalMessage's)
         const ported = styles.use(style ?? c(DEFAULT_STYLE));

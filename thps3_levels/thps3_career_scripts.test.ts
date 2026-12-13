@@ -403,13 +403,17 @@ test("CareerLevelIs is decided for the level the career copy is for", () => {
     assert.ok(cs.namesCareerLevel(data));
 });
 
-test("THPS3's X button glyph (¬) in a message becomes THUG2's \\m0 (round COMPS)", () => {
+test("THPS3's X button glyph (¬) and line break (|) in a message become THUG2's \\m0 and \\n (round COMPS)", () => {
     assert.equal(
-        cs.buttonGlyphs(Buffer.from("Press \xac to Continue\0", "latin1")).toString("latin1"),
+        cs.messageText(Buffer.from("Congratulations! | You Won The GOLD Medal!\0", "latin1")).toString("latin1"),
+        "Congratulations! \\n You Won The GOLD Medal!\0",
+    );
+    assert.equal(
+        cs.messageText(Buffer.from("Press \xac to Continue\0", "latin1")).toString("latin1"),
         "Press \\m0 to Continue\0",
     );
     const plain = Buffer.from("Final Run\0", "latin1");
-    assert.equal(cs.buttonGlyphs(plain), plain);
+    assert.equal(cs.messageText(plain), plain);
 });
 
 test("the scripts a competition's sequences hand to the skater are roots too (round COMPS)", () => {

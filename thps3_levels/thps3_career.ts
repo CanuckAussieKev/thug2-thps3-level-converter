@@ -733,6 +733,21 @@ export interface CareerStats {
 // THPS3's physics.qb: staged as careers/<PHYSICS_FILE> (the career's `physics`, the pipeline's career_physics.ts).
 export const PHYSICS_FILE = "thps3_physics.qb";
 
+// (round PHYSDIFF) Where THPS3's engine itself - its code, not its physics.qb's values - worked differently from
+// THUG2's: the career's `physics.engine`, flags the engine's career_physics.h EngineDifference reads while the career
+// runs. Each is THPS3.exe's code at the address beside it.
+export const PHYSICS_ENGINE: readonly string[] = [
+    "wobble_from_manual_params", // 0x004B29E0: the anim wobble ManualParams' (at set-up / reset, 0x004AB3A0 / 0x004ACA10)
+    "no_robot_rail", // 0x00489C30: a grind's start without a robot rail's time and nudge
+    "speed_cap_whole_velocity", // 0x0049E260: the speed limits on the whole velocity, its horizontal part in vert air
+    "air_jump_only_in_vert_air", // 0x0049F850: the air jump speeds only in vert air
+    "air_lean_in_vert_air", // 0x0049CB60: the air lean without a vert air test
+    "upright_at_any_tilt", // 0x0049CE20: kept upright without the 0.95 tilt test
+    "bash_counts_every_press", // 0x004B4800: the bash counts Triangle's presses too
+    "no_brake_while_turning", // 0x0049D950: down and left / right never brakes above 50
+    "wallride_no_top_landing", // 0x004A38C0: a wall ride's feeler ahead finding no wall: into the air
+];
+
 function statNames(g: Globals): CareerStats["names"] {
     const labels = g.value("cas_stats_children");
     const rows = g.value("cas_stats_display_children");
@@ -1015,7 +1030,7 @@ export function careerJson(
         // (the career's own stats and stat points, put on the skater while it runs - readCareerStats)
         ...(stats !== undefined ? { stats } : {}),
         // (round CAREERPHYSICS: THPS3's skater physics - its physics.qb, staged beside the career as PHYSICS_FILE)
-        physics: { qb: PHYSICS_FILE, source: "THPS3 Data\\Scripts\\physics.qb" },
+        physics: { qb: PHYSICS_FILE, source: "THPS3 Data\\Scripts\\physics.qb", engine: PHYSICS_ENGINE },
         levels,
         left_out: leftOut,
     };

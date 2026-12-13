@@ -739,18 +739,29 @@ test("MakeSkaterGoto to a state given by a parameter is kept, outside a restart'
 });
 
 // (round BATCH10) what THUGPRO's node edits are judged by: a sector collides unless all its faces are THPS3's
-// non-collidable (0x10); a model only when the port gives it collision (PC-THPS3-15's moving props) - Skater Island's
-// SI_ParticlesOff draws a box, collided with by nothing.
-test("levelCollides: sectors with a collidable face, only the solid models", () => {
+// non-collidable (0x10); a model only when the port gives it collision - every THPS3 vehicle (round T3LA) and
+// PC-THPS3-15's props (the bucket, a GameObject) - Skater Island's SI_ParticlesOff draws a box, collided with by nothing.
+test("levelCollides: sectors with a collidable face, every vehicle, the solid props", () => {
     const sector = (name: string, faceFlags?: number[]): thps3.Sector =>
         ({ checksum: qb.checksum(name), faceFlags }) as unknown as thps3.Sector;
+    const names = new Map(["Vehicle", "GameObject"].map((c) => [qb.checksum(c), c]));
+    const node = (name: string, cls: string): Struct =>
+        new Struct([
+            [n("Name"), n(name)],
+            [n("Class"), n(cls)],
+        ]);
     const collides = levelCollides(
         { sectors: [sector("Floor", [0x10, 0]), sector("Glass", [0x10, 0x10]), sector("Plain")] },
+        [node("Police_Car", "Vehicle"), node("Train", "Vehicle"), node("Crate", "GameObject")],
+        names,
         [qb.checksum("Bucket")],
     );
     assert.equal(collides(qb.checksum("Floor")), true);
     assert.equal(collides(qb.checksum("Glass")), false);
     assert.equal(collides(qb.checksum("Plain")), true);
+    assert.equal(collides(qb.checksum("Police_Car")), true);
+    assert.equal(collides(qb.checksum("Train")), true);
+    assert.equal(collides(qb.checksum("Crate")), false);
     assert.equal(collides(qb.checksum("Bucket")), true);
     assert.equal(collides(qb.checksum("SI_ParticlesOff")), false);
 });

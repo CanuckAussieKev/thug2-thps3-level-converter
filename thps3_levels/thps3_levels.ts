@@ -3300,14 +3300,23 @@ function levelCameraFiles(
 }
 
 // The nodes of a level whose geometry has collision faces (a sector with a face THPS3 doesn't flag non-collidable,
-// 0x10) or whose model is given collision (`solidModels`: PC-THPS3-15's moving props; every other clump is drawn, not
-// collided with - objectSectors) - what THUGPRO's node edits are judged by (thug2-thugpro-compat's edit_effects, round
-// BATCH10).
+// 0x10) or whose model the port gives collision - what THUGPRO's node edits are judged by (thug2-thugpro-compat's
+// edit_effects, round BATCH10). The models: every THPS3 vehicle's (round T3LA: THPS3's vehicle object tests the
+// skater against its box and lands or knocks him down - every one is solid; `nodeArray`'s Class=Vehicle nodes) and
+// `solidModels`, the other props the port makes solid (PC-THPS3-15: Foundry's bucket, a GameObject - the user's
+// decision 2026-10-21). Every other clump is drawn, not collided with (objectSectors).
 export function levelCollides(
     world: { sectors: readonly thps3.Sector[] },
+    nodeArray: readonly QbValue[],
+    names: Names,
     solidModels: Iterable<number>,
 ): (node: number) => boolean {
     const solid = new Set<number>(solidModels);
+    for (const node of nodeArray) {
+        const name = node instanceof Struct ? node.get("Name") : undefined;
+        if (node instanceof Struct && name instanceof Name && nodes.classOf(node, names) === "vehicle")
+            solid.add(name.value);
+    }
     for (const sec of world.sectors)
         if (!sec.faceFlags || sec.faceFlags.some((f) => (f & 0x10) === 0)) solid.add(sec.checksum);
     return (node) => solid.has(node);
@@ -4171,6 +4180,8 @@ export function cmdConvert(args: Args): void {
             pc,
             levelCollides(
                 world,
+                (q.get("NodeArray") as QbValue[] | undefined) ?? [],
+                new Map([...globalQbs.flatMap((g) => [...g.names]), ...q.names]),
                 solidMovers.map((m) => qb.checksum(m.name)),
             ),
         );

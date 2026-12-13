@@ -735,8 +735,11 @@ export interface CareerStats {
 // THPS3's stats screen lowers a stat to its element's `lower`: the stats element's setup (THPS3.exe 0x004D3640) reads
 // lower / upper from its menu entry, 0 / 10 when not given - casmenu.qb's cas_stats_display_children give neither -, and
 // its step down (0x004D3B5B - 0x004D3BB1) stops at it; ApplyStatChange (0x004BCF10) refuses only a rise without the
-// points. Every skater, the custom one too, can lower a stat to 0.
-export const STAT_FLOOR = 0;
+// points. Every skater, the custom one too, can lower a stat to 0: THPS3's own floor (SOURCE_STAT_FLOOR).
+export const SOURCE_STAT_FLOOR = 0;
+// The ported career's floor is 5 - the user's choice, a deliberate difference from THPS3's 0 (docs/careers
+// differences.md "Career rules"): no stat of the career, under its game's physics or THUG2's, is lowered below 5.
+export const STAT_FLOOR = 5;
 
 // THPS3's physics.qb: staged as careers/<PHYSICS_FILE> (the career's `physics`, the pipeline's career_physics.ts).
 export const PHYSICS_FILE = "thps3_physics.qb";

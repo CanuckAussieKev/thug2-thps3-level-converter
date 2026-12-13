@@ -258,7 +258,7 @@ test("THPS3's own career", { skip: !fs.existsSync(thps3) && "THPS3 not installed
         ],
     );
     assert.equal(stats.points_available, 0);
-    assert.equal(stats.floor, 0); // (round CAREERRULES: the stats element's lower, 0x004D3640)
+    assert.equal(stats.floor, 5); // (round CAREERRULES: the user's 5 - THPS3's own is 0, the stats element's lower, 0x004D3640)
 });
 
 const STAT_POINTS = [

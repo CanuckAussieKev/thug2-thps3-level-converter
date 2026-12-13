@@ -925,6 +925,10 @@ export const PHYSICS_ENGINE: readonly string[] = [
     "lip_facing_up_by_allow_angle", // 0x004A60F0: a lip trick facing up by more than LipAllowAngle, no override
     "rail_velocity_not_levelled", // 0x004A60F0: onto a rail fast, the air velocity not turned level first
     "rail_snap_straight_down_unaligned", // 0x004965D0: falling straight down, a rail counts as not lining up (half the snap reach)
+    "same_grind_whole_rail", // 0x00496D70 (from 0x00489C30): a grind anywhere on the last grind's rail is the same rail
+    "balance_start_by_kind_only", // 0x004B052E: DoBalanceTrick reads kind, buttons, tweak, flip check only (manual and nose manual two kinds)
+    "adjust_balance_manual_only", // 0x004B0220: AdjustBalance changes the manual's balance whatever the trick
+    "balance_cleared_at_reset", // 0x004ACFE0 (KillSkater 0x004AD380): the skater's reset clears every balance
 ];
 
 function statNames(g: Globals): CareerStats["names"] {

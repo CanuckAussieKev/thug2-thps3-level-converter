@@ -1215,6 +1215,19 @@ function rewriteParticleSwitches(sources: readonly scriptPort.Source[]): [script
 }
 const isNumberValue = (v: QbValue | undefined): v is number | Float => typeof v === "number" || v instanceof Float;
 
+// THPS3's commands the translator leaves out (script_port LEFT_OUT) that THUG2 has with THPS3's meaning (round
+// LEFTOUT34), kept in every translation:
+// - Vibrate Actuator= Percent= [Duration=] / Off: the skater's member (THPS3.exe 0x004B1885 in the skater's member
+//   function 0x004AEAE0: the pad's motor at the percentage, stopped after the duration x 1000 ms; Off stops it) - THUG2's
+//   vibration component's vibrate (engine/objects/vibration_component.cpp, 0x0043D6F0), the same parameters; the
+//   translator keeps it only where the skater runs it (a member).
+// - DoFlash duration= start_r..a end_r..a [texture= z= skater=]: THPS3.exe 0x0041ECA0 - the screen flash of the running
+//   skater's viewport, the colours sharing one integer as THUG2's 0x005A0680 reads them (THUG2 draws no texture; THPS3
+//   ignores a flash with 0xDF6436D2 - no level script passes it); kept where the skater runs it
+//   (script_port ON_RUNNING_SKATER).
+// - SetMusicVolume [n (100)]: THPS3.exe 0x00417510 - the music's volume, as THUG2's 0x0044D460.
+export const SAME_AS_THUG2: readonly string[] = ["Vibrate", "DoFlash", "SetMusicVolume"];
+
 // The made peds' trigger scripts (THUG2's ped AI), in every level's .qb.
 export const PED_WALK = "thps3_ped_walk";
 export const PED_STAND = "thps3_ped_stand";
@@ -1854,6 +1867,7 @@ export function portScripts(
             rewrites: new Map([...ROTATION_REWRITES, ...createOnce]),
             shownPrefixes: shown,
             auditPart: "free skate",
+            keptIn: SAME_AS_THUG2,
             // (round NODROP: a game object's stream commands kept - writeLevelQb's nodes.supportStreams gives the objects
             // that run them the component)
             components: { [scriptPort.OBJECT]: ["stream"] },
@@ -1938,7 +1952,11 @@ export function portScripts(
                     shownPrefixes: shown,
                     // (the cut scenes' and messages' commands - careerScripts.CAREER_KEPT; the peds' own scripts:
                     // THPS3's animation commands too - careerScripts.PED_ANIM_COMMANDS)
-                    keptIn: [...careerScripts.CAREER_KEPT, ...(ped !== null ? careerScripts.PED_ANIM_COMMANDS : [])],
+                    keptIn: [
+                        ...SAME_AS_THUG2,
+                        ...careerScripts.CAREER_KEPT,
+                        ...(ped !== null ? careerScripts.PED_ANIM_COMMANDS : []),
+                    ],
                     // (the drop audit's part: the career peds' first run is replaced by their second)
                     auditPart: part,
                     components: { [scriptPort.OBJECT]: ["stream"] }, // (round NODROP: as free skate's)

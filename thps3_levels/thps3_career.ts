@@ -744,6 +744,44 @@ export const STAT_FLOOR = 5;
 // THPS3's physics.qb: staged as careers/<PHYSICS_FILE> (the career's `physics`, the pipeline's career_physics.ts).
 export const PHYSICS_FILE = "thps3_physics.qb";
 
+// (round PHYSDIFF) Where THPS3's engine itself - its code, not its physics.qb's values - worked differently from
+// THUG2's: the career's `physics.engine`, flags the engine's career_physics.h EngineDifference reads while the career
+// runs. Each is THPS3.exe's code at the address beside it.
+export const PHYSICS_ENGINE: readonly string[] = [
+    "wobble_from_manual_params", // 0x004B29E0: the anim wobble ManualParams' (at set-up / reset, 0x004AB3A0 / 0x004ACA10)
+    "no_robot_rail", // 0x00489C30: a grind's start without a robot rail's time and nudge
+    "speed_cap_whole_velocity", // 0x0049E260: the speed limits on the whole velocity, its horizontal part in vert air
+    "air_jump_only_in_vert_air", // 0x0049F850: the air jump speeds only in vert air
+    "air_lean_in_vert_air", // 0x0049CB60: the air lean without a vert air test
+    "upright_at_any_tilt", // 0x0049CE20: kept upright without the 0.95 tilt test
+    "bash_counts_every_press", // 0x004B4800: the bash counts Triangle's presses too
+    "no_brake_while_turning", // 0x0049D950: down and left / right never brakes above 50
+    "wallride_no_top_landing", // 0x004A38C0: a wall ride's feeler ahead finding no wall: into the air
+    "air_spin_before_lean", // 0x004A25A0: in the air the spin (0x0049C4C0) before the lean (0x0049CB60)
+    "break_vert_keeps_up_speed", // 0x0049D3F0: pushing off vert leaves the upward speed unscaled
+    "vert_wall_no_lowering", // 0x004A25A0: a vert wall followed without the lower search, at the hit's height
+    "vert_wall_any_normal", // 0x004A25A0: a vert wall followed onto any face found
+    "air_step_up_when_rising", // 0x004A0640 / 0x004A25A0: the air step-up only while rising, onto the hit point; never landed on after it
+    "no_air_side_collision", // 0x004A25A0: no side feelers in the air (0x004A1520 only from the ground update)
+    "ceiling_onto_hit", // 0x004A0F20: slid along a ceiling into something, onto the hit point itself
+    "bonk_backs_off_wall", // 0x004A08A0: a bonk turns the facing along the wall and puts the skater back off it
+    "no_air_ledge_snap", // 0x004A08A0: no snap up onto a ledge from the air
+    "wallride_while_tricking", // 0x004A08A0: the wall ride tried mid-trick or bailing too
+    "wall_lean_push_right_time", // 0x004A1160: the wall lean push timed from right's press when both are held
+    "side_feelers_every_side", // 0x004A1900: the side feelers probe every side, no 500 ms test of the opposite side
+    "wall_ahead_onto_hit", // 0x004A03D0: riding into a skatable slope, onto the hit itself
+    "wall_bounce_always_flails", // 0x0049FF00: a wall bounce flails at any speed
+    "no_rail_corner_transfer", // 0x004A4610: off a rail's end straight off, the next rail only in a custom park
+    "rail_leaves_at_any_face", // 0x004A4A60: off a rail into any face, those flagged 0x1000 too
+    "no_rail_feeler_going_on", // 0x004A4A60: no feeler ahead on a rail going on (only in a custom park)
+    "rail_overshoot_always_carried", // 0x004A4A60: past a rail node, the overshoot carried on even onto a shorter segment
+    "regrind_any_alignment", // 0x004A60F0: soon after a rail, another rail at any angle (the alignment only in a custom park)
+    "no_rail_end_distance_check", // 0x004A60F0: another rail is new whatever its ends (the 6 apart only in a custom park)
+    "lip_facing_up_by_allow_angle", // 0x004A60F0: a lip trick facing up by more than LipAllowAngle, no override
+    "rail_velocity_not_levelled", // 0x004A60F0: onto a rail fast, the air velocity not turned level first
+    "rail_snap_straight_down_unaligned", // 0x004965D0: falling straight down, a rail counts as not lining up (half the snap reach)
+];
+
 function statNames(g: Globals): CareerStats["names"] {
     const labels = g.value("cas_stats_children");
     const rows = g.value("cas_stats_display_children");
@@ -1027,7 +1065,7 @@ export function careerJson(
         // (the career's own stats and stat points, put on the skater while it runs - readCareerStats)
         ...(stats !== undefined ? { stats } : {}),
         // (round CAREERPHYSICS: THPS3's skater physics - its physics.qb, staged beside the career as PHYSICS_FILE)
-        physics: { qb: PHYSICS_FILE, source: "THPS3 Data\\Scripts\\physics.qb" },
+        physics: { qb: PHYSICS_FILE, source: "THPS3 Data\\Scripts\\physics.qb", engine: PHYSICS_ENGINE },
         levels,
         left_out: leftOut,
     };

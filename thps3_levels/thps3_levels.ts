@@ -26,7 +26,7 @@ import * as overlayBias from "thug2-level-converter-core/level_port/overlay_bias
 import * as pedRigs from "thug2-level-converter-core/level_port/ped_rigs.ts";
 import * as pedsCars from "thug2-level-converter-core/level_port/peds_cars.ts";
 import * as portedLevels from "thug2-level-converter-core/level_port/ported_levels.ts";
-import * as proximCull from "thug2-level-converter-core/level_port/proxim_cull.ts";
+import * as proximHide from "thug2-level-converter-core/level_port/proxim_hide.ts";
 import * as prx from "thug2-level-converter-core/level_port/prx.ts";
 import * as qb from "thug2-level-converter-core/level_port/qb.ts";
 import {
@@ -2095,16 +2095,7 @@ export function portScripts(
     // the proximity nodes: their script when it's brought along and does something; without one, left out (a
     // placeholder keeps the Links)
     let proxims = 0;
-    // (round CULL2: the nodes that only cull by the camera's place get their showing side - proxim_cull.ts; read in
-    // the level's scripts and the career's copy: kept as they were when the two disagree)
-    const cullView: proximCull.NodeView = {
-        byName: new Map([...byName].map(([k, n]) => [k, { drawn: proximCull.isDrawnNode(n, names) }])),
-        names: [...byName.keys()],
-        text: (v) => names.get(v) ?? "",
-    };
-    const careerCode = new Map([...out, ...port.careerScripts]);
-    const culls = new Map<string, number>();
-    const culled: string[] = [];
+    // (what they hide: thug2-level-converter-core proxim_hide.ts, on the written level - noHideFolder)
     for (const [nodeName, script] of made.proxims) {
         const node = byName.get(nodeName);
         if (node === undefined) continue;
@@ -2112,23 +2103,6 @@ export function portScripts(
         if (code !== undefined && scriptPort.doesSomething(code)) {
             node.entries.push([new Name(trigger), new Name(script)]);
             proxims += 1;
-            const source = array.find(
-                (n) => n instanceof Struct && n.get("Name") instanceof Name && nameOf(n) === nodeName,
-            );
-            const sourceLinks = source instanceof Struct ? source.get("Links") : undefined;
-            const links = (Array.isArray(sourceLinks) ? sourceLinks : []).flatMap((v) => {
-                const to = typeof v === "number" ? array[v] : undefined;
-                return to instanceof Struct && to.get("Name") instanceof Name ? [nameOf(to)] : [];
-            });
-            const level = proximCull.verdict(proximCull.readProxim(script, out, cullView, links));
-            const career = proximCull.verdict(proximCull.readProxim(script, careerCode, cullView, links));
-            const side = "cull" in level && "cull" in career && level.cull === career.cull ? level.cull : null;
-            const why = side !== null ? `cull, ${side} shown` : "cull" in level ? "career differs" : level.kept;
-            culls.set(why, (culls.get(why) ?? 0) + 1);
-            if (side !== null) {
-                node.entries.push([key(names, "ShownSide"), key(names, side === "inside" ? "Inside" : "Outside")]);
-                culled.push(`${qb.nameText(nodeName, names)} ${side}`);
-            }
         } else {
             node.entries.splice(0, node.entries.length, [key(names, "Class"), key(names, "LeftOut")]);
         }
@@ -2146,14 +2120,8 @@ export function portScripts(
     const report =
         (missing.length ? `TPN-THPS3: set on scripts ours hasn't (not added): ${missing.join(", ")}\n  ` : "") +
         `scripts: ${out.size} brought along (${bytes} bytes), ${dropped} trigger scripts not; ${proxims} proximity ` +
-        `nodes watching (${
-            [...culls]
-                .sort((a, b) => compareStr(a[0], b[0]))
-                .map(([k, v]) => `${k} ${v}`)
-                .join(", ") || "none"
-        }); ` +
+        "nodes watching; " +
         `made ${valueText(made.counts)}; ` +
-        (culled.length ? `proximity nodes that only cull (ShownSide): ${culled.join(", ")}; ` : "") +
         `left out ${leftOutCount} statements: ` +
         worst
             .slice(0, 12)
@@ -3866,6 +3834,8 @@ export function cmdConvert(args: Args): void {
         report.push(`  ${nodeReport}`);
         if (port?.linkGapReport) report.push(`  ${port.linkGapReport}`);
         report.push(...qbReport);
+        // (round NOHIDE: no proximity hiding - core proxim_hide.ts; it replaced CULL2's ShownSide)
+        report.push(`  ${proximHide.noHideFolder(levelDir, name)}`);
         // (z-fighting: the scene's coplanar overlaps resolved, once its qb says what is drawn - zfight_resolve.ts)
         common.resolveZFight(levelDir, name, report);
         // TPN-THPS3: THUGPRO's models (<staging>\models\..., installed into the overlay's models folder) and what of
@@ -4021,6 +3991,11 @@ ${thps3Career.loadCamerasScript(name, usedCameras)}`,
                 fs.writeFileSync(careerPath, scriptPort.appendScripts(read(careerPath), ownScripts, scriptNamesAll));
                 for (const c of streamPack.streamsPlayed(ownScripts.values())) port.streams.add(c); // (round NODROP)
             }
+            // (round NOHIDE: the career's copies of the level's scripts - loaded after them - read as the career has
+            // them, by the same rule as the level's)
+            c.report.push(
+                proximHide.noHideFolder(levelDir, `${name}_career`, { overrides: [path.basename(careerPath)] }),
+            );
             if (port !== null && careerLevel.competition === null) {
                 if (port.careerStartReport) c.report.push(port.careerStartReport);
                 const calls = careerScripts.gotCalls(ownScripts);

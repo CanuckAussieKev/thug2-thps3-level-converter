@@ -429,7 +429,70 @@ test("TP-19: collision edits - an object's collision dropped, faces taken out by
             [1, 2, 0],
         ],
     );
-    assert.deepEqual(counts, { dropped: 1, faces: 1, missing: 1 });
+    assert.deepEqual(counts, { dropped: 1, faces: 1, missing: 1, backs: 0 });
+});
+
+test("TP-19: the back of a two-sided surface stays - its reverse twin stays and no copy of it does (round ONESIDED)", () => {
+    // a curtain: one triangle both ways round; THUGPRO's edit removes its back
+    const sector: thps3.Sector = {
+        checksum: 4,
+        materialBase: 0,
+        positions: [
+            [0, 0, 0],
+            [1, 0, 0],
+            [0, 1, 0],
+            [5, 0, 0],
+            [6, 0, 0],
+            [5, 1, 0],
+        ],
+        uvs: [],
+        uvSets: 0,
+        triangles: [
+            [0, 0, 1, 2],
+            [0, 0, 2, 1],
+            [0, 3, 4, 5],
+            [0, 3, 5, 4],
+        ],
+        binmesh: null,
+        faceFlags: [0, 0, 0, 0],
+    };
+    const materials = [{ ns: null } as unknown as thps3.RwMaterial];
+    const counts = { dropped: 0, faces: 0, missing: 0, backs: 0 };
+    const edits = new Map([
+        [
+            4,
+            {
+                remove: [
+                    // the first curtain's back: kept (its front stays)
+                    [
+                        [0, 0, 0],
+                        [0, 1, 0],
+                        [1, 0, 0],
+                    ],
+                    // both sides of the second: removed (no twin stays)
+                    [
+                        [5, 0, 0],
+                        [6, 0, 0],
+                        [5, 1, 0],
+                    ],
+                    [
+                        [5, 0, 0],
+                        [5, 1, 0],
+                        [6, 0, 0],
+                    ],
+                ],
+            },
+        ],
+    ]);
+    const out = collisionObjects([sector], materials, new Set(), edits, counts);
+    assert.deepEqual(
+        out.objects[0]!.faces.map((f) => f.slice(2)),
+        [
+            [0, 1, 2],
+            [0, 2, 1],
+        ],
+    );
+    assert.deepEqual(counts, { dropped: 0, faces: 2, missing: 0, backs: 1 });
 });
 
 test("THUGPRO's node edits found against THPS3's array (nodeEdits)", () => {

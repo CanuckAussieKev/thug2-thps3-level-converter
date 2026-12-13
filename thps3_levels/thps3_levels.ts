@@ -739,16 +739,36 @@ function sameCorners(sec: thps3.Sector, face: readonly number[], corners: readon
     return [0, 1, 2].some((r) => [0, 1, 2].every((k) => near(at[k]!, corners[(k + r) % 3]!)));
 }
 
+// A sector's faces as a THUG2 collision object (only its vertices and faces are real; flags in THUG2's meaning): what
+// hand_edits.ts's backFacesKept reads.
+function asColObject(sec: thps3.Sector, faces: readonly thug2Col.Face[]): thug2Col.ColObject {
+    return {
+        checksum: sec.checksum,
+        flags: 0,
+        smallFaces: 0,
+        fixedVerts: 0,
+        bbox: [0, 0, 0, 1, 0, 0, 0, 1],
+        verts: sec.positions,
+        intensities: Buffer.alloc(0),
+        faces: faces.map(([f, t, a, b, c]) => [collisionFlags(f), t, a, b, c]),
+        reach: Buffer.alloc(0),
+        bsp: { kind: "leaf", faces: [], low: 3 },
+    };
+}
+
 export function collisionObjects(
     sectors: readonly thps3.Sector[],
     materials: readonly thps3.RwMaterial[],
     skip: ReadonlySet<number>,
     edits: ReadonlyMap<number, CollisionEditCompat> = new Map(),
-    counts: { dropped: number; faces: number; missing: number } = { dropped: 0, faces: 0, missing: 0 },
+    counts: { dropped: number; faces: number; missing: number; backs?: number } = { dropped: 0, faces: 0, missing: 0 },
 ): { objects: geometry.SourceColObject[] } {
     // Each atomic sector one collision object (its name the sector's): every face, its flags and its material's
     // terrain. `edits`: TP-19 (THUGPRO's collision edits, by the sector's checksum) - an object's collision left out,
-    // or some of its faces (`counts` says how many; a face not found is counted as missing).
+    // or some of its faces (`counts` says how many; a face not found is counted as missing). A face TP-19 removes that
+    // is one side of a two-sided surface - its reverse twin stays, no copy of it stays - is kept, in every mode: THPS3's
+    // skater is stopped from both sides there, and THUGPRO's removal of one side is not followed (the rule of TP-38,
+    // thug2-thugpro-compat hand_edits.ts backFacesKept - round ONESIDED; `counts.backs` says how many).
     const out: geometry.SourceColObject[] = [];
     for (const sec of sectors) {
         if (skip.has(sec.checksum) || !sec.triangles.length) continue;
@@ -757,10 +777,11 @@ export function collisionObjects(
             counts.dropped += 1;
             continue;
         }
-        const faces: thug2Col.Face[] = [];
+        const all: thug2Col.Face[] = [];
         const flagList = sec.faceFlags ?? [];
         const count = Math.min(sec.triangles.length, flagList.length); // (zip)
         const removing = [...(edit?.remove ?? [])];
+        const asked = new Set<number>();
         for (let i = 0; i < count; i++) {
             const [material, a, b, c] = sec.triangles[i]!;
             const m = materials[material + sec.materialBase];
@@ -769,12 +790,16 @@ export function collisionObjects(
             const gone = removing.findIndex((corners) => sameCorners(sec, [a, b, c], corners));
             if (gone >= 0) {
                 removing.splice(gone, 1);
-                counts.faces += 1;
-                continue;
+                asked.add(i);
             }
-            faces.push([flagList[i]!, terrain, a, b, c]);
+            all.push([flagList[i]!, terrain, a, b, c]);
         }
         counts.missing += removing.length;
+        // (the backs of two-sided surfaces stay - judged on the faces' flags in THUG2's meaning, as TP-38's)
+        const backs = asked.size ? handEdits.backFacesKept(asColObject(sec, all), asked) : new Set<number>();
+        counts.faces += asked.size - backs.size;
+        counts.backs = (counts.backs ?? 0) + backs.size;
+        const faces = all.filter((_, i) => !asked.has(i) || backs.has(i));
         const colors = sec.colors?.length ? sec.colors : sec.positions.map(() => [255, 255, 255, 255]);
         const lo = [0, 1, 2].map((k) => minOf(sec.positions.map((v) => v[k]!)));
         const hi = [0, 1, 2].map((k) => maxOf(sec.positions.map((v) => v[k]!)));
@@ -860,7 +885,7 @@ export function convertWorld(
         materials.filter((m) => used.has(m.checksum)),
     );
     let col: thug2Col.ColFile | null = null;
-    const counts = { dropped: 0, faces: 0, missing: 0 };
+    const counts = { dropped: 0, faces: 0, missing: 0, backs: 0 };
     if (withCol) {
         const source = collisionObjects(world.sectors, world.materials, skip, options.colEdits, counts);
         if (options.solid?.size) {
@@ -896,7 +921,10 @@ export function convertWorld(
     if (options.colEdits?.size) {
         const missing = counts.missing ? `, ${counts.missing} faces not found` : "";
         report.push(
-            `  TP-19 THUGPRO's collision edits: ${counts.dropped} objects without collision, ${counts.faces} faces left out${missing}`,
+            `  TP-19 THUGPRO's collision edits: ${counts.dropped} objects without collision, ${counts.faces} faces left out${missing}` +
+                (counts.backs
+                    ? `; ${counts.backs} faces kept: the backs of two-sided faces (THUGPRO's removal is not followed)`
+                    : ""),
         );
     }
 }

@@ -97,7 +97,8 @@ start of offline free skate (start_state.ts: node flags, then the start scripts 
   decision, 2026-10-20: everything THUGPRO changed, under the flag): TP-13 nodes it moved (peds, waypoints, particles,
   objects), TP-14 flags (CreatedAtStart, AbsentInNetGames, NetEnabled, TrickObject), TP-15 terrains, TP-16 nodes it
   took out (left out as hidden), TP-17 renames, TP-18 the rails it added (from node data; a cluster we don't have is
-  left out), TP-19 collision edits (duplicate faces it took out, three decals without collision) - applied to THPS3's
+  left out), TP-19 collision edits (duplicate faces it took out, three decals without collision; a face it took out
+  that is one side of a two-sided surface is kept, as TP-38's rule - the skater is stopped from both sides) - applied to THPS3's
   node array before conversion and to the collision; `thugpro_inventory.ts` lists all THUGPRO's edits and `--applied`
   checks these in our output. The data is read from
   THUGPRO's install by `thugpro_compare.ts --extract-thugpro thug2-thugpro-compat/thugpro/thps3_levels.json`.
@@ -114,6 +115,10 @@ start of offline free skate (start_state.ts: node flags, then the start scripts 
   messages and colour and a restart (thug2-level-converter-core/level_port/nodes.ts).
   THPS3's `prefix="X"` finds every node whose name starts with X; the texts THUG2's prefix rule misses are the level's
   `<level>_NodeArray_string_prefixes` (thps3_prefixes.ts) - LA's earthquake checker, for one.
+  Waypoints keep THPS3's SpawnObjScript (core path_spawns.ts), except on the paths THUG2's ped AI or THUG2-driven cars
+  walk. The career's goal peds are the peds a goal's scripts reach or start (Create, SendFlag, SendException).
+- Sounds: every sound a THPS3 script loads is THPS3's own file (thps3_sounds.ts): the LoadSound path becomes
+  `thps3\<path>` and the wav is written as a THUG2 .snd (4-bit IMA ADPCM) into `sounds\thps3\`.
 - Objects not there at the start: an EnvironmentObject without CreatedAtStart is kept only when the level's start
   scripts create it (Create name= / prefix=, followed from Load_<lvl>, its once_on_startup, the Player1 restart's
   trigger script and the goal parameters' Goal_Start_Script - Airport's areas are made that way); the others (a

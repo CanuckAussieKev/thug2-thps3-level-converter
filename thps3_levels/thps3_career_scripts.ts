@@ -52,8 +52,30 @@ export const GOT_SCRIPTS: ReadonlyMap<string, FlagGoal> = new Map([
 export const START_GAP_TRICK = "thps3_career_start_gap_trick";
 const GAP_TRICK = "thps3_career_gap_trick";
 
+// (round COMPS) THPS3's game flow commands its competition sequences end with, as career scripts: THUG2 has no game
+// flow to pause, so `Unpause_Game_Flow` (gameflow.qb unpause_game_flow - UnpauseGameFlow) fires the event the career's
+// step waits on (thps3_career.ts compStepsNs, UNPAUSE_FLOW_EVENT); WaitForControllerPressedX (THPS3.exe: the run's
+// "Press X to Continue") waits for X let go and pressed again - THUG2's ControllerPressed, the front end's held test.
+export const UNPAUSE_FLOW = "Unpause_Game_Flow";
+export const WAIT_FOR_X = "WaitForControllerPressedX";
+// (round COMPS) THPS3's skater has one camera animation: PlaySkaterCamAnim (THPS3.exe 0x0041CBC0 -> 0x004BA6D0) puts the
+// named one in its place, whatever played - held or not -, and SkaterCamAnimFinished (0x0041CDC0 -> 0x004BA7F0) asks
+// whether that one has finished, reading no name. THUG2's keeps a list: a new animation goes in beside a held one, and
+// a finished test without a name is true only once the list is empty, with a name only for that one. So the career's
+// PlaySkaterCamAnim is thps3_play_skater_cam_anim - every animation dropped (KillSkaterCamAnim all), then THUG2's
+// PlaySkaterCamAnim with the statement's parameters - and SkaterCamAnimFinished is asked without its name: the one
+// animation there is. (The competition's end sequences ask for a camera their parameters don't name - Rio's
+// <CameraCompRules_Crowd> - after the held judges' camera: with THUG2's list they waited for ever.)
+export const PLAY_CAM = "thps3_play_skater_cam_anim";
+
 // The career's names the translator takes as the level's own (scriptPort TranslatorOptions.provided).
-export const CAREER_PROVIDED: readonly number[] = [...GOT_SCRIPTS.keys(), START_GAP_TRICK].map(c);
+export const CAREER_PROVIDED: readonly number[] = [
+    ...GOT_SCRIPTS.keys(),
+    START_GAP_TRICK,
+    UNPAUSE_FLOW,
+    WAIT_FOR_X,
+    PLAY_CAM,
+].map(c);
 
 // THPS3 script file bytes with the career's decided conditions written in (same length: the command's checksum
 // replaced by script_port's ALWAYS / NEVER marker, as TP-41's editScripts does). `levelNum`: the career level the copy
@@ -115,15 +137,22 @@ export function namesCareerLevel(data: Buffer): boolean {
 // drawn over each other). A message rewritten to null is left out (the translator drops a statement its rewrite
 // refuses).
 export const MESSAGE_COMMANDS = ["LaunchPanelMessage", "LaunchLocalMessage"] as const;
+// (round COMPS) THPS3's message text in THUG2's writing: its button glyph - THPS3's font draws the X button as "¬"
+// (0xAC - its "Press ¬ to Continue" before WaitForControllerPressedX, comp_scripts.qb / cheats.qb; helper.qb lists the
+// font's twelve button glyphs 0xA1-0xAC, ¬ the last), THUG2's text writes "\m0" (its own "Press \m0 to continue"),
+// the only one in THPS3's messages - and its line break: "|" ("Average Of Top 2 Runs Is | Your Final Score",
+// "Congratulations! | You Won The GOLD Medal!"), THUG2's "\n" (its texts' "...\nSony Computer Entertainment Inc.").
+export function messageText(text: Buffer): Buffer {
+    if (!text.includes(0xac) && !text.includes(0x7c)) return text;
+    return Buffer.from(text.toString("latin1").replaceAll("\xac", "\\m0").replaceAll("|", "\\n"), "latin1");
+}
 export const DEFAULT_STYLE = "message_prop_default";
 export const CREATE_PANEL_MESSAGE = "create_panel_message";
+export const KILL_PANEL_MESSAGE = "kill_panel_message_if_it_exists";
 export function messageRewrite(styles: MessageStyles): (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null {
     return (toks) => {
         const i = toks[0]!.i;
         const text = toks.find((t, k) => k > 0 && (t.t === 0x1b || t.t === 0x1c) && toks[k - 1]?.t !== 0x07);
-        // (a text with no letter or digit is THPS3's font's icon - "@", the axe pick-up's panel_message_PickUp and
-        // PickUpVoided: an icon shown and taken away, not a message - left out)
-        if (text === undefined || !/[A-Za-z0-9]/.test(text.p.toString("latin1"))) return null;
         let id: scriptPort.Tok | null = null;
         let style: number | null = null;
         for (let k = 1; k < toks.length; k++) {
@@ -136,9 +165,23 @@ export function messageRewrite(styles: MessageStyles): (toks: scriptPort.Tok[]) 
             } else if (style === null) style = t.name(); // (LaunchLocalMessage's bare style name)
         }
         const eq = (): scriptPort.Tok => new scriptPort.Tok(0x07, Buffer.alloc(0), i);
+        // (round COMPS) a blank text with an id is THPS3's way to take that id's message away - a message replaces the
+        // one with its id, so the competition's "Press X to Continue" (BottomInfo, held until taken away) goes once X
+        // is pressed: `LaunchLocalMessage id = BottomInfo " "` (comp_scripts.qb). THUG2's
+        // kill_panel_message_if_it_exists id=<id> (it stayed on screen through every heat)
+        if (text !== undefined && id !== null && text.p.toString("latin1").replace(/\0+$/, "").trim() === "")
+            return [
+                scriptPort.nameTok(c(KILL_PANEL_MESSAGE), i),
+                scriptPort.nameTok(c("id"), i),
+                eq(),
+                scriptPort.nameTok(id.name()!, i),
+            ];
+        // (a text with no letter or digit is THPS3's font's icon - "@", the axe pick-up's panel_message_PickUp and
+        // PickUpVoided: an icon shown and taken away, not a message - left out)
+        if (text === undefined || !/[A-Za-z0-9]/.test(text.p.toString("latin1"))) return null;
         const out = [scriptPort.nameTok(c(CREATE_PANEL_MESSAGE), i)];
         if (id !== null) out.push(scriptPort.nameTok(c("id"), i), eq(), scriptPort.nameTok(id.name()!, i));
-        out.push(scriptPort.nameTok(c("text"), i), eq(), new scriptPort.Tok(text.t, text.p, i));
+        out.push(scriptPort.nameTok(c("text"), i), eq(), new scriptPort.Tok(text.t, messageText(text.p), i));
         // (no style named: THPS3's default, message_prop_default - LaunchPanelMessage's, THPS3.exe 0x0045B790, and
         // skutils.qb's LaunchLocalMessage's)
         const ported = styles.use(style ?? c(DEFAULT_STYLE));
@@ -354,6 +397,12 @@ export function freeSkateRewrites(
     return out;
 }
 
+// PLAY_CAM's script (NeverScript). Free skate's cut scenes rewrite PlaySkaterCamAnim to it as the career's do
+// (freeSkateRewrites -> cameraRewrites), so the level .qb has it too; the career .qb's copy, loaded after, is the same.
+export function playCamNs(): string {
+    return [`script ${PLAY_CAM} {`, "    KillSkaterCamAnim all", "    PlaySkaterCamAnim <...>", "}"].join("\n");
+}
+
 // The career .qb's own scripts (NeverScript): the Got_ scripts of the goals the level has, and the gap trick watch.
 export function careerScriptsNs(level: string, flags: readonly FlagGoal[]): string {
     const lines: string[] = [];
@@ -362,6 +411,24 @@ export function careerScriptsNs(level: string, flags: readonly FlagGoal[]): stri
         lines.push(`script ${script} {`, `    GoalManager_SetGoalFlag name=${level}_classic_goal_${kind} got_1 1`, "}");
     }
     lines.push(
+        playCamNs(),
+        `script ${UNPAUSE_FLOW} {`,
+        "    FireEvent type=thps3_game_flow_unpaused",
+        "}",
+        `script ${WAIT_FOR_X} {`,
+        "    while {",
+        "        if ! ControllerPressed X {",
+        "            break",
+        "        }",
+        "        wait 1 gameframe",
+        "    } repeat",
+        "    while {",
+        "        if ControllerPressed X {",
+        "            break",
+        "        }",
+        "        wait 1 gameframe",
+        "    } repeat",
+        "}",
         // (run by the skater, as THPS3's StartGapTrick: the watch spawned on it)
         `script ${START_GAP_TRICK} {`,
         `    Obj_SpawnScript ${GAP_TRICK} params={tricktexts=<tricktexts> gapscript=<gapscript>}`,
@@ -664,6 +731,54 @@ export const CAREER_KEPT: readonly string[] = [
     ...MESSAGE_COMMANDS,
 ];
 
+// (round COMPS) The commands a competition level's career copy keeps besides (core's script_port leaves them out of
+// level scripts - LEFT_OUT): THPS3's competition sequences (comp_scripts.qb) hold the skater for the rules' cameras and
+// at the start of a heat (MakeSkaterGoto its wait script, DisablePlayerInput) and start the heat's wait on it
+// (SpawnSkaterScript Comp_Wait_RunStart) - as THPS4's career keeps them for its goals (thps4_career.ts KEPT_IN). THUG2
+// has each. The skater's state is THUG2's again after each step: the flow resets it (ResetSkaters), as THPS3's
+// GameFlow_StartRun does after the heat's wait.
+// (and their file: THPS3's competition sequences - comp_scripts.qb - are brought into a competition level's career copy)
+export const COMP_SOURCES: readonly string[] = ["comp_scripts.qb"];
+export const COMP_KEPT: readonly string[] = [
+    "MakeSkaterGoto",
+    "SpawnSkaterScript",
+    "DisablePlayerInput",
+    "EnablePlayerInput",
+];
+
+// The scripts `roots` reach, with those they hand to the skater (`MakeSkaterGoto <script>`, `SpawnSkaterScript
+// <script>` - THPS3's Comp_Wait_RunStart_Setup's wait, CompEndRun's SkaterJudgedAnims_Idle...): every script named
+// in the bodies of the scripts reached (`bodies`: THPS3's scripts by name), followed to the end. The roots first, the
+// rest in the order reached.
+const HAND_OFFS = new Set(["MakeSkaterGoto", "SpawnSkaterScript"].map(c));
+export function skaterHandOffs(
+    roots: readonly number[],
+    bodies: ReadonlyMap<number, readonly scriptPort.Tok[]>,
+): number[] {
+    const out = [...new Set(roots)];
+    const seen = new Set(out);
+    const handed = new Set<number>();
+    for (let i = 0; i < out.length; i++) {
+        const body = bodies.get(out[i]!) ?? [];
+        for (let k = 0; k < body.length; k++) {
+            const tok = body[k]!;
+            if (tok.t !== 0x16) continue;
+            const name = tok.name()!;
+            if (HAND_OFFS.has(name)) {
+                const target = body[k + 1];
+                if (target?.t === 0x16 && body[k + 2]?.t !== 0x07) handed.add(target.name()!);
+                continue;
+            }
+            if (bodies.has(name) && !seen.has(name)) {
+                seen.add(name);
+                out.push(name);
+            }
+        }
+    }
+    // (only the roots and what is handed to the skater are returned: the translator brings the rest itself)
+    return [...new Set([...roots, ...out.filter((n) => handed.has(n))])];
+}
+
 // `Name = "<camera>"` (THPS3's string) -> `Name = <camera>` (THUG2's PlaySkaterCamAnim and the others read a checksum);
 // the names go into `cameras` (the ones the level's .bsp has are written and loaded - cmdConvert).
 export function cameraRewrites(cameras: Set<string>): Map<number, (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null> {
@@ -682,7 +797,18 @@ export function cameraRewrites(cameras: Set<string>): Map<number, (toks: scriptP
             }
             return t;
         });
-    return new Map(CAMERA_COMMANDS.map((m) => [c(m), rewrite]));
+    const out = new Map(CAMERA_COMMANDS.map((m) => [c(m), rewrite]));
+    // (round COMPS: THPS3's one camera animation - PLAY_CAM)
+    out.set(c("PlaySkaterCamAnim"), (toks) => {
+        const rewritten = rewrite(toks);
+        return [scriptPort.nameTok(c(PLAY_CAM), rewritten[0]!.i), ...rewritten.slice(1)];
+    });
+    out.set(c("SkaterCamAnimFinished"), (toks) => {
+        const rewritten = rewrite(toks);
+        const at = rewritten.findIndex((t, k) => t.name() === c("Name") && rewritten[k + 1]?.t === 0x07);
+        return at < 0 ? rewritten : [...rewritten.slice(0, at), ...rewritten.slice(at + 3)];
+    });
+    return out;
 }
 
 // The animation commands a career ped's own script keeps (core's script_port leaves them out of every level script -

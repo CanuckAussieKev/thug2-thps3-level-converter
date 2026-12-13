@@ -98,6 +98,136 @@ export interface Competition {
     bail: number;
     restartNode: string | null; // CompWaypointStart
     competitors: string[]; // the other skaters: THPS3's pros' display names (readCompetitors)
+    steps: CompStep[]; // (round COMPS) THPS3's competition sequences this level's game flow runs (readCompSteps)
+}
+
+// (round COMPS) THPS3's competition, step by step: its game flow (gameflow.qb StandardGameFlow / GameFlow_StartRun,
+// judges.qb, goal_scripts.qb StartRunScript -> comp_scripts.qb CompIntroSequence) calls, in each competition level's
+// `if CareerLevelIs LevelNum_<x>` branch, one of comp_scripts.qb's sequences with the level's <x>CompParams (and
+// <x>ScoreParams): the rules' cameras at the level's start (CompIntroSequence2), the skater at the start waiting for X
+// before each heat (Comp_Wait_RunStart_Setup - the flow paused until the sequence's Unpause_Game_Flow), the judges'
+// fly-by while the judges' scores show (CompEndRun), the skater judged while the standings show (CompEndRun_Leaders,
+// then CompEndRun_LeadersDone) and the final results by place (placing_screen: CompEndSequence_1st / _2nd / _3rd /
+// _Lose). Those sequences play the level's own cameras (the CompParams' Camera* strings) and run the level's scripts the
+// CompParams name (Comp_CamJudged_Script...). The table records which script of the flow calls which sequence (the
+// THPS3 data the step is read from); the step names are the ported career's (the goal's comp_steps - the content
+// pipeline's goal_competition overlay runs each at THUG2's matching point).
+export interface CompStep {
+    step: string; // the ported career's name of the step (COMP_FLOW)
+    script: string; // the comp_scripts.qb sequence
+    params: Map<number, qb.QbValue>; // its parameters: DefaultCompParams under the call's structures
+    waitsFlow: boolean; // the calling flow pauses after it (pause_game_flow) until the sequence unpauses it
+}
+export const COMP_FLOW: readonly { step: string; caller: string; script: string }[] = [
+    { step: "intro", caller: "CompIntroSequence", script: "CompIntroSequence2" },
+    { step: "heat_start", caller: "GameFlow_StartRun", script: "Comp_Wait_RunStart_Setup" },
+    { step: "judged", caller: "new_judge_screen_gameflow_task", script: "CompEndRun" },
+    { step: "leaders", caller: "leader_screen_gameflow", script: "CompEndRun_Leaders" },
+    { step: "leaders_done", caller: "leader_screen_gameflow_task", script: "CompEndRun_LeadersDone" },
+    { step: "end_1", caller: "placing_screen", script: "CompEndSequence_1st" },
+    { step: "end_2", caller: "placing_screen", script: "CompEndSequence_2nd" },
+    { step: "end_3", caller: "placing_screen", script: "CompEndSequence_3rd" },
+    { step: "end_lose", caller: "placing_screen", script: "CompEndSequence_Lose" },
+];
+// THPS3's game flow pause (gameflow.qb pause_game_flow / unpause_game_flow): the flow waits until a sequence it started
+// unpauses it.
+const PAUSE_FLOW = "pause_game_flow";
+
+// The steps of the competition level `levelNum` whose parameters are `params` (<x>CompParams): each COMP_FLOW call the
+// caller makes in its `if CareerLevelIs <levelNum>` branch (at any depth) with `params` among its structures.
+export function readCompSteps(g: Globals, levelNum: string, params: string): CompStep[] {
+    const out: CompStep[] = [];
+    for (const flow of COMP_FLOW) {
+        const statements = g.maybeScript(flow.caller);
+        if (statements === null) continue;
+        let level: string | null = null;
+        let depth = 0;
+        let levelDepth = 0;
+        let found: CompStep | null = null;
+        for (const ws of statements) {
+            const first = ws[0];
+            if (first?.k === "op" && first.v === "if") {
+                depth++;
+                if (isName(ws[1], "CareerLevelIs") && ws[2]?.k === "name") {
+                    level = g.name(ws[2].v);
+                    levelDepth = depth;
+                }
+                continue;
+            }
+            if (first?.k === "op" && first.v === "endif") {
+                if (depth === levelDepth) level = null;
+                depth--;
+                continue;
+            }
+            if (found !== null && isName(first, PAUSE_FLOW)) found.waitsFlow = true;
+            if (level !== levelNum || !isName(first, flow.script)) continue;
+            const structs = ws.slice(1).flatMap((w) => (w.k === "name" ? [g.name(w.v)] : []));
+            if (!structs.includes(params)) continue;
+            found = {
+                step: flow.step,
+                script: flow.script,
+                params: merged(g, ["DefaultCompParams", ...structs]),
+                waitsFlow: false,
+            };
+            out.push(found);
+        }
+    }
+    return out;
+}
+
+// The names of the scripts a step's parameters name (Comp_CamJudged_Script, CompSkaterWaitStart...), NullScript left
+// out: the level scripts the sequences run (`<Comp_CamJudged_Script>`, `MakeSkaterGoto <CompSkaterWaitStart>`).
+export function compStepScripts(steps: readonly CompStep[], isScript: (v: number) => boolean): number[] {
+    const out = new Set<number>();
+    for (const s of steps)
+        for (const v of s.params.values())
+            if (v instanceof qb.Name && v.value !== qb.checksum("NullScript") && isScript(v.value)) out.add(v.value);
+    return [...out];
+}
+
+// The career's script of a step: `<level>_comp_<step>`.
+export function compStepScriptName(thug2Level: string, step: string): string {
+    return `${thug2Level}_comp_${step}`;
+}
+
+// The career's scripts that run the steps (NeverScript): each calls the sequence with its parameters - a string naming
+// one of the level's cameras (`cameras`: their THPS3 names in lower case) as that camera's name, THUG2's
+// PlaySkaterCamAnim reading a checksum - and, for a step the flow waits on, waits for the sequence's Unpause_Game_Flow
+// (UNPAUSE_FLOW_EVENT).
+export const UNPAUSE_FLOW_EVENT = "thps3_game_flow_unpaused";
+export function compStepsNs(
+    level: CareerLevel,
+    thug2Level: string,
+    names: ReadonlyMap<number, string>,
+    cameras: ReadonlySet<string>,
+): string {
+    const c = level.competition;
+    if (c === null) return "";
+    const lines: string[] = [];
+    for (const s of c.steps) {
+        const entries: qb.Entry[] = [];
+        for (const [k, v] of s.params) {
+            const value = typeof v === "string" && cameras.has(v.toLowerCase()) ? new qb.Name(qb.checksum(v)) : v;
+            entries.push([new qb.Name(k), value]);
+        }
+        const own = new Map(names);
+        for (const v of s.params.values())
+            if (typeof v === "string" && cameras.has(v.toLowerCase())) own.set(qb.checksum(v), v);
+        lines.push(`script ${compStepScriptName(thug2Level, s.step)} {`);
+        lines.push(`    ${s.script} ${qb.toNs(new qb.Struct(entries), own, 1)}`);
+        if (s.waitsFlow) lines.push(`    WaitForEvent type=${UNPAUSE_FLOW_EVENT}`);
+        lines.push("}");
+    }
+    return `${lines.join("\n")}\n`;
+}
+
+// The camera names a level's competition steps give (the CompParams' strings) - those the level's .bsp has are its
+// cameras (compStepsNs).
+export function compStepStrings(level: CareerLevel): string[] {
+    const out = new Set<string>();
+    for (const s of level.competition?.steps ?? [])
+        for (const v of s.params.values()) if (typeof v === "string") out.add(v);
+    return [...out];
 }
 
 export interface CareerLevel {
@@ -288,6 +418,7 @@ export function readCareer(qbs: readonly qb.QbFile[]): Career {
                     bail: get("Bail"),
                     restartNode: restart instanceof qb.Name ? g.name(restart.value) : null,
                     competitors,
+                    steps: readCompSteps(g, levelNum, structs[0] ?? ""),
                 };
             }
         }
@@ -575,6 +706,12 @@ export function goalsScript(
             `            bronze_score=${c.bronzeScore} silver_score=${c.silverScore} gold_score=${c.goldScore}`,
             `            bail=${nsNumber(c.bail)}${scripts("Competition")}`,
             ...(c.restartNode !== null ? [`            restart_node=${c.restartNode}`] : []),
+            // (round COMPS: THPS3's competition sequences, run by the goal_competition overlay at THUG2's points)
+            ...(c.steps.length
+                ? [
+                      `            comp_steps={${c.steps.map((s) => `${s.step}=${compStepScriptName(name.replace(/_career_goals$/, ""), s.step)}`).join(" ")}}`,
+                  ]
+                : []),
             `        }`,
             `    }`,
         );
@@ -971,6 +1108,14 @@ export function careerLevelQb(
         const camera = cameraName === null ? undefined : cameras.get(cameraName.toLowerCase());
         return camera === undefined ? [] : [camera.name];
     });
+    // (round COMPS: the competition's sequences and the cameras their parameters name)
+    const compCameras = compStepStrings(level).flatMap((s) => {
+        const camera = cameras.get(s.toLowerCase());
+        return camera === undefined ? [] : [camera.name];
+    });
+    usedCameras.push(...compCameras);
+    if (level.competition !== null)
+        lines.push(compStepsNs(level, thug2Level, names, new Set(compCameras.map((n) => n.toLowerCase()))));
     if (made.length || extraNodes.length) {
         lines.push(`${thug2Level}_career_nodes = [`);
         for (const s of made) lines.push(`    ${qb.toNs(s, own, 1)}`);

@@ -1149,6 +1149,9 @@ export class Port {
     careerLevel: scriptPort.Source | null = null;
     careerGoals = new Set<string>();
     careerGoalScripts: number[] = []; // (the scripts its goal parameters run around the goals' cameras - thps3Career.goalScriptNames)
+    // (round COMPS: a competition level's sequences - thps3Career.COMP_FLOW - and the level scripts their parameters name,
+    // run by the skater: the career's comp steps spawn them on it)
+    careerCompRoots: number[] = [];
     careerScripts = new Map<number, Buffer>();
     careerGlobals = "";
     careerReport = "";
@@ -1890,6 +1893,7 @@ export function portScripts(
         ...kills.keys(),
         ...["LoadTerrain", PED_WALK, PED_STAND, ANIMAL_BIRD, ANIMAL_SHARK, CAR, CAR_BUS, CREATE_ONCE].map(qb.checksum),
         ...extra.provided, // (TPN-THPS3: THUGPRO's new scripts, added to the file after)
+        qb.checksum(careerScripts.PLAY_CAM), // (free skate's PlaySkaterCamAnim - careerScripts.playCamNs, in the level text)
     ]);
     const createOnce = createOnceRewrite(objectNodeNames(converted, names));
     // (round LEFTOUT34B: free skate's messages in THPS3's styles and its cut scenes' cameras, as the career's)
@@ -1999,7 +2003,10 @@ export function portScripts(
                 port.careerLevelSources ?? [...port.careerSources, careerLevel],
                 port.thug2,
                 // (a goal ped's own scripts - round THPS3GOALS: THPS3's people's behaviours they call, PED_SOURCES)
-                (label) => allowed.has(label) || (ped !== null && careerScripts.PED_SOURCES.includes(label)),
+                (label) =>
+                    allowed.has(label) ||
+                    (ped !== null && careerScripts.PED_SOURCES.includes(label)) ||
+                    (port.careerCompRoots.length > 0 && careerScripts.COMP_SOURCES.includes(label)),
                 nodeNames,
                 allNames,
                 names,
@@ -2028,6 +2035,7 @@ export function portScripts(
                     keptIn: [
                         ...SAME_AS_THUG2,
                         ...careerScripts.CAREER_KEPT,
+                        ...(port.careerCompRoots.length ? careerScripts.COMP_KEPT : []),
                         ...(ped !== null ? careerScripts.PED_ANIM_COMMANDS : []),
                     ],
                     // (the drop audit's part: the career peds' first run is replaced by their second)
@@ -2037,10 +2045,21 @@ export function portScripts(
             );
             return running.tr;
         };
+        // (round COMPS: the scripts a competition's sequences hand to the skater - careerScripts.skaterHandOffs - are
+        // the skater's roots too: COMP_KEPT keeps those statements, and nothing else would bring their scripts)
+        if (port.careerCompRoots.length) {
+            const bodies = new Map<number, scriptPort.Tok[]>();
+            for (const src of port.careerSources)
+                for (const [k, v] of src.scripts) if (!bodies.has(k)) bodies.set(k, v);
+            port.careerCompRoots = careerScripts.skaterHandOffs(port.careerCompRoots, bodies);
+        }
         const careerTr = translator(careerNames);
         // (and the scripts THPS3's GameStart / EndGame run around the goals' cameras - thps3Career.goalScriptNames: the
         // goals script names them, the classic intro runs them)
-        const goalScriptRoots: [number, scriptPort.Context][] = port.careerGoalScripts.map((s) => [s, scriptPort.NONE]);
+        const goalScriptRoots: [number, scriptPort.Context][] = [
+            ...port.careerGoalScripts.map((s): [number, scriptPort.Context] => [s, scriptPort.NONE]),
+            ...port.careerCompRoots.map((s): [number, scriptPort.Context] => [s, scriptPort.SKATER]),
+        ];
         const careerOut = careerTr.run([...roots, ...goalScriptRoots.filter(([s]) => careerTr.canBring(s))]);
         const lostGoalScripts = goalScriptRoots.filter(([s]) => !careerTr.canBring(s)).length;
         if (lostGoalScripts) throw new FormatError(`${base}: ${lostGoalScripts} goal parameter script(s) not found`);
@@ -3756,7 +3775,8 @@ export function cmdConvert(args: Args): void {
             port.careerQ = null;
             port.careerGoals = new Set();
             port.careerGoalScripts = [];
-            if (careerOf !== undefined && careerOf.competition === null) {
+            port.careerCompRoots = [];
+            if (careerOf !== undefined) {
                 // (CareerLevelIs decided for this level - careerScripts.careerEdit)
                 const remade = new Map(
                     port.careerLevelFiles.map((p) => [
@@ -3774,6 +3794,14 @@ export function cmdConvert(args: Args): void {
                 ); // (not TP-41's: as careerSources)
                 port.careerQ = new qb.QbFile(careerScripts.careerEdit(read(qbFile), careerOf.levelNum), qbFile);
                 port.careerGoalScripts = thps3Career.goalScriptNames(careerOf).map((n) => qb.checksum(n));
+                const steps = careerOf.competition?.steps ?? [];
+                const isScript = (v: number): boolean => port.careerSources.some((src) => src.scripts.has(v));
+                port.careerCompRoots = [
+                    ...new Set([
+                        ...steps.map((st) => qb.checksum(st.script)),
+                        ...thps3Career.compStepScripts(steps, isScript),
+                    ]),
+                ];
                 port.careerGoals = new Set(
                     thps3Career.goalIds(careerOf, name, {
                         skate: [],
@@ -3844,12 +3872,13 @@ export function cmdConvert(args: Args): void {
         let text = nodeText;
         // (round LEFTOUT34: the particle objects' textures, from the level's own folder - written below with the tdx)
         if (port !== null) text += thps3Particles.loadParticleTexturesNs(name, port.particleTextures.keys());
+        // (the one camera animation free skate's cut scenes play - careerScripts.PLAY_CAM, as the career's)
+        if (port !== null) text += `\n${careerScripts.playCamNs()}\n`;
         // (round LEFTOUT34B: the cameras free skate's scripts play - written beside the level, loaded by the level's
         // LoadCameras; the career's LoadCameras, which replaces it, loads them too)
-        const levelCameras =
-            port?.levelCameras.size
-                ? levelCameraFiles(port.levelCameras, read(files.get("bsp")!), files.get("bsp")!)
-                : [];
+        const levelCameras = port?.levelCameras.size
+            ? levelCameraFiles(port.levelCameras, read(files.get("bsp")!), files.get("bsp")!)
+            : [];
         for (const cam of levelCameras)
             fs.writeFileSync(
                 path.join(levelDir, `${cam.name}.ska.xbx`),
@@ -4111,7 +4140,7 @@ export function cmdConvert(args: Args): void {
             const flags = port !== null ? thps3Career.flagGoalsOf(careerLevel) : [];
             // (the cameras THPS3 plays while it lists the goals at the run's start - in the level's .bsp; the classic
             // intro plays them as the goals' view_goals_cameras - round C3RUN)
-            const bspCameras = careerLevel.competition === null ? thps3Cameras.readCameras(read(bspFile), bspFile) : [];
+            const bspCameras = thps3Cameras.readCameras(read(bspFile), bspFile);
             const cameras = new Map<string, thps3Career.CareerCamera & { camera: thps3Cameras.LevelCamera }>();
             for (const kind of Object.keys(thps3Career.GOAL_CAMERA) as thps3Career.GoalCameraKind[]) {
                 const cameraName = thps3Career.goalCameraName(careerLevel, kind);
@@ -4125,6 +4154,16 @@ export function cmdConvert(args: Args): void {
                         camera,
                     });
             }
+            // (round COMPS: the cameras the competition's sequences play - their parameters' strings the .bsp has)
+            for (const cameraName of thps3Career.compStepStrings(careerLevel)) {
+                const camera = bspCameras.find((cam) => cam.checksum === qb.checksum(cameraName));
+                if (camera?.frames.length && !cameras.has(cameraName.toLowerCase()))
+                    cameras.set(cameraName.toLowerCase(), {
+                        name: cameraName,
+                        frames: Math.round(camera.frames.at(-1)!.time * 60),
+                        camera,
+                    });
+            }
             const c = thps3Career.careerLevelQb(
                 careerLevel,
                 name,
@@ -4132,24 +4171,20 @@ export function cmdConvert(args: Args): void {
                 qbNames,
                 pickupRule,
                 flags,
-                port !== null && careerLevel.competition === null
+                port !== null
                     ? careerScripts.careerScriptsNs(name, flags) +
                           port.careerStylesNs +
                           port.careerGlobals +
                           port.careerPedAnims
                     : "",
-                port === null
-                    ? []
-                    : careerLevel.competition === null
-                      ? [...port.careerPedNodes, ...port.careerStartNodes]
-                      : [],
+                port === null ? [] : [...port.careerPedNodes, ...port.careerStartNodes],
                 cameras,
             );
             // (the cameras its goals name: written beside the level, loaded by the career's LoadCameras - THUG2's
             // load_level runs it after the level's .qb files, outside network games; only the career .qb has it.
             // And those the career copy's cut scenes play - careerScripts.cameraRewrites, round SUBHOUSES)
             const usedCameras = [...new Set(c.usedCameras)].map((n) => cameras.get(n.toLowerCase())!);
-            if (port !== null && careerLevel.competition === null) {
+            if (port !== null) {
                 for (const name of [...new Set([...port.careerCameras, ...port.levelCameras])].sort(compareStr)) {
                     const camera = bspCameras.find((cam) => cam.checksum === qb.checksum(name));
                     if (!camera?.frames.length || usedCameras.some((u) => u.name.toLowerCase() === name.toLowerCase()))
@@ -4182,6 +4217,8 @@ ${thps3Career.loadCamerasScript(name, usedCameras)}`,
                     "GoalManager_HasWonGoal",
                     careerScripts.START_GAP_TRICK,
                     careerScripts.CREATE_PANEL_MESSAGE,
+                    careerScripts.KILL_PANEL_MESSAGE,
+                    careerScripts.PLAY_CAM,
                     CREATE_ONCE,
                 ])
                     scriptNamesAll.set(qb.checksum(t), t);
@@ -4193,7 +4230,7 @@ ${thps3Career.loadCamerasScript(name, usedCameras)}`,
             c.report.push(
                 proximHide.noHideFolder(levelDir, `${name}_career`, { overrides: [path.basename(careerPath)] }),
             );
-            if (port !== null && careerLevel.competition === null) {
+            if (port !== null) {
                 if (port.careerStartReport) c.report.push(port.careerStartReport);
                 const calls = careerScripts.gotCalls(ownScripts);
                 if (port.careerPedReport) c.report.push(port.careerPedReport);

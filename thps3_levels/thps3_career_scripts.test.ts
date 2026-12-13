@@ -402,3 +402,88 @@ test("CareerLevelIs is decided for the level the career copy is for", () => {
     assert.ok(cs.careerEdit(data).equals(data));
     assert.ok(cs.namesCareerLevel(data));
 });
+
+test("THPS3's X button glyph (¬) and line break (|) in a message become THUG2's \\m0 and \\n (round COMPS)", () => {
+    assert.equal(
+        cs.messageText(Buffer.from("Congratulations! | You Won The GOLD Medal!\0", "latin1")).toString("latin1"),
+        "Congratulations! \\n You Won The GOLD Medal!\0",
+    );
+    assert.equal(
+        cs.messageText(Buffer.from("Press \xac to Continue\0", "latin1")).toString("latin1"),
+        "Press \\m0 to Continue\0",
+    );
+    const plain = Buffer.from("Final Run\0", "latin1");
+    assert.equal(cs.messageText(plain), plain);
+});
+
+test("the scripts a competition's sequences hand to the skater are roots too (round COMPS)", () => {
+    // CompEndRun -> MakeSkaterGoto SkaterJudgedAnims_Idle; Comp_Wait_RunStart_Setup -> SpawnSkaterScript
+    // Comp_Wait_RunStart, which goes to <CompSkaterWaitStart> (a parameter: not a name); FreezeSkaterTemp only called
+    const bodies = new Map<number, scriptPort.Tok[]>([
+        [qb.checksum("CompEndRun"), [word("MakeSkaterGoto"), word("SkaterJudgedAnims_Idle")]],
+        [qb.checksum("Comp_Wait_RunStart_Setup"), [word("SpawnSkaterScript"), word("Comp_Wait_RunStart")]],
+        [qb.checksum("Comp_Wait_RunStart"), [word("MakeSkaterGoto"), new scriptPort.Tok(0x2c, Buffer.alloc(4), 0)]],
+        [qb.checksum("SkaterJudgedAnims_Idle"), [word("FreezeSkaterTemp")]],
+        [qb.checksum("FreezeSkaterTemp"), [word("PausePhysics")]],
+    ]);
+    const roots = [qb.checksum("CompEndRun"), qb.checksum("Comp_Wait_RunStart_Setup")];
+    assert.deepEqual(cs.skaterHandOffs(roots, bodies), [
+        ...roots,
+        qb.checksum("SkaterJudgedAnims_Idle"),
+        qb.checksum("Comp_Wait_RunStart"),
+    ]);
+});
+
+test("a blank message with an id takes that id's message away (round COMPS: BottomInfo)", () => {
+    const styles = new cs.MessageStyles(styleGlobals, (n) => styleNames.get(n) ?? "");
+    const rw = cs.messageRewrite(styles);
+    const out = rw([
+        word("LaunchLocalMessage"),
+        word("id"),
+        eq(),
+        word("BottomInfo"),
+        str(" "),
+        word("panel_message_XtoContinue"),
+    ])!;
+    assert.deepEqual(
+        out.map((t) => t.name()),
+        [qb.checksum("kill_panel_message_if_it_exists"), qb.checksum("id"), null, qb.checksum("BottomInfo")],
+    );
+    // (an icon without an id: still left out)
+    assert.equal(rw([word("LaunchLocalMessage"), str("@"), word("panel_message_PickUp")]), null);
+});
+
+test("THPS3's one camera animation: a new one replaces what plays, finished reads no name (round COMPS)", () => {
+    const cams = new Set<string>();
+    const rw = cs.cameraRewrites(cams);
+    const play = rw.get(qb.checksum("PlaySkaterCamAnim"))!([
+        word("PlaySkaterCamAnim"),
+        word("skater"),
+        eq(),
+        int(0),
+        word("Name"),
+        eq(),
+        str("Cam_CompEnd_Medals"),
+    ])!;
+    assert.equal(play[0]!.name(), qb.checksum(cs.PLAY_CAM));
+    assert.equal(play.at(-1)!.name(), qb.checksum("Cam_CompEnd_Medals"));
+    assert.ok(cams.has("Cam_CompEnd_Medals"));
+    const done = rw.get(qb.checksum("SkaterCamAnimFinished"))!([
+        word("SkaterCamAnimFinished"),
+        word("skater"),
+        eq(),
+        int(0),
+        word("Name"),
+        eq(),
+        word("Cam_CompEnd_Win"),
+    ])!;
+    assert.deepEqual(
+        done.map((t) => t.name()),
+        [qb.checksum("SkaterCamAnimFinished"), qb.checksum("skater"), null, null],
+    );
+    assert.ok(
+        cs
+            .careerScriptsNs("rio", [])
+            .includes(`script ${cs.PLAY_CAM} {\n    KillSkaterCamAnim all\n    PlaySkaterCamAnim <...>\n}`),
+    );
+});

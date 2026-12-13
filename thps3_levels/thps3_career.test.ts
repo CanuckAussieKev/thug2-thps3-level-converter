@@ -88,6 +88,7 @@ test("a competition level: THUG2's Competition goal with THPS3's medal rules and
             bail: Math.fround(0.35),
             restartNode: "TRG_Restart_Player1",
             competitors: ["Tony Hawk", "Elissa Steamer"],
+            steps: [],
         },
     });
     const text = career.goalsScript(l, "si_career_goals");
@@ -144,6 +145,7 @@ test("unlocks: goals in the goal levels, medals as goals in the competition leve
         bail: 0.25,
         restartNode: null,
         competitors: [],
+        steps: [],
     };
     assert.deepEqual(career.requirementMismatches(c), []);
     const ported = new Map([
@@ -216,6 +218,22 @@ test("THPS3's own career", { skip: !fs.existsSync(thps3) && "THPS3 not installed
     assert.deepEqual(
         [rio.bronze, rio.silver, rio.gold, rio.bronzeScore, rio.silverScore, rio.goldScore, rio.bail],
         [80, 85, 90, 25000, 70000, 120000, 0.25],
+    );
+    // (round COMPS: every competition level's game flow runs all nine sequences with its own parameters; the flow
+    // waits only on the heat's start - GameFlow_StartRun's pause_game_flow)
+    for (const l of c.levels) {
+        if (!l.competition) continue;
+        assert.deepEqual(
+            l.competition.steps.map((s) => [s.step, s.script, s.waitsFlow]),
+            career.COMP_FLOW.map((f) => [f.step, f.script, f.step === "heat_start"]),
+            l.title,
+        );
+    }
+    const judged = rio.steps.find((s) => s.step === "judged")!.params;
+    assert.equal(judged.get(qb.checksum("CameraJudgeFlyBy")), "Cam_CompJudge_FlyBy");
+    assert.equal(
+        (judged.get(qb.checksum("Comp_CamJudged_Script")) as qb.Name).value,
+        qb.checksum("CJR_Rio_Judge_CloseUp"),
     );
     assert.equal(c.levels[0]!.scores[1]!.text, "Get a PRO SCORE:| 30,000 Points"); // (FoundryScoreParams over FoundryGoalParams' 40,000)
     assert.deepEqual(c.unlocks.get("LEVEL_UNLOCKED_SHIP"), [{ what: "medals", greaterThan: 2 }]);
@@ -320,7 +338,7 @@ test("the career's .qb: the custom skater's letter line and the tape as career n
     assert.deepEqual(career.goalIds(l, "foun", c.goals), ["foun_classic_goal_Skate", "foun_classic_goal_SecretTape"]);
     // (a competition level: no pick-ups)
     const comp = career.careerLevelQb(
-        { ...l, competition: { competitors: [] } as unknown as career.Competition },
+        { ...l, competition: { competitors: [], steps: [] } as unknown as career.Competition },
         "si",
         array,
         names,
@@ -349,7 +367,7 @@ test("the career's .qb: the custom skater's stat points as career nodes the fram
         ]);
     const array = [...STAT_POINTS, "TRG_Stat_Point_A01"].map(node);
     const rule = { letterPrefix: "TRG_Goal_LetterC", tape: "TRG_Goal_Secret_Tape", statPoints: STAT_POINTS };
-    for (const comp of [null, { competitors: [] } as unknown as career.Competition]) {
+    for (const comp of [null, { competitors: [], steps: [] } as unknown as career.Competition]) {
         const c = career.careerLevelQb({ ...level({}), competition: comp }, "foun", array, names, rule);
         assert.deepEqual(
             c.goals.statPoints,
@@ -409,4 +427,54 @@ test("the goal parameters' scripts go on the goals they run with (THPS3GOALS)", 
         "S1CompleteEnd",
         "S1Start",
     ]);
+});
+
+test("a competition's steps (round COMPS): the goal's comp_steps and the career scripts that run THPS3's sequences", () => {
+    const params = new Map<number, qb.QbValue>([
+        [qb.checksum("CameraJudgeFlyBy"), "Cam_CompJudge_FlyBy"],
+        [qb.checksum("CompEndPeds"), "Ped_End"],
+        [qb.checksum("Comp_CamJudged_Script"), new qb.Name(qb.checksum("CJR_Rio_Judge_CloseUp"))],
+    ]);
+    const l = level({
+        competition: {
+            params: "RioCompParams",
+            scoreParams: "RioScoreParams",
+            bronze: 80,
+            silver: 85,
+            gold: 90,
+            bronzeScore: 25000,
+            silverScore: 70000,
+            goldScore: 120000,
+            bail: 0.25,
+            restartNode: "Trg_Restart_1P",
+            competitors: [],
+            steps: [
+                { step: "judged", script: "CompEndRun", params, waitsFlow: false },
+                { step: "heat_start", script: "Comp_Wait_RunStart_Setup", params, waitsFlow: true },
+            ],
+        },
+    });
+    assert.match(
+        career.goalsScript(l, "rio_career_goals"),
+        /comp_steps=\{judged=rio_comp_judged heat_start=rio_comp_heat_start\}\n/,
+    );
+    const names = new Map<number, string>([
+        [qb.checksum("CameraJudgeFlyBy"), "CameraJudgeFlyBy"],
+        [qb.checksum("CompEndPeds"), "CompEndPeds"],
+        [qb.checksum("Comp_CamJudged_Script"), "Comp_CamJudged_Script"],
+        [qb.checksum("CJR_Rio_Judge_CloseUp"), "CJR_Rio_Judge_CloseUp"],
+    ]);
+    const text = career.compStepsNs(l, "rio", names, new Set(["cam_compjudge_flyby"]));
+    // (the level's camera as a name, a ped prefix stays a string; the flow's wait on the heat's start)
+    assert.match(text, /script rio_comp_judged \{\n {4}CompEndRun \{\n/);
+    assert.match(text, /CameraJudgeFlyBy=Cam_CompJudge_FlyBy\n/);
+    assert.match(text, /CompEndPeds="Ped_End"\n/);
+    assert.match(text, /Comp_CamJudged_Script=CJR_Rio_Judge_CloseUp\n/);
+    assert.match(text, /script rio_comp_heat_start \{[^}]*\}\n {4}WaitForEvent type=thps3_game_flow_unpaused\n\}/);
+    assert.doesNotMatch(text.split("script rio_comp_heat_start")[0]!, /WaitForEvent/);
+    assert.deepEqual(career.compStepStrings(l).sort(), ["Cam_CompJudge_FlyBy", "Ped_End"]);
+    assert.deepEqual(
+        career.compStepScripts(l.competition!.steps, (v) => v === qb.checksum("CJR_Rio_Judge_CloseUp")),
+        [qb.checksum("CJR_Rio_Judge_CloseUp")],
+    );
 });

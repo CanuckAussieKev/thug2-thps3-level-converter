@@ -14,6 +14,7 @@ import {
     applyNodeEdits,
     applySpawns,
     blendMode,
+    CAR_REWRITES,
     CREATE_ONCE,
     CREATE_ONCE_SCRIPT,
     careerStartNodes,
@@ -591,4 +592,13 @@ test("free skate keeps the career's commands; PauseSkaters / UnPauseSkaters paus
 
 test("THPS3's kill commands are kept as THUG2's of the names, in free skate and the career (round WATERKILL)", () => {
     for (const m of ["KillSkater", "SK3_KillSkater", "SK3_KillSkater_Water"]) assert.ok(FREE_SKATE_KEPT.includes(m), m);
+});
+
+test("THPS3's cars keep their own scripts; their Car_Generic01 call is THUG2's, silent (round T3LA)", () => {
+    const toks = [scriptPort.nameTok(qb.checksum("Car_Generic01"), 0), scriptPort.nameTok(qb.checksum("TurnDist"), 0)];
+    const out = CAR_REWRITES.get(qb.checksum("Car_Generic01"))!(toks);
+    assert.deepEqual(
+        out.map((t) => t.name()),
+        [qb.checksum("Car_Generic01"), qb.checksum("TurnDist"), qb.checksum("NoSound")],
+    );
 });

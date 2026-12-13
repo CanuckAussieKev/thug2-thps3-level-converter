@@ -67,6 +67,7 @@ import * as thps3Links from "./thps3_links.ts";
 import * as thps3Music from "./thps3_music.ts";
 import * as thps3Particles from "./thps3_particles.ts";
 import { Thps3Peds } from "./thps3_peds.ts";
+import * as thps3Prefixes from "./thps3_prefixes.ts";
 import { ROTATION_REWRITES } from "./thps3_rotation.ts";
 import * as thugproNew from "./thugpro_new.ts";
 
@@ -796,8 +797,9 @@ export interface ConvertWorldOptions {
     colEdits?: ReadonlyMap<number, CollisionEditCompat>;
     // TPN-THPS3: THUGPRO's new sectors, textures and collision objects (thugpro_new.ts applyGeometry)
     thugproNew?: thugproNew.LevelNew;
-    // PC-THPS3-15: the moving sectors (objects) that get collision of their own - in their own space, as drawn - for
-    // their LevelObject's CollisionMode=Geometry (THPS3's shape: THUGPRO's collision of the name is left out)
+    // the moving sectors (objects) that get collision of their own - in their own space, as drawn - for their
+    // LevelObject's CollisionMode=Geometry: THPS3's vehicles (round T3LA) and PC-THPS3-15's props (THPS3's shape:
+    // THUGPRO's collision of the name is left out)
     solid?: ReadonlySet<number>;
 }
 
@@ -860,7 +862,9 @@ export function convertWorld(
             const theirs = new Set((options.thugproNew?.collision ?? []).map((o) => o.checksum));
             const ours = solidCollision(objectList, raw, options.solid, skip).filter((o) => !theirs.has(o.checksum));
             source.objects.push(...ours);
-            report.push(`  PC-THPS3-15: ${ours.length} moving objects' collision made from their drawn geometry`);
+            report.push(
+                `  solid moving objects (vehicles, PC-THPS3-15): ${ours.length} collision objects made from their drawn geometry`,
+            );
         }
         col = geometry.convertCol(source, keepTriggers, warnings, collisionFlags, COLLISION.format);
     }
@@ -1331,8 +1335,7 @@ export function createOnceRewrite(
 }
 export const FEMALE = "random_female_profile";
 // THPS3's cars as THUG2's (the models THUG2's own levels drive with Car_Generic01): (parts of THPS3's model name, THUG2
-// models - one picked by the car's name), the last the default. Their trigger scripts: THUG2's Car_Generic01, silent
-// (THPS3's car sounds aren't converted).
+// models - one picked by the car's name), the last the default. Their trigger scripts: THPS3's own (CAR_REWRITES).
 export const CAR_MODELS: readonly [readonly string[], readonly string[]][] = [
     [["police"], ["veh\\veh_cop\\veh_cop.mdl"]],
     [["van", "microbus", "icecream", "bus"], ["veh\\veh_van\\veh_van.mdl"]],
@@ -1347,9 +1350,12 @@ export const CAR_MODELS: readonly [readonly string[], readonly string[]][] = [
         ],
     ],
 ];
-export const CAR = "thps3_car";
-export const CAR_BUS = "thps3_car_bus";
-export const CAR_SCRIPTS = `script ${CAR} {\n    Car_Generic01 NoSound \n}\nscript ${CAR_BUS} {\n    Car_Generic01 NoSound Bus \n}\n`;
+// THPS3's car scripts call THPS3's Car_Generic01 (sk3_scripts.qb), which THUG2 has under the same name and the same
+// parameters (TurnDist, Bus, NoSound, NoSkater): the call stays, THUG2's runs (the Translator prefers THUG2's script
+// of a name), silent - THPS3's car sounds aren't converted.
+export const CAR_REWRITES: ReadonlyMap<number, (toks: scriptPort.Tok[]) => scriptPort.Tok[]> = new Map([
+    [qb.checksum("Car_Generic01"), scriptPort.withBareFlag("NoSound")],
+]);
 // THPS3's goal models (career pickups): left out.
 export const GOAL_MODELS = ["letter_", "stat_point", "deck_icon", "secret_tape"];
 
@@ -1419,6 +1425,9 @@ export class PortedNodes {
     readonly triggers: Trigger[] = [];
     readonly scripts = new Set<number>();
     readonly moving = new Set<number>(); // the LevelObjects' names (their clumps become sectors in their own space)
+    // (round T3LA) THPS3's vehicles made LevelObjects (the cars' own scripts not THUG2's Car_Generic01: police cars, vans,
+    // trains, boats...): solid - vehicleSolid
+    readonly vehicles = new Set<number>();
     readonly animals = new Set<string>(); // THUG2 animal skeletons used (their animations loaded: loadAnimsNs)
     readonly ownSets = new Map<string, Set<string>>(); // THPS3's people: animation set -> its models the level has
     readonly ownProfiles = new Set<number>();
@@ -1628,6 +1637,7 @@ export class PortedNodes {
             if (!(typeof model === "string" && this.port?.model(model)))
                 return this.leftOut("vehicles without a rigid model left out");
             this.port.vehicles.set(name.value, model);
+            this.vehicles.add(name.value);
             return this.levelObject(node, "vehicles");
         }
         if (cls === "animatingobject") return this.animating(node);
@@ -1780,20 +1790,25 @@ export class PortedNodes {
         choices = existing.length ? existing : [pedsCars.FALLBACK_CAR];
         const chosen = choices[qb.checksum(name) % choices.length]!;
         this.count("cars (THUG2's)");
-        const s = new Struct([
-            ...this.base(node, "Vehicle"),
-            [key(n, "Type"), key(n, "Car")],
-            ...this.flags(node),
-            [key(n, "model"), chosen],
-            [key(n, "skeletonName"), key(n, "car")],
-            [key(n, "SuspendDistance"), 10000],
-            [key(n, "lod_dist1"), 400],
-            [key(n, "lod_dist2"), 401],
-            [key(n, "TriggerScript"), key(n, text.includes("bus") ? CAR_BUS : CAR)],
-            [key(n, "Links"), links],
-        ]);
-        this.ids.add(s);
-        return s;
+        // (round T3LA: the car runs THPS3's own trigger script - its ground snap, constant height, Lowrider spawn and
+        // Car_Generic01's TurnDist / Bus / PathNum -, whose Car_Generic01 is THUG2's: CAR_REWRITES. Before, every car
+        // ran `Car_Generic01 NoSound` and kept to its waypoints' height, which THPS3's cars only snapped from: Los
+        // Angeles' drove 30-45 units above the road, and turned with THUG2's default distance)
+        return this.made(
+            [
+                ...this.base(node, "Vehicle"),
+                [key(n, "Type"), key(n, "Car")],
+                ...this.flags(node),
+                [key(n, "model"), chosen],
+                [key(n, "skeletonName"), key(n, "car")],
+                [key(n, "SuspendDistance"), 10000],
+                [key(n, "lod_dist1"), 400],
+                [key(n, "lod_dist2"), 401],
+                [key(n, "Links"), links],
+            ],
+            node,
+            scriptPort.VEHICLE,
+        );
     }
 
     animating(node: Struct): Struct {
@@ -1905,7 +1920,7 @@ export function portScripts(
     // (the kill scripts and LoadTerrain are the node array text's own - nodes.nodeArrayNs)
     const provided = new Set<number>([
         ...kills.keys(),
-        ...["LoadTerrain", PED_WALK, PED_STAND, ANIMAL_BIRD, ANIMAL_SHARK, CAR, CAR_BUS, CREATE_ONCE].map(qb.checksum),
+        ...["LoadTerrain", PED_WALK, PED_STAND, ANIMAL_BIRD, ANIMAL_SHARK, CREATE_ONCE].map(qb.checksum),
         ...extra.provided, // (TPN-THPS3: THUGPRO's new scripts, added to the file after)
         qb.checksum(careerScripts.PLAY_CAM), // (free skate's PlaySkaterCamAnim - careerScripts.playCamNs, in the level text)
     ]);
@@ -1943,6 +1958,7 @@ export function portScripts(
                     ...ROTATION_REWRITES,
                     ...createOnce,
                     ...PAUSE_REWRITES,
+                    ...CAR_REWRITES,
                     [qb.checksum("MakeSkaterGoto"), skaterGoto(() => freeTr?.translating ?? null)],
                 ]),
                 freeStyles,
@@ -2051,6 +2067,7 @@ export function portScripts(
                             ...ROTATION_REWRITES,
                             ...createOnce,
                             ...PAUSE_REWRITES,
+                            ...CAR_REWRITES,
                             ...(ped !== null ? careerScripts.animRewrites(ped) : []),
                             ...careerScripts.cameraRewrites(port.careerCameras),
                             [qb.checksum("MakeSkaterGoto"), skaterGoto(() => running.tr?.translating ?? null)],
@@ -3311,6 +3328,28 @@ export function convertNodeArray(
     // LevelObjects with CollisionMode=Geometry - their collision made in convertWorld (Port.solid) from THPS3's drawn
     // model; THUGPRO's Vehicle `set` and its collision of the name (TPN-THPS3-1: the bucket's) are left out for them
     // (cmdConvert)
+    // (round T3LA) THPS3's vehicles are solid to the skater: every frame THPS3's vehicle object (its update 0x00484DB0 ->
+    // 0x00484C00) tests each skater's move against the object's bounding box (0x0048AB90) and calls the skater's
+    // collision handler (vtable slot +0x20, 0x004AA4E0: he lands on it - CarPlant - or is knocked down - CarBail). The
+    // vehicles we make LevelObjects (THPS3's model drawn, its scripts moving it) get CollisionMode=Geometry and their
+    // drawn model's collision (convertWorld, Port.solid) - as PC-THPS3-15's props. Before, only the register's three
+    // were solid: Los Angeles' police cars and looters' van, the other levels' trucks, boats and planes had none.
+    if (port !== null && made?.vehicles.size) {
+        const dropped = new Set(tpNew.sets.filter((s) => s.dropSector).map((s) => s.name));
+        const listed = [...made.vehicles]
+            .filter((v) => !dropped.has(v))
+            .map((v): movers.Mover => ({ level: name, name: names.get(v) ?? "" }))
+            .filter((m) => m.name !== "");
+        const [solid, solidReport] = movers.makeSolid(converted, names, listed, made.moving, "vehicles");
+        for (const s of solid) port.solid.add(s);
+        newReport.push(
+            `  THPS3's vehicles solid (LevelObjects, CollisionMode=Geometry): ${solid.size} of ${made.vehicles.size}` +
+                (made.vehicles.size > listed.length
+                    ? ` (${made.vehicles.size - listed.length} THUGPRO's Vehicles - TPN-THPS3-3 sets, its model)`
+                    : ""),
+            ...solidReport.filter((l) => !l.includes("a solid LevelObject")),
+        );
+    }
     const moverChange = pc.get("PC-THPS3-15", base.toLowerCase());
     if (moverChange !== null && port !== null && made !== null) {
         const [solid, solidReport] = movers.makeSolid(
@@ -3433,6 +3472,23 @@ export function convertNodeArray(
         }
     }
     let text = nodes.nodeArrayNs(`${name}_NodeArray`, converted, names, kills) + ctfScripts;
+    // (round T3LA: the prefix= texts THPS3's scripts pass that THUG2's prefix rule misses - thps3_prefixes.ts)
+    let prefixReport = "";
+    if (port !== null) {
+        const passed = thps3Prefixes.passedPrefixes(
+            [q, ...globalQbs].flatMap((f) => [...f.scripts.values()]),
+            names,
+        );
+        const thps3Names = thps3Nodes.flatMap((n) => {
+            const v = n instanceof Struct ? n.get("Name") : undefined;
+            return v instanceof Name ? [names.get(v.value) ?? ""] : [];
+        });
+        const listed = thps3Prefixes.stringPrefixes(passed, thps3Names);
+        text += thps3Prefixes.stringPrefixesNs(`${name}_NodeArray`, listed);
+        prefixReport =
+            `string prefixes (THPS3 finds a node by them, THUG2's rule doesn't): ${listed.length}, ` +
+            `${thps3Prefixes.missedNodes(listed, thps3Names)} nodes${listed.length ? ` - ${listed.join(", ")}` : ""}`;
+    }
     if (port !== null && made !== null) {
         const own = port.peds
             ? [...made.ownSets].sort((a, b) => compareStr(a[0], b[0])).map(([set]) => port.peds!.setScript(set))
@@ -3443,7 +3499,6 @@ export function convertNodeArray(
             PED_SCRIPTS +
             CREATE_ONCE_SCRIPT +
             ANIMAL_SCRIPTS +
-            CAR_SCRIPTS +
             loadAnimsNs(made.animals, own);
     }
     let report =
@@ -3455,6 +3510,7 @@ export function convertNodeArray(
     if (editReport) report += `\n  ${editReport}`;
     if (linksReport) report += `\n  ${linksReport}`;
     if (railReport) report += `\n  ${railReport}`;
+    if (prefixReport) report += `\n  ${prefixReport}`;
     for (const line of newReport) report += `\n${line}`;
     return [text, hidden, triggers, report, scripts, setup !== null];
 }
@@ -4028,7 +4084,7 @@ export function cmdConvert(args: Args): void {
                 port !== null ? port.moving : new Set(),
             );
             report.push(
-                `  game objects: ${objects[0].length} sectors (${port !== null ? port.moving.size : 0} moving; no collision)`,
+                `  game objects: ${objects[0].length} sectors (${port !== null ? port.moving.size : 0} moving; ${port !== null ? port.solid.size : 0} solid)`,
             );
         }
         convertWorld(world, tdx, name, levelDir, report, {

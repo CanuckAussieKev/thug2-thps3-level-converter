@@ -729,36 +729,6 @@ export function goalPeds(
     return out;
 }
 
-// The animation an `Anim =` parameter names (round T3PEDS): the ONE value after `=` - a name, a parameter (`<Idle2>`),
-// or an argument random's choices (`Anim = Random(@Punch @push)`: each branch's first token). Whatever follows that
-// value is the statement's other parameters: the bare flags THPS3 writes after it (`Obj_PlayAnim Anim = GunRun Cycle`,
-// `NoRestart`, `Backwards` - 192 of THPS3's 1070 `Anim =` statements, 5 after a random) are no animations. Before,
-// every name up to the next `key =` was read as one: `Cycle` named an animation no set has, so the career left the
-// whole statement out (animRewrites) and the ped held the last clip's pose - Airport's pickpockets froze at the end of
-// GunIdletoRun and slid along their path. `at`: the value's index in `toks`; `choices(k)`: the indices where the random
-// at `k` starts its branches.
-export interface AnimToken {
-    readonly t: number;
-    readonly p: Buffer;
-}
-export function animValue(
-    toks: readonly AnimToken[],
-    at: number,
-    choices: (k: number) => readonly number[],
-): { names: number[]; params: number[] } {
-    const names: number[] = [];
-    const params: number[] = [];
-    const one = (k: number): void => {
-        const t = toks[k];
-        if (t?.t === 0x16) names.push(t.p.readUInt32LE(0));
-        else if (t?.t === 0x2d && toks[k + 1]?.t === 0x16) params.push(toks[k + 1]!.p.readUInt32LE(0));
-    };
-    const value = toks[at];
-    if (value !== undefined && scriptPort.RANDOMS.includes(value.t)) for (const k of choices(at)) one(k);
-    else one(at);
-    return { names, params };
-}
-
 // (compiled code's tokens: a random's branches start at the offsets its payload gives - script_port.Source's reading;
 // `weights`: THUG2's randoms carry a u16 weight per branch)
 function rawChoices(toks: readonly qb.Token[], weights: boolean): (k: number) => number[] {
@@ -779,7 +749,8 @@ function rawChoices(toks: readonly qb.Token[], weights: boolean): (k: number) =>
     };
 }
 
-// The animations (their names' checksums) the scripts a ped runs play: each `Anim =` value (animValue).
+// The animations (their names' checksums) the scripts a ped runs play: each `Anim =` value (core's
+// script_port.animValue: the one value after `=`, bare flags after it are flags - round T3PEDS).
 // `roots`: the peds' scripts.
 // An animation named by a parameter (`Anim = <Idle2>` - sk3_pedscripts' people: ImpressPed_Waiting) is the parameter's
 // value, not its name: every value the reached scripts give that key (`Idle2 = GrommetIdle` in a call) and every one a
@@ -817,7 +788,7 @@ export function pedAnims(
                 given.set(v, values);
             }
             if (v !== anim || toks[i + 1]?.[1] !== 0x07) continue;
-            const value = animValue(flat, i + 2, choices);
+            const value = scriptPort.animValue(flat, i + 2, choices);
             for (const n of value.names) out.add(n);
             for (const n of value.params) params.add(n);
         }
@@ -957,12 +928,7 @@ export function animRewrites(
             // of them - the set's own clip, else its idle. Before, the parameter's own name was checked as if it were
             // the clip, and `<Rotate>`, `<Fidget1>`, `<Disgust1>`... were left out: Shipyard's and Canada's people stood
             // still in their last pose.)
-            const value = animValue(toks, i + 2, (k) =>
-                (toks[k]!.targets ?? []).flatMap((target) => {
-                    const at = toks.findIndex((x) => x.i === target);
-                    return at < 0 ? [] : [at];
-                }),
-            );
+            const value = scriptPort.animValue(toks, i + 2, scriptPort.randomChoices(toks));
             if (value.names.some((n) => !available.has(n))) return null;
         }
         return toks;

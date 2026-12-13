@@ -428,6 +428,14 @@ export function readCareer(qbs: readonly qb.QbFile[]): Career {
     return { levels, unlocks: readUnlocks(g), requirements: readRequirements(g) };
 }
 
+// (round T3COMP) THPS3's script that opens a level and says so - goal_scripts.qb UnlockNormalLvl S_Name=<title>
+// S_Flag=<flag>: the unlock_level stream, "New Level Unlocked" and the level's name in THPS3's newThing styles, "Press X
+// to Continue". THPS3 runs it where the levels a run opened are checked (EndRun_CheckForLevelsOpen, below): at the
+// run's end (EndGame) and after a competition's medal (CompEndSequence_*) - never mid-run. The career names it
+// (`unlock_script`) and its levels' career .qb carry it; the pipeline's ported_career_show_unlocks runs it there.
+export const UNLOCK_SCRIPT = "UnlockNormalLvl";
+export const UNLOCK_SOURCE = "goal_scripts.qb"; // (its file)
+
 // Each UnlockNormalLvl's flag with the GoalsGreaterThan / MedalsGreaterThan conditions around it (an `else` branch's
 // condition is the negation: none of THPS3's unlocks sits in one, and a threshold read there is refused).
 function readUnlocks(g: Globals): Map<string, Threshold[]> {
@@ -451,7 +459,7 @@ function readUnlocks(g: Globals): Map<string, Threshold[]> {
                 stack[stack.length - 1]!.inElse = true;
             } else if (first?.k === "op" && first.v === "endif") {
                 stack.pop();
-            } else if (isName(first, "UnlockNormalLvl")) {
+            } else if (isName(first, UNLOCK_SCRIPT)) {
                 const flag = args(ws).get(qb.checksum("S_Flag"));
                 if (flag?.k !== "name") throw new FormatError(`${script}: an UnlockNormalLvl without S_Flag`);
                 if (stack.some((s) => s.t !== null && s.inElse))
@@ -1207,6 +1215,8 @@ export function careerJson(
         // (THPS3's career is classic's shape: two-minute runs with every goal of the level live - career-framework R3)
         flow: "classic",
         points: { kind: "none" },
+        // (round T3COMP: its levels opened by goals are announced by THPS3's own script, at the run's end - UNLOCK_SCRIPT)
+        unlock_script: UNLOCK_SCRIPT,
         // (the career's own stats and stat points, put on the skater while it runs - readCareerStats)
         ...(stats !== undefined ? { stats } : {}),
         // (round CAREERPHYSICS: THPS3's skater physics - its physics.qb, staged beside the career as PHYSICS_FILE)

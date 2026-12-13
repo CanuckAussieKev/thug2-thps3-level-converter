@@ -68,6 +68,9 @@ export const WAIT_FOR_X = "WaitForControllerPressedX";
 // <CameraCompRules_Crowd> - after the held judges' camera: with THUG2's list they waited for ever.)
 export const PLAY_CAM = "thps3_play_skater_cam_anim";
 
+// (round T3COMP) THPS3's message as THUG2 draws it - PANEL_MESSAGE's script (MessageStyles.stylesNs): its font loaded,
+// the message of its id replaced, a text box of its style's dims.
+export const PANEL_MESSAGE = "thps3_panel_message";
 // The career's names the translator takes as the level's own (scriptPort TranslatorOptions.provided).
 export const CAREER_PROVIDED: readonly number[] = [
     ...GOT_SCRIPTS.keys(),
@@ -75,6 +78,7 @@ export const CAREER_PROVIDED: readonly number[] = [
     UNPAUSE_FLOW,
     WAIT_FOR_X,
     PLAY_CAM,
+    PANEL_MESSAGE, // (round T3COMP: the messages' script - MessageStyles.stylesNs, in the career's text)
 ].map(c);
 
 // THPS3 script file bytes with the career's decided conditions written in (same length: the command's checksum
@@ -149,15 +153,29 @@ export function messageText(text: Buffer): Buffer {
 export const DEFAULT_STYLE = "message_prop_default";
 export const CREATE_PANEL_MESSAGE = "create_panel_message";
 export const KILL_PANEL_MESSAGE = "kill_panel_message_if_it_exists";
+// (round T3COMP) Where THPS3 puts a message, its slot: THPS3 keeps one message a slot and a new one replaces the one
+// there. LaunchPanelMessage (THPS3.exe 0x0045B790 -> 0x004594D0) keys its messages by their style - it walks its list
+// for the `properties` checksum and kills the one it finds (0x004593E0) before making the new one; LaunchLocalMessage
+// (skutils.qb -> LaunchLocalPanelMessage, 0x0045BBB0 -> 0x00459610) by their `id`, 0 when none is given - every
+// id-less local message shares one slot. A blank text ("" or " ") fills the slot with nothing: the message there goes
+// (the competition sequences' `LaunchPanelMessage "" properties=Panel_Message_CompRule` after each rule line,
+// comp_scripts.qb). THUG2's panel messages are kept apart by their id only (create_panel_message: one without an id is
+// never replaced), so the slot becomes the id: the message's own id, else its style's (styleSlot) or the local slot
+// (LOCAL_SLOT). Before this the id-less messages had none and the blank ones were left out: the competitions' rule
+// lines, results and "Congratulations!" were drawn over each other.
+export const LOCAL_SLOT = "thps3_local_message";
+export const styleSlot = (style: string): string => `thps3_message_${style.toLowerCase()}`;
 export function messageRewrite(styles: MessageStyles): (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null {
     return (toks) => {
         const i = toks[0]!.i;
+        // (the text: a string, or a parameter the script was given - `<S_Name>`, UnlockNormalLvl's level name)
         const text = toks.find((t, k) => k > 0 && (t.t === 0x1b || t.t === 0x1c) && toks[k - 1]?.t !== 0x07);
+        const textParam = toks.findIndex((t, k) => k > 0 && t.t === 0x2d && toks[k + 1]?.t === 0x16);
         let id: scriptPort.Tok | null = null;
         let style: number | null = null;
         for (let k = 1; k < toks.length; k++) {
             const t = toks[k]!;
-            if (t.t !== 0x16) continue;
+            if (t.t !== 0x16 || toks[k - 1]?.t === 0x2d) continue;
             if (toks[k + 1]?.t === 0x07) {
                 if (t.name() === c("id") && toks[k + 2]?.t === 0x16) id = toks[k + 2]!;
                 if (t.name() === c("properties") && toks[k + 2]?.t === 0x16) style = toks[k + 2]!.name();
@@ -165,28 +183,34 @@ export function messageRewrite(styles: MessageStyles): (toks: scriptPort.Tok[]) 
             } else if (style === null) style = t.name(); // (LaunchLocalMessage's bare style name)
         }
         const eq = (): scriptPort.Tok => new scriptPort.Tok(0x07, Buffer.alloc(0), i);
-        // (round COMPS) a blank text with an id is THPS3's way to take that id's message away - a message replaces the
-        // one with its id, so the competition's "Press X to Continue" (BottomInfo, held until taken away) goes once X
-        // is pressed: `LaunchLocalMessage id = BottomInfo " "` (comp_scripts.qb). THUG2's
-        // kill_panel_message_if_it_exists id=<id> (it stayed on screen through every heat)
-        if (text !== undefined && id !== null && text.p.toString("latin1").replace(/\0+$/, "").trim() === "")
+        // (no style named: THPS3's default, message_prop_default - LaunchPanelMessage's, THPS3.exe 0x0045B790, and
+        // skutils.qb's LaunchLocalMessage's)
+        const styleName = style ?? c(DEFAULT_STYLE);
+        const local = toks[0]!.name() === c("LaunchLocalMessage");
+        const slot = id !== null ? id.name()! : styles.named(local ? LOCAL_SLOT : styleSlot(styles.text(styleName)));
+        const raw = text === undefined ? null : text.p.toString("latin1").replace(/\0+$/, "");
+        // (a blank text takes the slot's message away - kill_panel_message_if_it_exists id=<slot>)
+        if (raw !== null && raw.trim() === "")
             return [
                 scriptPort.nameTok(c(KILL_PANEL_MESSAGE), i),
                 scriptPort.nameTok(c("id"), i),
                 eq(),
-                scriptPort.nameTok(id.name()!, i),
+                scriptPort.nameTok(slot, i),
             ];
         // (a text with no letter or digit is THPS3's font's icon - "@", the axe pick-up's panel_message_PickUp and
         // PickUpVoided: an icon shown and taken away, not a message - left out)
-        if (text === undefined || !/[A-Za-z0-9]/.test(text.p.toString("latin1"))) return null;
-        const out = [scriptPort.nameTok(c(CREATE_PANEL_MESSAGE), i)];
-        if (id !== null) out.push(scriptPort.nameTok(c("id"), i), eq(), scriptPort.nameTok(id.name()!, i));
-        out.push(scriptPort.nameTok(c("text"), i), eq(), new scriptPort.Tok(text.t, messageText(text.p), i));
-        // (no style named: THPS3's default, message_prop_default - LaunchPanelMessage's, THPS3.exe 0x0045B790, and
-        // skutils.qb's LaunchLocalMessage's)
-        const ported = styles.use(style ?? c(DEFAULT_STYLE));
+        if (raw !== null && !/[A-Za-z0-9]/.test(raw)) return null;
+        if (raw === null && textParam < 0) return null;
+        const textToks =
+            text !== undefined
+                ? [new scriptPort.Tok(text.t, messageText(text.p), i)]
+                : [toks[textParam]!, toks[textParam + 1]!];
+        const ported = styles.use(styleName);
         if (ported === null) {
             // (a style THPS3 doesn't define: THUG2's goal message - none of the career's)
+            const out = [scriptPort.nameTok(c(CREATE_PANEL_MESSAGE), i)];
+            out.push(scriptPort.nameTok(c("id"), i), eq(), scriptPort.nameTok(slot, i));
+            out.push(scriptPort.nameTok(c("text"), i), eq(), ...textToks);
             out.push(scriptPort.nameTok(c("style"), i), eq(), scriptPort.nameTok(c("panel_message_goal"), i));
             return out;
         }
@@ -196,8 +220,19 @@ export function messageRewrite(styles: MessageStyles): (toks: scriptPort.Tok[]) 
             b.writeInt32LE(v);
             return new scriptPort.Tok(0x17, b, i);
         };
+        const pair = (x: number, y: number): scriptPort.Tok => {
+            const b = Buffer.alloc(8);
+            b.writeFloatLE(x, 0);
+            b.writeFloatLE(y, 4);
+            return new scriptPort.Tok(0x1f, b, i);
+        };
         const named = (text: string): scriptPort.Tok => scriptPort.nameTok(styles.named(text), i);
+        const out = [named(PANEL_MESSAGE)];
+        out.push(scriptPort.nameTok(c("id"), i), eq(), scriptPort.nameTok(slot, i));
+        out.push(scriptPort.nameTok(c("text"), i), eq(), ...textToks);
         out.push(named("font_face"), eq(), named(ported.font));
+        out.push(named("font_file"), eq(), new scriptPort.Tok(0x1b, Buffer.from(`${ported.font}\0`, "latin1"), i));
+        out.push(named("dims"), eq(), pair(ported.dims[0], ported.dims[1]));
         out.push(named("rgba"), eq(), tok(0x05), ...ported.rgba.map(int), tok(0x06));
         out.push(scriptPort.nameTok(c("style"), i), eq(), named(ported.script));
         return out;
@@ -212,29 +247,28 @@ export function messageRewrite(styles: MessageStyles): (toks: scriptPort.Tok[]) 
 // frame), in between it is interpolated linearly (0x004574C0); after the last key the message is gone. A key
 // time of 100000 s and more is THPS3's "until taken away" (panel_message_XtoContinue's 1000000000, the pick-ups'
 // 1200: kept - its message has an id that a later message or script replaces). Each style a message names becomes a
-// THUG2 screen-element script, thps3_style_<name>: DoMorph to each key, then Die. Its font is THUG2's font for THPS3's
-// (FONTS) and its colour THPS3's first colour, given to create_panel_message.
+// THUG2 screen-element script, thps3_style_<name>: DoMorph to each key, then Die. Its font is THPS3's own (fontName),
+// its colour THPS3's first colour and its box THPS3's `dims`, given to PANEL_MESSAGE.
 export interface PortedStyle {
     script: string;
     font: string;
     rgba: readonly number[];
+    dims: readonly [number, number];
 }
-// THPS3's fonts (Data\Fonts) -> THUG2's of the same use: the big title / goal fonts, the small text, the trick and
-// score fonts.
-export const FONTS: ReadonlyMap<string, string> = new Map([
-    ["title", "testtitle"],
-    ["large", "testtitle"],
-    ["font2", "dialog"],
-    ["small", "small"],
-    ["trick", "newtrickfont"],
-    ["score", "timerfont"],
-]);
+// (round T3COMP) THPS3's fonts (Data\Fonts\<name>.fnt) as the messages' own: the pipeline converts every one into the
+// data overlay as fonts\thps3_font_<name>.fnt.xbx (ported_career_hud.ts writeGameFonts) and PANEL_MESSAGE's script
+// loads it before its message. Names of their own, not the career HUD's thps3_small / thps3_trick: THUG2's LoadFont of
+// a loaded font sets its spacing and colour table again (font.cpp load_font) - the messages' plain load would undo the
+// HUD's. Before, THUG2's fonts stood in for them (title and large -> testtitle, whose L is a slanted script L: "GOZD",
+// "UNZOCKED"; font2 -> dialog; trick -> newtrickfont...).
+export const fontName = (file: string): string => `thps3_font_${file.replace(/\.fnt$/i, "").toLowerCase()}`;
 const UNTIL_TAKEN_AWAY = 100000; // (seconds)
 export class MessageStyles {
     private readonly globals: ReadonlyMap<number, qb.QbValue>;
-    private readonly text: (n: number) => string;
+    readonly text: (n: number) => string;
     private readonly used = new Map<number, { style: PortedStyle; lines: string[] }>();
     private readonly names: Map<number, string> | null;
+    readonly fonts = new Set<string>(); // (the THPS3 fonts the styles used draw with - fontName)
     // (`names`: the career's name table - the names the rewritten messages add are put in it)
     constructor(
         globals: ReadonlyMap<number, qb.QbValue>,
@@ -258,8 +292,14 @@ export class MessageStyles {
         if (done !== undefined) return done.style;
         const value = this.globals.get(name);
         if (!(value instanceof qb.Struct)) return null;
-        const fontFile = this.field(value, "font");
-        const fontName = typeof fontFile === "string" ? fontFile.replace(/\.fnt$/i, "").toLowerCase() : "";
+        // (a field the style and its bases don't give: THPS3's default style's - message_prop_default, panel.qb)
+        const fallback = this.globals.get(c(DEFAULT_STYLE));
+        const field = (key: string): qb.QbValue | undefined =>
+            this.field(value, key) ?? (fallback instanceof qb.Struct ? this.field(fallback, key) : undefined);
+        const fontFile = field("font");
+        const dimsValue = field("dims");
+        const dims: [number, number] =
+            dimsValue instanceof qb.Vector ? [dimsValue.values[0] ?? 0, dimsValue.values[1] ?? 0] : [320, 112];
         const colours = this.field(value, "colors");
         const first = Array.isArray(colours) ? colours[0] : undefined;
         let rgba = [128, 128, 128, 128];
@@ -272,7 +312,9 @@ export class MessageStyles {
             if (alpha !== null) rgba[3] = Math.round(alpha);
         }
         const script = `thps3_style_${this.text(name).toLowerCase()}`;
-        const style: PortedStyle = { script, font: FONTS.get(fontName) ?? "testtitle", rgba };
+        const font = fontName(typeof fontFile === "string" ? fontFile : "small.fnt");
+        this.fonts.add(font);
+        const style: PortedStyle = { script, font, rgba, dims };
         const keys = this.field(value, "key_points");
         this.used.set(name, { style, lines: styleLines(script, Array.isArray(keys) ? keys : []) });
         return style;
@@ -293,13 +335,45 @@ export class MessageStyles {
     }
 
     // The scripts of the styles used, as NeverScript text.
+    // (and PANEL_MESSAGE's, when a style is used)
     stylesNs(): string {
         const lines = [...this.used.values()]
             .sort((a, b) => (a.style.script < b.style.script ? -1 : a.style.script > b.style.script ? 1 : 0))
             .flatMap((u) => u.lines);
-        return lines.length ? `${lines.join("\n")}\n` : "";
+        return lines.length ? `${PANEL_MESSAGE_NS}${lines.join("\n")}\n` : "";
     }
 }
+
+// (round T3COMP) PANEL_MESSAGE: THPS3's message (0x00456C80) is a text box of its style's dims (0x004C80A0) - its
+// "|" a line break -, drawn in its style's font and replacing the message of its slot (messageRewrite). THUG2's text
+// box is a TextBlockElement (its "\n" a line break; create_panel_message's TextElement draws "\n" as "n": the
+// "Congratulations! n You Won" of the competitions); the font is loaded first - LoadFont of a loaded font does nothing,
+// and the overlay has THPS3's fonts wherever THPS3's levels are (fontName). Its place, scale and alpha are the
+// style's script's (styleLines), run on it as create_panel_message runs a style. No shadow: THPS3's messages had none.
+export const PANEL_MESSAGE_NS = `script ${PANEL_MESSAGE} {
+    LoadFont <font_file>
+    kill_panel_message_if_it_exists id=<id>
+    create_panel_message_layer_if_needed
+    SetScreenElementLock id=panel_message_layer off
+    CreateScreenElement {
+        type=TextBlockElement
+        parent=panel_message_layer
+        id=<id>
+        font=<font_face>
+        text=<text>
+        dims=<dims>
+        pos=(320.0, 224.0)
+        just=[center center]
+        internal_just=[center center]
+        rgba=<rgba>
+        scale=1
+        z_priority=-5
+        not_focusable
+        allow_expansion
+    }
+    RunScriptOnScreenElement id=<id> <style>
+}
+`;
 
 function numberOf(value: qb.QbValue | undefined): number | null {
     if (typeof value === "number") return value;

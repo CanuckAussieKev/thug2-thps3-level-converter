@@ -57,6 +57,7 @@ import * as compat from "thug2-thugpro-compat/profile.ts";
 import * as thugproGoals from "thug2-thugpro-compat/thugpro_goals.ts";
 import * as thugproKills from "thug2-thugpro-compat/thugpro_kills.ts";
 import * as collfix from "./collfix.ts";
+import { rewriteSources } from "./source_rewrites.ts";
 import * as thps3 from "./thps3.ts";
 import { rewriteBouncyGo } from "./thps3_bouncy.ts";
 import * as thps3Cameras from "./thps3_cameras.ts";
@@ -64,6 +65,7 @@ import * as thps3Career from "./thps3_career.ts";
 import * as careerScripts from "./thps3_career_scripts.ts";
 import * as thps3Links from "./thps3_links.ts";
 import * as thps3Music from "./thps3_music.ts";
+import * as thps3Particles from "./thps3_particles.ts";
 import { Thps3Peds } from "./thps3_peds.ts";
 import { ROTATION_REWRITES } from "./thps3_rotation.ts";
 import * as thugproNew from "./thugpro_new.ts";
@@ -1145,6 +1147,10 @@ export class Port {
     careerTrickNames: string[] = []; // (THUG2's tricks' names - careerScripts.thug2TrickNames, the gap trick watch's)
     careerCameras = new Set<string>(); // (the cameras the career copy's cut scenes play - careerScripts.cameraRewrites)
     streams = new Set<number>(); // (round NODROP: the streams the levels' scripts play - thps3Music.writeStreams)
+    // (round LEFTOUT34: the level's particle systems by their name's checksum - thps3.bspParticleSystems; the texture
+    // stems the made particle objects use, and the texture names they came from - thps3_particles.ts)
+    particles = new Map<number, thps3.ParticleSystem>();
+    particleTextures = new Map<string, string>();
     private readonly models = new Map<string, Model | null>();
     readonly assets: pedsCars.Thug2Assets;
     // THPS3's own people (thps3_peds.ts); null: THUG2's people on THPS3's peds' places, as before (--thug2-peds)
@@ -1202,6 +1208,11 @@ function key(names: Names, text: string): Name {
 }
 
 const nameOf = (node: Struct): number => (node.get("Name") as Name).value;
+
+function rewriteParticleSwitches(sources: readonly scriptPort.Source[]): [scriptPort.Source[], number] {
+    const [out, counts] = rewriteSources(sources, thps3Particles.PARTICLE_REWRITES);
+    return [out, [...counts.values()].reduce((a, b) => a + b, 0)];
+}
 const isNumberValue = (v: QbValue | undefined): v is number | Float => typeof v === "number" || v instanceof Float;
 
 // The made peds' trigger scripts (THUG2's ped AI), in every level's .qb.
@@ -1476,11 +1487,38 @@ export class PortedNodes {
         return this.leftOut("objects whose model isn't converted left out");
     }
 
+    // (round LEFTOUT34) THPS3's particle system of the node's name (an EnvironmentObject without geometry): THUG2's
+    // ParticleObject (thps3_particles.ts), its texture brought from the level's dictionary (cmdConvert). THPS3 makes
+    // every one at load (0x0042E590), whatever the node's flags: CreatedAtStart.
+    private particle(node: Struct, system: thps3.ParticleSystem): Struct {
+        let texture: string | null = null;
+        if (system.texture !== null) {
+            texture = thps3Particles.textureStem(system.texture.name);
+            this.port!.particleTextures.set(texture, system.texture.name);
+        }
+        this.count("particle systems");
+        return this.made(
+            [
+                ...thps3Particles.particleNode(
+                    system,
+                    node.get("Name") as Name,
+                    this.names,
+                    texture,
+                    blendMode(system.blend),
+                ).entries,
+            ],
+            node,
+            scriptPort.OBJECT,
+        );
+    }
+
     convert(node: Struct, clumps: ReadonlySet<number>): Struct | null {
         const n = this.names;
         const cls = nodes.classOf(node, n);
         const name = node.get("Name");
         if (!(name instanceof Name) || !(node.get("Position") instanceof Vector)) return null;
+        const system = cls === "environmentobject" ? this.port?.particles.get(name.value) : undefined;
+        if (system !== undefined) return this.particle(node, system);
         if (cls === "gameobject" || cls === "bouncyobject") {
             const bouncy = cls === "bouncyobject";
             if (node.get("model") !== undefined)
@@ -2867,7 +2905,9 @@ export function careerStartNodes(
         const ownCreated = own.hasFlag("CreatedAtStart");
         if (ownCreated !== now.hasFlag("CreatedAtStart")) want.set(created, ownCreated);
         const cls = own.get("Class");
-        if (cls instanceof Name && cls.value === environment) want.set(created, ownCreated || careerMade(node));
+        // (a particle system's node: THPS3 makes every system at load - thps3_particles.ts, round LEFTOUT34)
+        if (cls instanceof Name && cls.value === environment && nodes.classOf(conv, names) !== "particleobject")
+            want.set(created, ownCreated || careerMade(node));
         const have = flagsOf(conv);
         const change = [...want].filter(([f, on]) => have.has(f) !== on);
         if (!change.length) return;
@@ -2941,12 +2981,20 @@ export function convertNodeArray(
         let bouncyGo: number;
         [port.levelSources, bouncyGo] = rewriteBouncyGo(sources);
         if (port.careerLevelSources !== null) [port.careerLevelSources] = rewriteBouncyGo(port.careerLevelSources);
+        // (round LEFTOUT34: THPS3's SetParticleSysVisibility as THUG2's Visible / Invisible of the particle object -
+        // thps3_particles.ts)
+        let particleSwitches: number;
+        [port.levelSources, particleSwitches] = rewriteParticleSwitches(port.levelSources);
+        if (port.careerLevelSources !== null)
+            [port.careerLevelSources] = rewriteParticleSwitches(port.careerLevelSources);
         // (the copies' names in the files' name tables - read from the level sources)
         for (const [k, v] of r.made) {
             port.level.names.set(k, v);
             port.careerLevel?.names.set(k, v);
         }
-        linksReport = `${thps3Links.reportText(r)}; BouncyObj_Go: ${bouncyGo} made RigidBody_SetVelocities`;
+        linksReport =
+            `${thps3Links.reportText(r)}; BouncyObj_Go: ${bouncyGo} made RigidBody_SetVelocities; ` +
+            `SetParticleSysVisibility: ${particleSwitches} made Visible / Invisible`;
     }
     const environment = qb.checksum("EnvironmentObject");
     const isEnvironment = (n: QbValue): n is Struct => {
@@ -3143,7 +3191,8 @@ export function convertNodeArray(
         // (PC-THPS3-17: the collision-only ones kept in the level - their Create / Kill are safe and kept)
         const collisionOnly = new Set<number>();
         for (const n of array) {
-            if (isEnvironment(n) && n.get("Name") instanceof Name) {
+            // (a particle system's node is a particle object - an object, not geometry: round LEFTOUT34)
+            if (isEnvironment(n) && n.get("Name") instanceof Name && !port.particles.has(nameOf(n))) {
                 const v = nameOf(n);
                 if (!port.drawn.has(v) || hidden.has(v)) undrawn.add(v);
                 if (!port.drawn.has(v) && !hidden.has(v) && port.sectors.has(v) && pc.on("PC-THPS3-17"))
@@ -3581,6 +3630,8 @@ export function cmdConvert(args: Args): void {
         const world = thps3.readBsp(read(bspFile), bspFile);
         if (port !== null) {
             port.drawn = drawnSectors(world);
+            port.particles = new Map(thps3.bspParticleSystems(read(bspFile), bspFile).map((sys) => [sys.name, sys]));
+            port.particleTextures = new Map();
             port.sectors = new Set(world.sectors.map((sec) => sec.checksum));
             port.level = new scriptPort.Source(edit(read(qbFile)), "level");
             port.levelSources = null;
@@ -3682,6 +3733,8 @@ export function cmdConvert(args: Args): void {
             pc,
         );
         let text = nodeText;
+        // (round LEFTOUT34: the particle objects' textures, from the level's own folder - written below with the tdx)
+        if (port !== null) text += thps3Particles.loadParticleTexturesNs(name, port.particleTextures.keys());
         const careerLevel = career.levels.find((l) => l.loadScript.toLowerCase() === `load_${base}`.toLowerCase());
         const qbPath = path.join(levelDir, `${name}.qb`);
         const qbReport: string[] = [];
@@ -3732,6 +3785,24 @@ export function cmdConvert(args: Args): void {
         const goalNames: Names = goals?.names ?? new Map();
         const tdxFile = files.get("tdx")!;
         let tdx = thps3.readTdx(read(tdxFile), tdxFile);
+        if (port?.particleTextures.size) {
+            // (round LEFTOUT34: THPS3's particle textures as THUG2 pictures in the level's folder -
+            // thps3_particles.ts particleImage; loaded by the level's LoadAllParticleTextures)
+            const byName = new Map(tdx.map((t) => [t.name.toLowerCase(), t]));
+            const missing: string[] = [];
+            for (const [stem, texName] of [...port.particleTextures].sort((a, b) => compareStr(a[0], b[0]))) {
+                const t = byName.get(texName.toLowerCase()) ?? byName.get(stem.toLowerCase());
+                if (t === undefined) {
+                    missing.push(texName);
+                    continue;
+                }
+                fs.writeFileSync(path.join(levelDir, `${stem}.img.xbx`), thps3Particles.particleImage(t));
+            }
+            report.push(
+                `  particle textures: ${port.particleTextures.size - missing.length} from the level's dictionary` +
+                    (missing.length ? `; not in it (THUG2's default texture): ${missing.join(", ")}` : ""),
+            );
+        }
         let objects: [thps3.Sector[], ObjectMaterial[]] | null = null;
         // (each vehicle its own copy of its model: a LevelObject draws the sector of its node's name)
         const vehicles: thps3.Clump[] = [];

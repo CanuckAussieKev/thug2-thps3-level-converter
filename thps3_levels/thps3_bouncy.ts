@@ -22,6 +22,7 @@ import { checksum } from "thug2-level-converter-core/level_port/qb.ts";
 import type * as scriptPort from "thug2-level-converter-core/level_port/script_port.ts";
 import { Tok } from "thug2-level-converter-core/level_port/script_port.ts";
 import { pack } from "thug2-level-converter-core/lib/struct.ts";
+import { rewriteSources } from "./source_rewrites.ts";
 
 const BOUNCY_GO = checksum("BouncyObj_Go");
 const SET_VELOCITIES = checksum("RigidBody_SetVelocities");
@@ -56,44 +57,8 @@ export function thps3BouncyGo(toks: Tok[]): Tok[] | null {
 
 // `sources` (the translator's, as thps3_links.ts expandLinks gives them) with every `BouncyObj_Go` statement rewritten -
 // before translation, so the translator checks THUG2's command (its rigid-body member: run only by the converted bouncy
-// objects, BOUNCY context). A source with no such statement is returned as it is; one with some is copied (the sources
-// are shared by every level of a convert). Returns the sources and the count rewritten.
+// objects, BOUNCY context). Returns the sources and the count rewritten.
 export function rewriteBouncyGo(sources: readonly scriptPort.Source[]): [scriptPort.Source[], number] {
-    let count = 0;
-    const out = sources.map((s) => {
-        let copy: scriptPort.Source | null = null;
-        for (const [name, body] of s.scripts) {
-            if (!body.some((t) => t.t === 0x16 && t.name() === BOUNCY_GO)) continue;
-            const made: Tok[] = [];
-            let line: Tok[] = [];
-            const flush = (): void => {
-                // (the statement's command: its first name, after any random-choice tokens)
-                const k = line.findIndex((t) => t.t === 0x16);
-                if (k >= 0 && line[k]!.name() === BOUNCY_GO && line.slice(0, k).every((t) => !EOL.includes(t.t))) {
-                    const rewritten = thps3BouncyGo(line.slice(k));
-                    if (rewritten !== null) {
-                        made.push(...line.slice(0, k), ...rewritten);
-                        count += 1;
-                        line = [];
-                        return;
-                    }
-                }
-                made.push(...line);
-                line = [];
-            };
-            for (const t of body) {
-                line.push(t);
-                if (EOL.includes(t.t)) flush();
-            }
-            flush();
-            if (copy === null) {
-                copy = Object.create(Object.getPrototypeOf(s) as object) as scriptPort.Source;
-                Object.assign(copy, s);
-                (copy as { scripts: Map<number, Tok[]> }).scripts = new Map(s.scripts);
-            }
-            copy.scripts.set(name, made);
-        }
-        return copy ?? s;
-    });
-    return [out, count];
+    const [out, counts] = rewriteSources(sources, new Map([[BOUNCY_GO, thps3BouncyGo]]));
+    return [out, counts.get(BOUNCY_GO) ?? 0];
 }

@@ -217,7 +217,32 @@ export function usableNormals(sec: thps3.Sector): number[][] | null {
     return normals;
 }
 
-export function blendMode(code: number): [number, boolean] {
+// THPS3's own blend codes (round LEFTOUT34B): THPS3.exe sets a material pass's blend by the low byte of its blend word
+// (0x004F4420, a switch on 0..16 - D3D's BLENDOP / SRCBLEND / DESTBLEND), before the PS2 reading below applies. The
+// codes whose D3D blend is one of THUG2's modes: 0 ONE / ZERO (opaque), 3 SRCALPHA / INVSRCALPHA with a fixed alpha
+// (without one: as 4), 4 ONE / INVSRCALPHA (the texture's alpha over the destination: Canada's clouds, snowballs,
+// Sub's candelabra - read as the PS2's (Cs - Cd) * As + Cs, they were drawn opaque, hard-edged), 6 REVSUBTRACT SRCALPHA /
+// ONE (Cd - Cs As), 7 and 12 SRCALPHA / INVSRCALPHA (12 with the fixed alpha 0x1E, 0x23 or 0x50: SRCALPHA / SRCALPHA), 9 SRCALPHA / ONE (Cs As + Cd), 13 ZERO / SRCALPHA (Cd As). The
+// others (1 INVSRCALPHA / SRCALPHA, 2 INVSRCALPHA / ZERO, 5 and 14 nothing drawn, 8 SUBTRACT ZERO / INVSRCALPHA, 10
+// DESTCOLOR / SRCALPHA, 11, 15, 16) have no THUG2 mode - and codes above 16 THPS3.exe leaves to the state before:
+// both read as the PS2's register.
+const PC_BLENDS: ReadonlyMap<number, (fixedAlpha: number) => [number, boolean] | null> = new Map<
+    number,
+    (fixedAlpha: number) => [number, boolean] | null
+>([
+    [0, () => [0, false]],
+    [3, () => [5, false]],
+    [4, () => [5, false]],
+    [6, () => [3, false]],
+    [7, () => [5, false]],
+    [9, () => [1, false]],
+    [12, (f) => ([0x50, 0x23, 0x1e].includes(f) ? null : [5, false])],
+    [13, () => [7, false]],
+]);
+
+export function blendMode(code: number, fixedAlpha = 0): [number, boolean] {
+    const pc = PC_BLENDS.get(code & 0xff)?.(fixedAlpha);
+    if (pc) return pc;
     // THPS3's blend: the PS2's alpha register, (A - B) * C + D, two bits each from the bottom (A, B, D: 0 source
     // colour, 1 destination colour, 2 zero; C: 0 source alpha, 1 destination alpha, 2 the fixed alpha) - the
     // formulas THUG2's blend modes are named after: [mode, uses the fixed alpha].
@@ -273,7 +298,7 @@ export function toThug2Material(
     const texInfo = ns.texture ?? m.texture;
     let texture = texInfo ? textureChecksum(texInfo.name) : 0;
     if (texture && !textures.has(texture)) texture = 0;
-    const [mode] = blendMode(ns.blend);
+    const [mode] = blendMode(ns.blend, ns.fixedAlpha & 0xff);
     let flags = thug2Scene.PASS_SMOOTH;
     if (texture) flags |= thug2Scene.PASS_TEXTURED;
     if (mode === 0) flags |= thug2Scene.PASS_IGNORE_VERTEX_ALPHA;

@@ -13,6 +13,7 @@ import {
     appendRails,
     applyNodeEdits,
     applySpawns,
+    blendMode,
     CREATE_ONCE,
     CREATE_ONCE_SCRIPT,
     careerStartNodes,
@@ -562,4 +563,15 @@ test("Create of an object node by name: made once (CREATE_ONCE); prefix= and oth
     assert.equal(rw(prefix), prefix);
     assert.doesNotMatch(CREATE_ONCE_SCRIPT, /\bNOT\b/);
     assert.match(CREATE_ONCE_SCRIPT, /if ! IsAlive name=<name> \{\n {8}Create name=<name>/);
+});
+
+test("THPS3's own blend codes 0..16 read as THPS3.exe sets them (0x004F4420); the others as the PS2 register (round LEFTOUT34B)", () => {
+    assert.deepEqual(blendMode(4), [5, false]); // ONE / INVSRCALPHA: Canada's clouds, translucent (were opaque)
+    assert.deepEqual(blendMode(9), [1, false]);
+    assert.deepEqual(blendMode(13), [7, false]);
+    assert.deepEqual(blendMode(0), [0, false]);
+    assert.deepEqual(blendMode(0x44), [5, false]); // (above 16: the PS2's (Cs - Cd) As + Cd)
+    assert.deepEqual(blendMode(0x48), [1, false]);
+    assert.deepEqual(blendMode(12), [5, false]);
+    assert.notDeepEqual(blendMode(12, 0x23), [5, false]); // (SRCALPHA / SRCALPHA: no THUG2 mode, the PS2 reading)
 });

@@ -72,7 +72,8 @@ export function saveImport(
             for (let n = 1; n <= STAT_POINTS; n++)
                 levelBits.push({ level, bit: constants.int(`GOAL_STAT_POINT${n}`), flag: statPointFlag(p.level, n) });
     }
-    const globalFlags = [...constants.globalFlags]
+    // (a level's own unlock flag too: the level list sets it through a variable - flag=<flag>)
+    const globalFlags = [...new Set([...constants.globalFlags, ...openBy.keys()])]
         .filter((flag) => !constants.cleared.has(flag))
         .map((flag) => ({ bit: constants.int(flag), flag: openBy.get(flag) ?? flag }))
         .sort((a, b) => a.bit - b.bit || a.flag.localeCompare(b.flag));

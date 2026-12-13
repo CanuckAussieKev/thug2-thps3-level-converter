@@ -481,7 +481,10 @@ export function writeVehicleModel(port: Port, model: string, out: string, ns: st
     data = tex.writeTex(textures);
     tex.readTex(data, stem);
     fs.writeFileSync(path.join(dir, `${stem}.tex.xbx`), data);
-    common.nsCompile(ns, `${stem}_NodeArray = [\n]\n`, path.join(dir, `${stem}.qb`));
+    // The .qb THUG2 loads with every Vehicle's model (preload_node_model; its <stem>_NodeArray is the model's rails):
+    // a THPS3 car has none, so the file defines no node array - an empty one would still take one of the node
+    // manager's 20 node array slots (the level's, its sky's, ...), and Burnside's 24 car models ran past them.
+    common.nsCompile(ns, "// (no nodes of its own)\n", path.join(dir, `${stem}.qb`));
     const wheels = [...slots.values()].filter((s) => s >= 2).length;
     return (
         `vehicle model ${thps3Vehicles.thug2Model(model)}: ${scene.sectors.length} sector(s), ${wheels} wheel bone(s), ` +

@@ -1,0 +1,116 @@
+// NOT ORIGINAL (round SAVEIMPORT) - THPS3's career save imported into the ported career: the careers json's
+// `save_import` (career_save.ts) made from THPS3's own scripts, and a command that shows what a save would import.
+//
+// THPS3's save (Data\Settings\OptionsAndPros\main.opt - THPS3.exe's path builder 0x004147E0, written by 0x00414D50,
+// read by 0x00415710): the title "Options and Pros" as a C string, then one structure (save_buffer.ts) - the options,
+// records and one structure per pro skater (0x004BC950: version_number, appearance, info, Career, DeckFlags), then
+// CurrentSkater. Each skater's Career (0x004BB370) holds GoalFlags (16 levels x 2 words: bit <goal> of level <LevelNum>
+// - SetGoal 0x004BAF60), LevelFlags (the same shape: SetFlag 0x004BB260 - GOAL_STAT_POINT<n>, the letters, the deck) and
+// GlobalFlags (8 words - SetGlobalFlag 0x004BB1D0); the career is the current skater's, except global flags from
+// FIRST_SHARED_GLOBAL_FLAG (100) on, which are the first skater's (0x00420FE0).
+// What maps, from the scripts (no table here):
+//   - a goal: GoalFlags bit GOAL_<kind> of the level's LevelNum_<level> -> the ported goal <level>_classic_goal_<Kind>
+//     (thps3_career_scripts.ts GOAL_KINDS); a competition's GOAL_GOLD / SILVER / BRONZE bits -> its goal won with that
+//     place (THPS3 sets the bits of the medal got: the best one first);
+//   - a stat point: LevelFlags bit GOAL_STAT_POINT<n> -> the career's flag statPointFlag(level, n);
+//   - a global flag: every integer constant the scripts pass to SetGlobalFlag / GetGlobalFlag as `flag=` - by its name,
+//     except a ported level's unlock flag (LEVEL_UNLOCKED_<x>), which is the level's ported_career_open_<level>. A flag
+//     the scripts also clear (UnSetGlobalFlag) is state, not progress - a notice waiting to be shown (JUST_UNLOCKED_LEVEL,
+//     SKATESHOP_JUST_GOT_*), a cheat switched on, an option - and is not imported.
+
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { exitWith, isMain, print, runMain } from "thug2-level-converter-core/lib/cli.ts";
+import { importSave, importText, openFlag, type SaveConstants, type SaveImport } from "./career_save.ts";
+import { type Career, goalIds, NO_GOALS, type PortedLevel, statPointFlag } from "./thps3_career.ts";
+
+export const SAVE_FILE = ["Data", "Settings", "OptionsAndPros", "main.opt"];
+const KIND_CONSTANT: Readonly<Record<string, string>> = {
+    HighScore: "GOAL_HIGHSCORE",
+    ProScore: "GOAL_PROSCORE",
+    SickScore: "GOAL_SICKSCORE",
+    Skate: "GOAL_SKATE",
+    SecretTape: "GOAL_TAPE",
+    TrickSpot: "GOAL_TRICKSPOT",
+    Scripted1: "GOAL_SCRIPTED1",
+    Scripted2: "GOAL_SCRIPTED2",
+    Scripted3: "GOAL_SCRIPTED3",
+};
+const MEDALS: readonly [string, number][] = [
+    ["GOAL_GOLD", 1],
+    ["GOAL_SILVER", 2],
+    ["GOAL_BRONZE", 3],
+];
+const STAT_POINTS = 5; // GOAL_STAT_POINT1..5
+
+export function saveImport(
+    constants: SaveConstants,
+    career: Career,
+    ported: ReadonlyMap<string, PortedLevel>,
+    savePath: string,
+): SaveImport {
+    const goalBits: NonNullable<SaveImport["goal_bits"]> = [];
+    const levelBits: NonNullable<SaveImport["level_flag_bits"]> = [];
+    const openBy = new Map<string, string>();
+    for (const l of career.levels) {
+        const p = ported.get(l.loadScript.toLowerCase());
+        if (p === undefined) continue;
+        if (l.unlockFlag !== null) openBy.set(l.unlockFlag, openFlag(p.level));
+        const level = constants.int(l.levelNum);
+        for (const goal of goalIds(l, p.level, p.goals ?? NO_GOALS)) {
+            const kind = goal.slice(`${p.level}_classic_goal_`.length);
+            if (kind === "Competition")
+                for (const [medal, place] of MEDALS)
+                    goalBits.push({ level, bit: constants.int(medal), goal, medal: place });
+            else {
+                const constant = KIND_CONSTANT[kind];
+                if (constant === undefined) exitWith(`THPS3's save import: no goal bit for ${goal}`);
+                goalBits.push({ level, bit: constants.int(constant!), goal });
+            }
+        }
+        if (p.goals?.statPoints?.length)
+            for (let n = 1; n <= STAT_POINTS; n++)
+                levelBits.push({ level, bit: constants.int(`GOAL_STAT_POINT${n}`), flag: statPointFlag(p.level, n) });
+    }
+    // (a level's own unlock flag too: the level list sets it through a variable - flag=<flag>)
+    const globalFlags = [...new Set([...constants.globalFlags, ...openBy.keys()])]
+        .filter((flag) => !constants.cleared.has(flag))
+        .map((flag) => ({ bit: constants.int(flag), flag: openBy.get(flag) ?? flag }))
+        .sort((a, b) => a.bit - b.bit || a.flag.localeCompare(b.flag));
+    return {
+        game: "THPS3",
+        path: savePath,
+        container: "name_header",
+        names: constants.shortNames,
+        career: "skater",
+        level_words: 2,
+        shared_flags_from: constants.int("FIRST_SHARED_GLOBAL_FLAG"),
+        global_flags: globalFlags,
+        goal_bits: goalBits,
+        level_flag_bits: levelBits,
+        source: "THPS3.exe 0x00414D50 (the file), 0x004BC950 (a skater), 0x004BB370 (its Career), 0x00420FE0 (shared global flags); scripts/goal_scripts.qb, levels.qb, compress.qb",
+    };
+}
+
+// node thps3_save.ts <save (main.opt)> <careers/thps3.json>: what the save would import into the career.
+function main(): undefined {
+    const [save, json] = process.argv.slice(2);
+    if (save === undefined || json === undefined) exitWith("usage: thps3_save.ts <main.opt> <careers/thps3.json>");
+    const career = JSON.parse(fs.readFileSync(json!, "utf8")) as {
+        save_import?: SaveImport;
+        levels: { goals: string[] }[];
+        stats?: { names?: { name: string }[]; floor?: number };
+        skater_profile?: { skaters?: Record<string, unknown> };
+    };
+    if (career.save_import === undefined) exitWith(`${json}: no save_import (convert again)`);
+    const imported = importSave(career.save_import!, fs.readFileSync(save!), {
+        goals: career.levels.flatMap((l) => l.goals),
+        stat_names: career.stats?.names?.map((n) => n.name) ?? [],
+        stat_floor: career.stats?.floor ?? 0,
+        skaters: Object.keys(career.skater_profile?.skaters ?? {}),
+    });
+    print(`${path.basename(save!)}:\n${importText(imported)}`);
+    return undefined;
+}
+
+if (isMain(import.meta.url)) runMain(main);

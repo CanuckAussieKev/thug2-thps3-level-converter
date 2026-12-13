@@ -32,8 +32,6 @@ import * as thps3 from "./thps3.ts";
 import {
     ANIMAL_BIRD,
     ANIMAL_SHARK,
-    CAR,
-    CAR_BUS,
     CTF_COLOURS,
     findFolder,
     levelFiles,
@@ -65,9 +63,7 @@ const lower = (s: string): string => s.toLowerCase();
 // level's load_level_anims and <level>_setup).
 function ourScriptNames(level: string): Set<number> {
     const out = new Set(
-        [PED_WALK, PED_STAND, CAR, CAR_BUS, ANIMAL_BIRD, ANIMAL_SHARK, "load_level_anims", `${level}_setup`].map(
-            qb.checksum,
-        ),
+        [PED_WALK, PED_STAND, ANIMAL_BIRD, ANIMAL_SHARK, "load_level_anims", `${level}_setup`].map(qb.checksum),
     );
     for (const c of CTF_COLOURS) {
         out.add(qb.checksum(`TRG_CTF_${c}Script`));

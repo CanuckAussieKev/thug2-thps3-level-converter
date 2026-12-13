@@ -16,6 +16,7 @@ import {
     applyNodeEdits,
     applySpawns,
     blendMode,
+    CAR_REWRITES,
     CREATE_ONCE,
     CREATE_ONCE_SCRIPT,
     careerStartNodes,
@@ -687,4 +688,13 @@ test("levelCollides: sectors with a collidable face, only the solid models", () 
     assert.equal(collides(qb.checksum("Plain")), true);
     assert.equal(collides(qb.checksum("Bucket")), true);
     assert.equal(collides(qb.checksum("SI_ParticlesOff")), false);
+});
+
+test("THPS3's cars keep their own scripts; their Car_Generic01 call is THUG2's, silent (round T3LA)", () => {
+    const toks = [scriptPort.nameTok(qb.checksum("Car_Generic01"), 0), scriptPort.nameTok(qb.checksum("TurnDist"), 0)];
+    const out = CAR_REWRITES.get(qb.checksum("Car_Generic01"))!(toks);
+    assert.deepEqual(
+        out.map((t) => t.name()),
+        [qb.checksum("Car_Generic01"), qb.checksum("TurnDist"), qb.checksum("NoSound")],
+    );
 });

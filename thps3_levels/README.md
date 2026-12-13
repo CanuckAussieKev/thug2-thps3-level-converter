@@ -105,12 +105,15 @@ start of offline free skate (start_state.ts: node flags, then the start scripts 
   (thug2-level-converter-core/level_port/script_port.ts) and run from a setup script; peds as THPS3's own people (models, skeletons and
   animations: thps3_skin.ts, thps3_peds.ts; `--thug2-peds`: THUG2's people)
   driven by THUG2's ped AI, pros and crowds as THUG2's people, resting birds and
-  sharks as THUG2's animals, traffic as THUG2's cars (Car_Generic01), other vehicles and moving game objects as
-  LevelObjects of their THPS3 models, proximity nodes as THUG2's own ProximNodes (their `if inside` THUG2's Inside) - what's brought and what's
+  sharks as THUG2's animals, traffic as THUG2's cars running THPS3's own car scripts (their Car_Generic01 THUG2's,
+  silent), other vehicles and moving game objects as LevelObjects of their THPS3 models (the vehicles solid - their
+  drawn model's collision, as THPS3's knock the skater down or carry him), proximity nodes as THUG2's own ProximNodes (their `if inside` THUG2's Inside) - what's brought and what's
   left out per level. Obj_RotX / Y / Z with `deceleration` (a drag in THPS3, "slow
   down to `speed`" in THUG2 - as is, the turn runs away) are rewritten to what THPS3 does: thps3_rotation.ts. Kill zones: trigger scripts that call SK3_KillSkater(_Water) or a
   level script that does (CJR_Foun_Kill_Skater_Molten...) become THUG2's SK3_KillSkater(_Water) with the call's
   messages and colour and a restart (thug2-level-converter-core/level_port/nodes.ts).
+  THPS3's `prefix="X"` finds every node whose name starts with X; the texts THUG2's prefix rule misses are the level's
+  `<level>_NodeArray_string_prefixes` (thps3_prefixes.ts) - LA's earthquake checker, for one.
 - Objects not there at the start: an EnvironmentObject without CreatedAtStart is kept only when the level's start
   scripts create it (Create name= / prefix=, followed from Load_<lvl>, its once_on_startup, the Player1 restart's
   trigger script and the goal parameters' Goal_Start_Script - Airport's areas are made that way); the others (a

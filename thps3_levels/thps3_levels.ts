@@ -4041,13 +4041,16 @@ ${thps3Career.loadCamerasScript(name, usedCameras)}`,
             path.join(out, "careers", careerTricks.SCRIPTS_FOLDER("thps3")),
         );
         json.trick_set = { scripts: careerTricks.SCRIPTS_FOLDER("thps3"), source: "THPS3 Data\\Scripts" };
+        const read = careerTricks.readScripts(
+            sortedGlobQb(scriptsDir).map((p) => ({ data: fs.readFileSync(p), label: path.win32.basename(p) })),
+        );
         const profile = careerTricks.skaterProfile(
-            sortedGlobQb(scriptsDir).map((p) => new qb.QbFile(fs.readFileSync(p), path.win32.basename(p))),
+            read.files,
             "THPS3 Data\\Scripts\\skater_profile.qb master_skater_list (default_trick_mapping, specials)",
         );
         if (profile !== undefined) json.skater_profile = profile;
         report.push(
-            `career: THPS3's tricks - ${staged} scripts staged; skater profile ${profile === undefined ? "NONE (no custom skater)" : `${Object.keys(profile.trick_mapping).length} keys, ${profile.specials.length} specials, ${Object.keys(profile.skaters).length} pros`}`,
+            `career: THPS3's tricks - ${staged} scripts staged (${read.unread.length ? `not read for the profile: ${read.unread.join(", ")}` : "all read"}); skater profile ${profile === undefined ? "NONE (no custom skater)" : `${Object.keys(profile.trick_mapping).length} keys, ${profile.specials.length} specials, ${Object.keys(profile.skaters).length} pros`}`,
         );
         // (round C4MUSIC) THPS3's soundtrack: its songs into streams\music, the career's playlist (thps3_music.ts)
         json.music = thps3Music.writeMusic(args.thps3, out, report);

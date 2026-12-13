@@ -1457,12 +1457,9 @@ export function createOnceRewrite(
     ]);
 }
 export const FEMALE = "random_female_profile";
-// THPS3's traffic runs THPS3's own Car_Generic01 (round T3CARS: under thps3Vehicles.OWN_PREFIX's name - THUG2 has a
-// script of the name), which plays THPS3's car loop unless told NoSound: THPS3's car sounds are the game's own (not
-// loaded by its scripts - not converted, thps3_sounds.ts), so the call stays silent as before.
-export const CAR_REWRITES: ReadonlyMap<number, (toks: scriptPort.Tok[]) => scriptPort.Tok[]> = new Map([
-    [qb.checksum(`${thps3Vehicles.OWN_PREFIX}Car_Generic01`), scriptPort.withBareFlag("NoSound")],
-]);
+// (round T3CARS: THPS3's traffic runs THPS3's own Car_Generic01 - under thps3Vehicles.OWN_PREFIX's name, THUG2 has a
+// script of the name - as THPS3 called it: playing THPS3's car loop where the level loads it (Burnside's, Los Angeles'
+// startup scripts; thps3_sounds.ts brings it). Before, every call was given NoSound: a silent car.)
 // The port's stand-ins: THUG2's ped AI in place of THPS3's walkers (pedestrian()) - their scripts. (THPS3's vehicles
 // are THPS3's own since round T3CARS: its models, its scripts - vehicle().)
 export const STAND_IN_SCRIPTS: readonly string[] = [PED_WALK, PED_STAND];
@@ -2119,7 +2116,6 @@ export function portScripts(
                     ...ROTATION_REWRITES,
                     ...createOnce,
                     ...PAUSE_REWRITES,
-                    ...CAR_REWRITES,
                     [qb.checksum("MakeSkaterGoto"), skaterGoto(() => freeTr?.translating ?? null)],
                 ]),
                 freeStyles,
@@ -2240,7 +2236,6 @@ export function portScripts(
                             ...ROTATION_REWRITES,
                             ...createOnce,
                             ...PAUSE_REWRITES,
-                            ...CAR_REWRITES,
                             ...(ped !== null ? careerScripts.animRewrites(ped) : []),
                             ...careerScripts.cameraRewrites(port.careerCameras),
                             [qb.checksum("MakeSkaterGoto"), skaterGoto(() => running.tr?.translating ?? null)],

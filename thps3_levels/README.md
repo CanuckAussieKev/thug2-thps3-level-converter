@@ -108,7 +108,7 @@ start of offline free skate (start_state.ts: node flags, then the start scripts 
   driven by THUG2's ped AI, pros and crowds as THUG2's people, resting birds and
   sharks as THUG2's animals, every vehicle (traffic, police cars, karts, boats, planes) as a THUG2 Vehicle with its
   THPS3 model on a skeleton of its own - wheels steered and spun - running THPS3's own scripts (Car_Generic01 and the
-  other names THUG2 also has under THPS3_ names; silent), made when THPS3 makes it, meeting the skater by its box as
+  other names THUG2 also has under THPS3_ names; their car loop where the level loads it), made when THPS3 makes it, meeting the skater by its box as
   THPS3's did - Carplant / CarBail / FlailLeft (thps3_vehicles.ts; the engine's car contact) -, THUGPRO's Vehicle sets
   (TPN-THPS3-3) and PC-THPS3-15's props as LevelObjects (solid: their drawn model's collision), moving game objects as
   LevelObjects of their THPS3 models, proximity nodes as THUG2's own ProximNodes (their `if inside` THUG2's Inside) - what's brought and what's

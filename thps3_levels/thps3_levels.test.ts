@@ -16,7 +16,6 @@ import {
     applyNodeEdits,
     applySpawns,
     blendMode,
-    CAR_REWRITES,
     CREATE_ONCE,
     CREATE_ONCE_SCRIPT,
     careerStartNodes,
@@ -765,17 +764,6 @@ test("levelCollides: sectors with a collidable face, every vehicle, the solid pr
     assert.equal(collides(qb.checksum("Crate")), false);
     assert.equal(collides(qb.checksum("Bucket")), true);
     assert.equal(collides(qb.checksum("SI_ParticlesOff")), false);
-});
-
-test("THPS3's cars keep their own scripts, THPS3's Car_Generic01 among them, silent (rounds T3LA, T3CARS)", () => {
-    const own = qb.checksum("THPS3_Car_Generic01");
-    const toks = [scriptPort.nameTok(own, 0), scriptPort.nameTok(qb.checksum("TurnDist"), 0)];
-    const out = CAR_REWRITES.get(own)!(toks);
-    assert.deepEqual(
-        out.map((t) => t.name()),
-        [own, qb.checksum("TurnDist"), qb.checksum("NoSound")],
-    );
-    assert.equal(CAR_REWRITES.has(qb.checksum("Car_Generic01")), false);
 });
 
 test("waypoints keep THPS3's SpawnObjScript for its own walkers (its cars too); a THUG2 stand-in's path keeps it off (rounds SHPPED, T3CARS)", () => {

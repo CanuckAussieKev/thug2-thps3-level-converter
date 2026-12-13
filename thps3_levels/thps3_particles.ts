@@ -29,6 +29,7 @@
 // SetParticleSysVisibility is THUG2's Visible / Invisible name=<the node> (set_node_hidden: a particle object's hidden
 // flag - drawn or not, as THPS3's): rewritten so in the scripts' sources (thps3_levels.ts rewriteParticleSwitches) before translation.
 
+import type { QbFile, Statement } from "thug2-level-converter-core/level_port/qb.ts";
 import * as qb from "thug2-level-converter-core/level_port/qb.ts";
 import { Name, Struct, Vector } from "thug2-level-converter-core/level_port/qb.ts";
 import type { Tok } from "thug2-level-converter-core/level_port/script_port.ts";
@@ -251,5 +252,53 @@ export function particleVisibility(toks: Tok[]): Tok[] | null {
         new TokClass(0x16, pack("<I", system), at),
     ];
 }
+
+// The scripts of `qbs` that only hide particle systems (round SILIGHT): at least one `SetParticleSysVisibility ...
+// visible=0` of their own or in a script they call (any name in a statement), and no `visible=1` anywhere in them.
+// THPS3 makes every system visible (the constructor's visible byte, 0x004FFCE3) and its start hides the ones its scripts
+// show later: a trigger node made at the start whose script is such a script (Skater Island's SI_ParticlesOff runs
+// ALF_SI_ParticlesOff: the cannon flashes, sparks, smoke and sprinklers off). A script that shows systems as well (the
+// cannons' firing, which hides its flashes again after) is not one: that is a game event, not the start's state.
+export function hidingScripts(qbs: readonly QbFile[]): Set<number> {
+    const switches = (line: Statement): boolean | null => {
+        // (the line's SetParticleSysVisibility: true shows, false hides; null: not one)
+        if (line.length < 2 || line[0]![0] !== 0x16 || nameValue(line[0]![1]) !== SET_PARTICLE_SYS_VISIBILITY)
+            return null;
+        for (let i = 1; i + 2 < line.length; i++) {
+            if (line[i]![0] !== 0x16 || line[i + 1]![0] !== 0x07) continue;
+            if (nameValue(line[i]![1]) === VISIBLE && line[i + 2]![0] === 0x17)
+                return line[i + 2]![1].readInt32LE(0) > 0;
+        }
+        return null;
+    };
+    const scripts = new Map<number, Statement[]>();
+    for (const q of qbs) for (const [k, v] of q.scripts) if (!scripts.has(k)) scripts.set(k, v);
+    const hides = new Set<number>();
+    const shows = new Set<number>();
+    for (let changed = true; changed; ) {
+        changed = false;
+        for (const [name, lines] of scripts) {
+            for (const line of lines) {
+                const own = switches(line);
+                const called = line.flatMap(([t, payload]) =>
+                    t === 0x16 && payload.length === 4 ? [nameValue(payload)] : [],
+                );
+                const h = own === false || called.some((c) => hides.has(c));
+                const s = own === true || called.some((c) => shows.has(c));
+                if (h && !hides.has(name)) {
+                    hides.add(name);
+                    changed = true;
+                }
+                if (s && !shows.has(name)) {
+                    shows.add(name);
+                    changed = true;
+                }
+            }
+        }
+    }
+    return new Set([...hides].filter((n) => !shows.has(n)));
+}
+
+const nameValue = (payload: Buffer): number => payload.readUInt32LE(0);
 
 export const PARTICLE_REWRITES = new Map([[SET_PARTICLE_SYS_VISIBILITY, particleVisibility]]);

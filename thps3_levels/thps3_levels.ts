@@ -2846,6 +2846,21 @@ function compatName(text: string, names: Names): Name {
     return new Name(c);
 }
 
+// The nodes THPS3 makes at its start whose trigger script hides particle systems (thps3Particles.hidingScripts): THPS3
+// makes every system visible and these hide the ones its scripts show later, so they have to run in every mode (round
+// SILIGHT: THUGPRO's TP-14 took CreatedAtStart off Skater Island's SI_ParticlesOff - its own levels have their own
+// particles - and the six cannon flashes, sprites 2000 units wide, drew all the time).
+export function particleHidingNodes(array: readonly QbValue[], qbs: readonly QbFile[]): Set<number> {
+    const hiding = thps3Particles.hidingScripts(qbs);
+    const out = new Set<number>();
+    for (const n of array) {
+        if (!(n instanceof Struct) || !(n.get("Name") instanceof Name) || !n.hasFlag("CreatedAtStart")) continue;
+        const script = n.get("TriggerScript");
+        if (script instanceof Name && hiding.has(script.value)) out.add(nameOf(n));
+    }
+    return out;
+}
+
 // TP-13 .. TP-17 (the user's decision 2026-10-20): THUGPRO's hand edits applied to THPS3's own node array, in place
 // (each changed node replaced by an edited copy), before anything is made of it - the converter then treats the
 // nodes as if THPS3 had them so (a node made CreatedAtStart is there at the start, game objects are drawn where they
@@ -2855,6 +2870,7 @@ export function applyNodeEdits(
     array: QbValue[],
     names: Names,
     edits: NodeEditsCompat | undefined,
+    keepCreated: ReadonlySet<number> = new Set(),
 ): [string, Set<number>] {
     const removed = new Set<number>();
     if (edits === undefined) return ["", removed];
@@ -2885,7 +2901,10 @@ export function applyNodeEdits(
     }
     for (const [name, f] of Object.entries(edits.flags)) {
         const done = edit(name, (node) => {
-            for (const flag of f.remove) node.removeFlag(flag);
+            // (round SILIGHT: `keepCreated` - the nodes whose start script hides THPS3's particle systems keep THPS3's
+            // CreatedAtStart: THUGPRO made its own particles and dropped it, ours are THPS3's - particlesHidedAtStart)
+            for (const flag of f.remove)
+                if (flag !== "CreatedAtStart" || !keepCreated.has(compatName(name, names).value)) node.removeFlag(flag);
             for (const flag of f.add) if (!node.hasFlag(flag)) node.entries.push([null, compatName(flag, names)]);
         });
         if (done) counts.flags += 1;
@@ -3090,7 +3109,12 @@ export function convertNodeArray(
     const thps3Nodes = [...array];
     // TP-13 .. TP-17: THUGPRO's hand edits, into THPS3's array itself (q's: objectSectors places the game objects
     // from it too)
-    const [editReport, removedNames] = applyNodeEdits(array, names, ctfCompat.edits);
+    const [editReport, removedNames] = applyNodeEdits(
+        array,
+        names,
+        ctfCompat.edits,
+        particleHidingNodes(array, [q, ...globalQbs]),
+    );
     // (THPS3's `<command> Links` statements made to name the running node's links - thps3_links.ts; the career's copy
     // too, from the same TriggerScripts)
     let linksReport = "";

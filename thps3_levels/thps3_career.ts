@@ -990,6 +990,8 @@ export function careerJson(
                 : {}),
             // (THPS3's StartRunScript starts a competition level's competition with the run: CompIntroSequence)
             ...(l.competition !== null ? { start_goal: `${p.level}_classic_goal_Competition` } : {}),
+            // (and IsCompetition, THPS3.exe 0x00420690, is true there: the pause menu's Restart Comp / End Competition)
+            ...(l.competition !== null ? { competition: true } : {}),
             unlock,
             source: `scripts/goal_scripts.qb StartRunScript (CareerLevelIs ${l.levelNum})`,
         };

@@ -24,6 +24,8 @@ import {
     legacyName,
     levelName,
     PAUSE_REWRITES,
+    PED_WALK,
+    planWaypointSpawns,
     solidCollision,
     textureChecksum,
     toThug2Material,
@@ -591,4 +593,47 @@ test("free skate keeps the career's commands; PauseSkaters / UnPauseSkaters paus
 
 test("THPS3's kill commands are kept as THUG2's of the names, in free skate and the career (round WATERKILL)", () => {
     for (const m of ["KillSkater", "SK3_KillSkater", "SK3_KillSkater_Water"]) assert.ok(FREE_SKATE_KEPT.includes(m), m);
+});
+
+test("waypoints keep THPS3's SpawnObjScript for its own walkers; a THUG2 stand-in's path keeps it off (round SHPPED)", () => {
+    // (the class names the node arrays name - nodes.classOf reads them through the names)
+    const names = new Map(["Waypoint", "GameObject", "Pedestrian"].map((c) => [qb.checksum(c), c]));
+    const wp = (name: string, script: string | null, links: number[] = []): Struct =>
+        new Struct([
+            [n("Name"), n(name)],
+            [n("Class"), n("Waypoint")],
+            ...(script !== null ? [[n("SpawnObjScript"), n(script)] as qb.Entry] : []),
+            ...(links.length ? [[n("Links"), links] as qb.Entry] : []),
+        ]);
+    const converted = [
+        // (0-1: a path nothing links to - a script starts its object along it, as Cruise Ship's flying ped)
+        wp("FlyPath01", null, [1]),
+        wp("FlyPath02", "Splash"),
+        // (2-3: a game object's path)
+        new Struct([
+            [n("Name"), n("Prop")],
+            [n("Class"), n("GameObject")],
+            [n("Links"), [3]],
+        ]),
+        wp("PropPath", "BreakWall"),
+        // (4-5: a THUG2 ped AI stand-in's path)
+        new Struct([
+            [n("Name"), n("Walker")],
+            [n("Class"), n("Pedestrian")],
+            [n("TriggerScript"), n(PED_WALK)],
+            [n("Links"), [5]],
+        ]),
+        wp("PedPath", "RampSettings"),
+    ];
+    const plan = planWaypointSpawns(converted, names, () => true);
+    assert.equal(plan.kept, 2);
+    assert.equal(plan.standIn, 1);
+    assert.deepEqual([...plan.drop], [converted[5]]);
+    assert.deepEqual(
+        plan.roots.map(([s, c]) => [s, c]),
+        [
+            [qb.checksum("Splash"), scriptPort.OBJECT],
+            [qb.checksum("BreakWall"), scriptPort.OBJECT],
+        ],
+    );
 });

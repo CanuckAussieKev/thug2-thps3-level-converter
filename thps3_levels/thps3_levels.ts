@@ -23,6 +23,7 @@ import { mipDown } from "thug2-level-converter-core/level_port/mips.ts";
 import * as movers from "thug2-level-converter-core/level_port/movers.ts";
 import * as nodes from "thug2-level-converter-core/level_port/nodes.ts";
 import * as overlayBias from "thug2-level-converter-core/level_port/overlay_bias.ts";
+import * as pathSpawns from "thug2-level-converter-core/level_port/path_spawns.ts";
 import * as pedRigs from "thug2-level-converter-core/level_port/ped_rigs.ts";
 import * as pedsCars from "thug2-level-converter-core/level_port/peds_cars.ts";
 import * as portedLevels from "thug2-level-converter-core/level_port/ported_levels.ts";
@@ -1349,6 +1350,8 @@ export const CAR_MODELS: readonly [readonly string[], readonly string[]][] = [
 ];
 export const CAR = "thps3_car";
 export const CAR_BUS = "thps3_car_bus";
+// The port's stand-ins' own scripts: THUG2's ped AI and cars in place of THPS3's walkers (pedestrian(), car()).
+export const STAND_IN_SCRIPTS: readonly string[] = [PED_WALK, PED_STAND, CAR, CAR_BUS];
 export const CAR_SCRIPTS = `script ${CAR} {\n    Car_Generic01 NoSound \n}\nscript ${CAR_BUS} {\n    Car_Generic01 NoSound Bus \n}\n`;
 // THPS3's goal models (career pickups): left out.
 export const GOAL_MODELS = ["letter_", "stat_point", "deck_icon", "secret_tape"];
@@ -1651,10 +1654,15 @@ export class PortedNodes {
                     [key(n, "ContinueWeight"), new Float(1.0)],
                 ];
             }
+            // (SpawnObjScript / params: the script an object arriving at the node runs - THPS3's as THUG2's,
+            // KinematicsModule::arrive_at_node; core path_spawns.ts, round SHPPED: before, every THPS3 waypoint lost
+            // them - Cruise Ship's flying ped's splash, the rolling propeller's breakage. portScripts takes them off the
+            // waypoints no object can run them for.)
             const s = new Struct([
                 ...this.base(node, "Waypoint"),
                 ...flags,
                 ...ped,
+                ...pathSpawns.spawnEntries(node),
                 ...(links ? [[key(n, "Links"), links] as qb.Entry] : []),
             ]);
             this.ids.add(s);
@@ -1873,6 +1881,50 @@ export function loadAnimsNs(animals: Iterable<string>, own: readonly [string, st
     return `${scripts}script load_level_anims {\n${all.map((a) => `    ${a} \n`).join("")}}\n`;
 }
 
+// The waypoints' SpawnObjScript plan (core path_spawns.ts planSpawns; round SHPPED). A path walked by one of the port's
+// THUG2 stand-ins - THUG2's cars and ped AI in place of THPS3's walkers, which run THUG2's scripts, not THPS3's:
+// STAND_IN_SCRIPTS - keeps its SpawnObjScript off, as before the round: whether THPS3's path scripts run on the
+// stand-ins is the user's decision, not this round's (Burn's car-spawn scripts end in `die` after a Create of a car the
+// port leaves out: the stand-in cars would vanish). `standIn`: how many of `drop` are such waypoints.
+export function planWaypointSpawns(
+    converted: readonly Struct[],
+    names: Names,
+    usable: (script: number, context: scriptPort.Context) => boolean,
+): pathSpawns.SpawnPlan & { standIn: number } {
+    const standIns = new Set(STAND_IN_SCRIPTS.map(qb.checksum));
+    const isStandIn = (node: Struct): boolean => {
+        const script = node.get("TriggerScript");
+        return script instanceof Name && standIns.has(script.value);
+    };
+    const empty = new Struct([]);
+    const ownWalkers = pathSpawns.pathContexts(
+        converted.map((n) => (isStandIn(n) ? empty : n)),
+        names,
+    );
+    // (the other walkers out; the waypoints stay - the walk goes through them)
+    const standInWalked = pathSpawns.pathContexts(
+        converted.map((n) => (isStandIn(n) || pathSpawns.walkerContext(n, names) === null ? n : empty)),
+        names,
+    );
+    const walkedByStandIn = (n: Struct): boolean => {
+        const name = n.get("Name");
+        return name instanceof Name && standInWalked.has(name.value);
+    };
+    const plan = pathSpawns.planSpawns(
+        converted.filter((n) => !walkedByStandIn(n)),
+        names,
+        usable,
+        ownWalkers,
+    );
+    let standIn = 0;
+    for (const n of converted) {
+        if (!walkedByStandIn(n) || !(n.get(pathSpawns.SPAWN_SCRIPT) instanceof Name)) continue;
+        plan.drop.add(n);
+        standIn += 1;
+    }
+    return { ...plan, standIn };
+}
+
 export function portScripts(
     port: Port,
     converted: Struct[],
@@ -1979,6 +2031,16 @@ export function portScripts(
     for (const s of starts) roots.push([s, scriptPort.NONE]);
     // (TPN-THPS3: the THPS3 scripts THUGPRO's new nodes and scripts use)
     for (const [s, context] of extra.roots) if (tr.canBring(s)) roots.push([s, context]);
+    // The waypoints' SpawnObjScript (round SHPPED, as THAW's - core path_spawns.ts): kept for the scripts that can run
+    // for the objects walking the path - THUG2's own or brought along here (free skate and the career copy: `roots`) -
+    // and taken off the others
+    const spawnUsable = (script: number, context: scriptPort.Context): boolean =>
+        tr.scriptAvailable(script) && (!port.thug2.scripts.has(script) || tr.thug2ScriptOk(script, [context]));
+    const spawns = planWaypointSpawns(converted, names, spawnUsable);
+    roots.push(...spawns.roots);
+    made.counts.set("waypoint scripts kept (SpawnObjScript)", spawns.kept);
+    made.counts.set("waypoint scripts on THUG2 stand-ins' paths (taken off)", spawns.standIn);
+    made.counts.set("waypoint scripts nothing can run (taken off)", pathSpawns.dropSpawns(spawns) - spawns.standIn);
     const out = tr.run(roots);
     // (round LEFTOUT34B: free skate's message styles - a THPS3 global of a THUG2 script's name is never brought, as the
     // career's below)

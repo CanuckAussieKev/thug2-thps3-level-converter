@@ -380,6 +380,30 @@ test("goal peds: followed through the create-once rewrite and through the object
     assert.deepEqual(cs.goalPeds(scripts, peds, objects).sort(), ["Thin", "Axe", "Grom"].map(qb.checksum).sort());
 });
 
+test("goal peds: the peds a goal's own script creates or flags, whatever their own scripts reach (round SHPPED)", () => {
+    // (Cruise Ship's prop cut scene: the goal's script creates the flying ped and flags it; the ped's own script flies it
+    // along its path and names no goal. A script that reaches no goal starting a ped doesn't make it a goal ped.)
+    const scripts = new Map<number, Buffer>([
+        [
+            qb.checksum("PropLogic"),
+            code([cs.CREATE_ONCE_NAME, "Name", "=", "Flyer"], ["SendFlag", "Name", "=", "Flagged", "BOARD"], ["Done"]),
+        ],
+        [qb.checksum("Done"), code(["Got_Scripted2"])],
+        [qb.checksum("FlyerScript"), code(["Obj_FollowPathLinked"])],
+        [qb.checksum("FlaggedScript"), code(["Obj_FlagSet", "BOARD"])],
+        [qb.checksum("Ambient"), code(["Create", "Name", "=", "Walker"])],
+        [qb.checksum("WalkerScript"), code(["Obj_FollowPathLinked"])],
+    ]);
+    const peds = new Map(
+        [
+            ["Flyer", "FlyerScript"],
+            ["Flagged", "FlaggedScript"],
+            ["Walker", "WalkerScript"],
+        ].map(([p, s]) => [qb.checksum(p!), qb.checksum(s!)]),
+    );
+    assert.deepEqual(cs.goalPeds(scripts, peds).sort(), ["Flyer", "Flagged"].map(qb.checksum).sort());
+});
+
 test("CareerLevelIs is decided for the level the career copy is for", () => {
     const name = (text: string): Buffer => {
         const b = Buffer.alloc(5);

@@ -1632,9 +1632,9 @@ export class PortedNodes {
                 ...(bouncy ? ([[null, key(n, "Bouncy")]] as qb.Entry[]) : []),
                 [key(n, "Type"), key(n, "Normal")],
                 ...this.flags(node),
-                // (THPS3's vehicles move wherever the camera is: never suspended; THPS3's LOD models not used - every
-                // object is drawn at full detail)
-                [null, key(n, "NeverSuspend")],
+                [key(n, "SuspendDistance"), 0],
+                [key(n, "lod_dist1"), 10000],
+                [key(n, "lod_dist2"), 10001],
                 ...(links ? [[key(n, "Links"), links] as qb.Entry] : []),
             ],
             node,
@@ -1909,9 +1909,9 @@ export class PortedNodes {
                 [null, key(n, "NoSkitch")],
                 [key(n, "model"), thps3Vehicles.thug2Model(model)],
                 [key(n, "skeletonName"), key(n, thps3Vehicles.SKELETON)],
-                [key(n, "SuspendDistance"), 0],
-                [key(n, "lod_dist1"), 10000],
-                [key(n, "lod_dist2"), 10001],
+                // (THPS3's vehicles move wherever the camera is: never suspended; THPS3's LOD models not used - every
+                // object is drawn at full detail)
+                [null, key(n, "NeverSuspend")],
                 [key(n, "ContactBoxMin"), new Vector("vector", lo)],
                 [key(n, "ContactBoxMax"), new Vector("vector", hi)],
                 ...(links ? [[key(n, "Links"), links] as qb.Entry] : []),

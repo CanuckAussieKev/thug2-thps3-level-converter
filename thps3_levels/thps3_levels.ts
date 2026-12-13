@@ -1276,6 +1276,26 @@ export const SAME_AS_THUG2: readonly string[] = [
     "SK3_KillSkater_Water",
 ];
 
+// MakeSkaterGoto in THPS3's scripts: core's rule (script_port skaterGotoRewrite - a literal state kept where THUG2's
+// skater has it, THPS3's holding states left out of its restarts' scripts) and a state given by a parameter (round
+// T3COMP): THPS3's competition sequences' `MakeSkaterGoto <CompSkaterWaitStart>` (comp_scripts.qb lines 141 and 275, the
+// only two in THPS3's scripts) go to the caller's script, brought with the step's parameters (thps3_career.ts
+// compStepScripts) - kept as THPS3 runs it, outside a restart's script. Core's rule reads a literal state only and left
+// them out: the skater wasn't held at the start while a heat waited for X - he skated, and the X that began the heat
+// put him back at the start.
+export function skaterGotoRewrite(
+    holds: ReadonlySet<number>,
+    restarts: ReadonlySet<number>,
+    current: () => number | null,
+): (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null {
+    const literal = scriptPort.skaterGotoRewrite(holds, restarts, current);
+    return (toks) => {
+        if (toks[1]?.t !== 0x2d || toks[2]?.t !== 0x16) return literal(toks);
+        const script = current();
+        return script !== null && restarts.has(script) ? null : toks;
+    };
+}
+
 // THPS3's PauseSkaters / UnPauseSkaters (THPS3.exe 0x0041E5D0 / 0x0041E6E0) pause and resume the run clock as well as the
 // skaters (the skate module's byte +0x70, 0x0044A150 - what its PauseClock / UnpauseClock set): THUG2's with the engine's
 // `clock` flag (src/game/commands/world_cfuncs.cpp, NOT ORIGINAL; round LEFTOUT34B). PauseClock / UnpauseClock
@@ -1927,7 +1947,7 @@ export function portScripts(
     const holds = scriptPort.holdingStates(sources);
     const restarts = scriptPort.restartScripts(array);
     const skaterGoto = (current: () => number | null): ((toks: scriptPort.Tok[]) => scriptPort.Tok[] | null) =>
-        scriptPort.skaterGotoRewrite(holds, restarts, current);
+        skaterGotoRewrite(holds, restarts, current);
     let freeTr: scriptPort.Translator | null = null;
     const tr = new scriptPort.Translator(
         sources,

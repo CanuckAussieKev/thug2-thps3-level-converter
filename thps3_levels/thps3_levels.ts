@@ -38,6 +38,7 @@ import {
     Struct,
     Vector,
 } from "thug2-level-converter-core/level_port/qb.ts";
+import * as scriptEffects from "thug2-level-converter-core/level_port/script_effects.ts";
 import * as scriptPort from "thug2-level-converter-core/level_port/script_port.ts";
 import * as careerTricks from "thug2-level-converter-core/level_port/skater_profile.ts";
 import * as staging from "thug2-level-converter-core/level_port/staging.ts";
@@ -53,6 +54,7 @@ import { requireNs } from "thug2-level-converter-core/lib/neverscript.ts";
 import { Float, floorMod, maxOf, minOf, roundHalfEven, roundTo } from "thug2-level-converter-core/lib/numbers.ts";
 import { StructError, unpackNumbers } from "thug2-level-converter-core/lib/struct.ts";
 import { compareStr, decodeLatin1, hex8, valueText } from "thug2-level-converter-core/lib/text.ts";
+import * as editEffects from "thug2-thugpro-compat/edit_effects.ts";
 import * as handEdits from "thug2-thugpro-compat/hand_edits.ts";
 import * as compat from "thug2-thugpro-compat/profile.ts";
 import * as thugproGoals from "thug2-thugpro-compat/thugpro_goals.ts";
@@ -2935,40 +2937,41 @@ function compatName(text: string, names: Names): Name {
     return new Name(c);
 }
 
-// The nodes THPS3 makes at its start whose trigger script hides particle systems (thps3Particles.hidingScripts): THPS3
-// makes every system visible and these hide the ones its scripts show later, so they have to run in every mode (round
-// SILIGHT: THUGPRO's TP-14 took CreatedAtStart off Skater Island's SI_ParticlesOff - its own levels have their own
-// particles - and the six cannon flashes, sprites 2000 units wide, drew all the time).
-export function particleHidingNodes(array: readonly QbValue[], qbs: readonly QbFile[]): Set<number> {
-    const hiding = thps3Particles.hidingScripts(qbs);
-    const out = new Set<number>();
-    for (const n of array) {
-        if (!(n instanceof Struct) || !(n.get("Name") instanceof Name) || !n.hasFlag("CreatedAtStart")) continue;
-        const script = n.get("TriggerScript");
-        if (script instanceof Name && hiding.has(script.value)) out.add(nameOf(n));
-    }
-    return out;
-}
-
 // TP-13 .. TP-17 (the user's decision 2026-10-20): THUGPRO's hand edits applied to THPS3's own node array, in place
 // (each changed node replaced by an edited copy), before anything is made of it - the converter then treats the
 // nodes as if THPS3 had them so (a node made CreatedAtStart is there at the start, game objects are drawn where they
-// were moved to...). Moved nodes keep THPS3's Position (z negated from THUG2's world). Returns [report, the names of
-// the removed nodes (TP-16: left out as the converter leaves out its hidden ones, sectors and nodes)].
+// were moved to...). Moved nodes keep THPS3's Position (z negated from THUG2's world). An edit that changes nothing
+// physical is left out - THPS3's original kept in every mode (thug2-thugpro-compat's edit_effects, round BATCH10:
+// terrains, and CreatedAtStart / places / names / removals of particle systems, drawn-only geometry and nodes whose
+// start script only shows, hides or sounds things - `facts`). Returns [report, the names of the removed nodes (TP-16:
+// left out as the converter leaves out its hidden ones, sectors and nodes)].
 export function applyNodeEdits(
     array: QbValue[],
     names: Names,
     edits: NodeEditsCompat | undefined,
-    keepCreated: ReadonlySet<number> = new Set(),
+    facts: editEffects.NodeFacts = editEffects.nodeOnlyFacts(array, names),
 ): [string, Set<number>] {
     const removed = new Set<number>();
     if (edits === undefined) return ["", removed];
-    for (const name of edits.removed) removed.add(compatName(name, names).value);
     const counts = { moved: 0, flags: 0, terrain: 0, renamed: 0 };
+    const leftOut = new editEffects.LeftOut();
     const byName = new Map<number, number>();
     array.forEach((n, i) => {
         if (n instanceof Struct && n.get("Name") instanceof Name && !byName.has(nameOf(n))) byName.set(nameOf(n), i);
     });
+    const before = [...array]; // (THPS3's nodes: what an edit changes is judged on them)
+    const original = (name: string): Struct | undefined => {
+        const i = byName.get(compatName(name, names).value);
+        return i === undefined ? undefined : (before[i] as Struct);
+    };
+    const physical = (name: string): boolean => {
+        const node = original(name);
+        return node === undefined || editEffects.physicalNode(node, names, facts);
+    };
+    for (const name of edits.removed) {
+        if (physical(name)) removed.add(compatName(name, names).value);
+        else leftOut.add("removed");
+    }
     const edit = (name: string, change: (node: Struct) => void): boolean => {
         const i = byName.get(compatName(name, names).value);
         if (i === undefined) return false;
@@ -2978,9 +2981,14 @@ export function applyNodeEdits(
         return true;
     };
     for (const [old, now] of Object.entries(edits.renamed)) {
-        if (edit(old, (node) => node.set("Name", compatName(now, names)))) counts.renamed += 1;
+        if (!physical(old)) leftOut.add("renamed");
+        else if (edit(old, (node) => node.set("Name", compatName(now, names)))) counts.renamed += 1;
     }
     for (const [name, p] of Object.entries(edits.moved)) {
+        if (!physical(name)) {
+            leftOut.add("moved");
+            continue;
+        }
         const done = edit(name, (node) => {
             if (node.get("Pos") instanceof Vector) node.set("Pos", new Vector("vector", [...p.pos]));
             else node.set("Position", new Vector("vector", [p.pos[0]!, p.pos[1]!, -p.pos[2]!]));
@@ -2989,18 +2997,21 @@ export function applyNodeEdits(
         if (done) counts.moved += 1;
     }
     for (const [name, f] of Object.entries(edits.flags)) {
-        const done = edit(name, (node) => {
-            // (round SILIGHT: `keepCreated` - the nodes whose start script hides THPS3's particle systems keep THPS3's
-            // CreatedAtStart: THUGPRO made its own particles and dropped it, ours are THPS3's - particlesHidedAtStart)
-            for (const flag of f.remove)
-                if (flag !== "CreatedAtStart" || !keepCreated.has(compatName(name, names).value)) node.removeFlag(flag);
-            for (const flag of f.add) if (!node.hasFlag(flag)) node.entries.push([null, compatName(flag, names)]);
+        const node = original(name);
+        const applies = (flag: string): boolean =>
+            node === undefined || editEffects.flagEditApplies(flag, node, names, facts);
+        for (const flag of [...f.remove, ...f.add]) if (!applies(flag)) leftOut.add("flags");
+        const remove = f.remove.filter(applies);
+        const add = f.add.filter(applies);
+        if (!remove.length && !add.length) continue;
+        const done = edit(name, (n) => {
+            for (const flag of remove) n.removeFlag(flag);
+            for (const flag of add) if (!n.hasFlag(flag)) n.entries.push([null, compatName(flag, names)]);
         });
         if (done) counts.flags += 1;
     }
-    for (const [name, terrain] of Object.entries(edits.terrain)) {
-        if (edit(name, (node) => node.set("TerrainType", compatName(terrain, names)))) counts.terrain += 1;
-    }
+    // (TP-15: a terrain is a grind's sound and sparks - never physical: THPS3's own kept; fixTerrains still checks it)
+    leftOut.add("terrains", Object.keys(edits.terrain).length);
     if (!names.has(qb.checksum("TerrainType"))) names.set(qb.checksum("TerrainType"), "TerrainType");
     const parts = [
         `${counts.moved} moved (TP-13)`,
@@ -3009,7 +3020,8 @@ export function applyNodeEdits(
         `${removed.size} removed (TP-16)`,
         `${counts.renamed} renamed (TP-17)`,
     ];
-    return [`THUGPRO's node edits: ${parts.join(", ")}`, removed];
+    const lo = leftOut.line();
+    return [`THUGPRO's node edits: ${parts.join(", ")}${lo ? `; ${lo}` : ""}`, removed];
 }
 
 // TP-18: the rails THUGPRO added, as rail nodes of ours appended to the converted node array (Pos, Angles, Name,
@@ -3173,6 +3185,19 @@ function levelCameraFiles(
     return out;
 }
 
+// The nodes of a level whose geometry has collision faces (a sector with a face THPS3 doesn't flag non-collidable,
+// 0x10) or that draw a model (a clump: the port makes its collision from it) - what THUGPRO's node edits are judged by
+// (thug2-thugpro-compat's edit_effects, round BATCH10).
+export function levelCollides(
+    world: { sectors: readonly thps3.Sector[] },
+    clumps: readonly { checksum: number }[],
+): (node: number) => boolean {
+    const solid = new Set<number>(clumps.map((c) => c.checksum));
+    for (const sec of world.sectors)
+        if (!sec.faceFlags || sec.faceFlags.some((f) => (f & 0x10) === 0)) solid.add(sec.checksum);
+    return (node) => solid.has(node);
+}
+
 export function convertNodeArray(
     q: QbFile,
     globalQbs: readonly QbFile[],
@@ -3184,6 +3209,8 @@ export function convertNodeArray(
     ctfCompat: LevelCompat = NO_COMPAT,
     tpNew: thugproNew.LevelNew = thugproNew.emptyNew(),
     pc: PortChanges = thps3PortChanges(),
+    // (the nodes whose geometry or model has collision faces - levelCollides; THUGPRO's edits judged by it)
+    collides: (node: number) => boolean = () => true,
 ): [string, Set<number>, Set<number>, string, Map<number, Buffer>, boolean] {
     // port: a Port (the level's scripts brought along, its game objects, waypoints, peds...) or null (static: only
     // the geometry's nodes, restarts, rails and kill zones). Returns [NeverScript text, sectors left out, sectors
@@ -3198,12 +3225,13 @@ export function convertNodeArray(
     const thps3Nodes = [...array];
     // TP-13 .. TP-17: THUGPRO's hand edits, into THPS3's array itself (q's: objectSectors places the game objects
     // from it too)
-    const [editReport, removedNames] = applyNodeEdits(
-        array,
-        names,
-        ctfCompat.edits,
-        particleHidingNodes(array, [q, ...globalQbs]),
-    );
+    const [editReport, removedNames] = applyNodeEdits(array, names, ctfCompat.edits, {
+        collides,
+        nonPhysicalScript: (() => {
+            const visual = scriptEffects.nonPhysicalScripts([q, ...globalQbs]);
+            return (script: number) => visual.has(script);
+        })(),
+    });
     // (THPS3's `<command> Links` statements made to name the running node's links - thps3_links.ts; the career's copy
     // too, from the same TriggerScripts)
     let linksReport = "";
@@ -3982,6 +4010,7 @@ export function cmdConvert(args: Args): void {
             compatData,
             tpNew,
             pc,
+            levelCollides(world, clumps),
         );
         let text = nodeText;
         // (round LEFTOUT34: the particle objects' textures, from the level's own folder - written below with the tdx)

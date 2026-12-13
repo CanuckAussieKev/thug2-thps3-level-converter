@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as qb from "thug2-level-converter-core/level_port/qb.ts";
 import { Name, type QbValue, Struct, Vector } from "thug2-level-converter-core/level_port/qb.ts";
+import * as scriptEffects from "thug2-level-converter-core/level_port/script_effects.ts";
 import * as scriptPort from "thug2-level-converter-core/level_port/script_port.ts";
 import * as thug2Scene from "thug2-level-converter-core/level_port/thug2_scene.ts";
 import { zfightGates } from "thug2-level-converter-core/level_port/zfight_gate.ts";
@@ -25,13 +26,11 @@ import {
     legacyName,
     levelName,
     PAUSE_REWRITES,
-    particleHidingNodes,
     skaterGotoRewrite,
     solidCollision,
     textureChecksum,
     toThug2Material,
 } from "./thps3_levels.ts";
-import { hidingScripts } from "./thps3_particles.ts";
 import { nodeEdits } from "./thugpro_compare.ts";
 
 const n = (text: string): Name => new Name(qb.checksum(text));
@@ -271,23 +270,24 @@ test("TP-13 .. TP-17: THUGPRO's node edits applied to THPS3's array in place", (
     });
     assert.match(
         report,
-        /1 moved \(TP-13\), 1 flags changed \(TP-14\), 1 terrains \(TP-15\), 2 removed \(TP-16\), 1 renamed/,
+        /1 moved \(TP-13\), 1 flags changed \(TP-14\), 0 terrains \(TP-15\), 2 removed \(TP-16\), 1 renamed.*left out \(the original kept\): 1 terrains/,
     );
     assert.notEqual(array[0], before); // (a copy: q's other users see the edited node)
     assert.deepEqual((array[0] as Struct).get("Position"), vec(10, 20, -30)); // (THPS3's Position: z negated)
     assert.deepEqual((array[0] as Struct).get("Angles"), vec(0, 1, 0));
     const rail = array[1] as Struct;
     assert.ok(rail.hasFlag("AbsentInNetGames") && !rail.hasFlag("CreatedAtStart") && !rail.hasFlag("TrickObject"));
-    assert.deepEqual(rail.get("TerrainType"), n("TERRAIN_METALSMOOTH"));
+    assert.deepEqual(rail.get("TerrainType"), n("TERRAIN_MEATALSMOOTH")); // (a terrain: never physical - THPS3's)
     assert.deepEqual((array[2] as Struct).get("Name"), n("New"));
     assert.ok(removed.has(qb.checksum("Box")));
     assert.deepEqual(applyNodeEdits(array, names, undefined), ["", new Set()]);
 });
 
-// (round SILIGHT) THPS3 makes every particle system visible and hides the ones its scripts show later from a node made at
-// the start: THUGPRO's TP-14 took CreatedAtStart off Skater Island's SI_ParticlesOff, and the systems we make from the
-// .bsp (six flashes 2000 units wide) drew all the time.
-test("particle systems: the start's hiding node keeps THPS3's CreatedAtStart; a firing script that shows them is not one", () => {
+// (round BATCH10, from SILIGHT) THUGPRO's edits that change nothing physical keep THPS3's original: TP-14 took
+// CreatedAtStart off Skater Island's SI_ParticlesOff, whose script hides THPS3's particle systems at the start (six
+// flashes 2000 units wide drew all the time); the cannons' trigger, whose script also makes and breaks things, is
+// physical - THUGPRO's edit stands.
+test("THUGPRO's node edits: a node whose start script only hides particles keeps THPS3's CreatedAtStart", () => {
     const names = new Map<number, string>();
     const call = (script: string): [number, Buffer][] => [[0x16, pack("<I", qb.checksum(script))]];
     const set = (system: string, visible: number): [number, Buffer][] => [
@@ -303,31 +303,22 @@ test("particle systems: the start's hiding node keeps THPS3's CreatedAtStart; a 
         scripts: new Map([
             [qb.checksum("Off"), [set("Flash01", 0), set("Smoke01", 0)]],
             [qb.checksum("OffScript"), [call("Off")]],
-            [qb.checksum("Fire"), [set("Flash01", 1), call("Off")]],
-            [qb.checksum("Plain"), [call("Unrelated")]],
+            [qb.checksum("Fire"), [set("Flash01", 1), call("Shatter"), call("Off")]],
         ]),
     } as unknown as qb.QbFile;
-    const hiding = hidingScripts([q]);
-    assert.deepEqual([...hiding].sort(), ["Off", "OffScript"].map(qb.checksum).sort());
+    const visual = scriptEffects.nonPhysicalScripts([q]);
     const n = (s: string): Name => new Name(qb.checksum(s));
-    const node = (name: string, script: string, created = true): Struct =>
+    const node = (name: string, script: string): Struct =>
         new Struct([
             [n("Name") as unknown as Name, n(name)],
             [n("TriggerScript"), n(script)],
-            ...(created ? [[null, n("CreatedAtStart")] as qb.Entry] : []),
+            [null, n("CreatedAtStart")],
         ]);
-    const array: QbValue[] = [
-        node("SI_Off", "OffScript"),
-        node("Cannons", "Fire"),
-        node("Quiet", "Plain"),
-        node("Late", "OffScript", false),
-    ];
-    const keep = particleHidingNodes(array, [q]);
-    assert.deepEqual([...keep], [qb.checksum("SI_Off")]);
+    const array: QbValue[] = [node("SI_Off", "OffScript"), node("Cannons", "Fire")];
     const edits = {
         moved: {},
         flags: {
-            SI_Off: { add: [], remove: ["CreatedAtStart"] },
+            SI_Off: { add: ["AbsentInNetGames"], remove: ["CreatedAtStart"] },
             Cannons: { add: [], remove: ["CreatedAtStart"] },
         },
         terrain: {},
@@ -335,9 +326,15 @@ test("particle systems: the start's hiding node keeps THPS3's CreatedAtStart; a 
         renamed: {},
         rails: [],
     };
-    applyNodeEdits(array, names, edits, keep);
-    assert.ok((array[0] as Struct).hasFlag("CreatedAtStart"));
+    const [report] = applyNodeEdits(array, names, edits, {
+        collides: () => false,
+        nonPhysicalScript: (script) => visual.has(script),
+    });
+    const off = array[0] as Struct;
+    assert.ok(off.hasFlag("CreatedAtStart")); // (THPS3's: the start hides the particles)
+    assert.ok(off.hasFlag("AbsentInNetGames")); // (a net-only flag: THUGPRO's, online only)
     assert.ok(!(array[1] as Struct).hasFlag("CreatedAtStart"));
+    assert.match(report, /non-physical edits left out \(the original kept\): 1 flags/);
 });
 
 test("TP-18: added rails as our rail nodes, Links by name, a missing cluster left out with TrickObject", () => {

@@ -14,7 +14,6 @@ import {
 } from "thug2-level-converter-core/level_port/career_save.ts";
 import { checksum, QbFile } from "thug2-level-converter-core/level_port/qb.ts";
 import {
-    readStruct,
     SaveFormatError,
     type SaveStruct,
     type SaveValue,

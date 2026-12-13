@@ -24,6 +24,7 @@ import {
     ctfNodes,
     FREE_SKATE_KEPT,
     legacyName,
+    levelCollides,
     levelName,
     PAUSE_REWRITES,
     skaterGotoRewrite,
@@ -669,4 +670,21 @@ test("MakeSkaterGoto to a state given by a parameter is kept, outside a restart'
     current = wait;
     const literal = [goto, scriptPort.nameTok(qb.checksum("SkaterJudgedAnims_Idle"), 0)];
     assert.deepEqual(rewrite(literal), literal);
+});
+
+// (round BATCH10) what THUGPRO's node edits are judged by: a sector collides unless all its faces are THPS3's
+// non-collidable (0x10); a model only when the port gives it collision (PC-THPS3-15's moving props) - Skater Island's
+// SI_ParticlesOff draws a box, collided with by nothing.
+test("levelCollides: sectors with a collidable face, only the solid models", () => {
+    const sector = (name: string, faceFlags?: number[]): thps3.Sector =>
+        ({ checksum: qb.checksum(name), faceFlags }) as unknown as thps3.Sector;
+    const collides = levelCollides(
+        { sectors: [sector("Floor", [0x10, 0]), sector("Glass", [0x10, 0x10]), sector("Plain")] },
+        [qb.checksum("Bucket")],
+    );
+    assert.equal(collides(qb.checksum("Floor")), true);
+    assert.equal(collides(qb.checksum("Glass")), false);
+    assert.equal(collides(qb.checksum("Plain")), true);
+    assert.equal(collides(qb.checksum("Bucket")), true);
+    assert.equal(collides(qb.checksum("SI_ParticlesOff")), false);
 });

@@ -429,3 +429,22 @@ test("the scripts a competition's sequences hand to the skater are roots too (ro
         qb.checksum("Comp_Wait_RunStart"),
     ]);
 });
+
+test("a blank message with an id takes that id's message away (round COMPS: BottomInfo)", () => {
+    const styles = new cs.MessageStyles(styleGlobals, (n) => styleNames.get(n) ?? "");
+    const rw = cs.messageRewrite(styles);
+    const out = rw([
+        word("LaunchLocalMessage"),
+        word("id"),
+        eq(),
+        word("BottomInfo"),
+        str(" "),
+        word("panel_message_XtoContinue"),
+    ])!;
+    assert.deepEqual(
+        out.map((t) => t.name()),
+        [qb.checksum("kill_panel_message_if_it_exists"), qb.checksum("id"), null, qb.checksum("BottomInfo")],
+    );
+    // (an icon without an id: still left out)
+    assert.equal(rw([word("LaunchLocalMessage"), str("@"), word("panel_message_PickUp")]), null);
+});

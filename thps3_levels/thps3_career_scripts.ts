@@ -141,9 +141,6 @@ export function messageRewrite(styles: MessageStyles): (toks: scriptPort.Tok[]) 
     return (toks) => {
         const i = toks[0]!.i;
         const text = toks.find((t, k) => k > 0 && (t.t === 0x1b || t.t === 0x1c) && toks[k - 1]?.t !== 0x07);
-        // (a text with no letter or digit is THPS3's font's icon - "@", the axe pick-up's panel_message_PickUp and
-        // PickUpVoided: an icon shown and taken away, not a message - left out)
-        if (text === undefined || !/[A-Za-z0-9]/.test(text.p.toString("latin1"))) return null;
         let id: scriptPort.Tok | null = null;
         let style: number | null = null;
         for (let k = 1; k < toks.length; k++) {
@@ -156,6 +153,20 @@ export function messageRewrite(styles: MessageStyles): (toks: scriptPort.Tok[]) 
             } else if (style === null) style = t.name(); // (LaunchLocalMessage's bare style name)
         }
         const eq = (): scriptPort.Tok => new scriptPort.Tok(0x07, Buffer.alloc(0), i);
+        // (round COMPS) a blank text with an id is THPS3's way to take that id's message away - a message replaces the
+        // one with its id, so the competition's "Press X to Continue" (BottomInfo, held until taken away) goes once X
+        // is pressed: `LaunchLocalMessage id = BottomInfo " "` (comp_scripts.qb). THUG2's
+        // kill_panel_message_if_it_exists id=<id> (it stayed on screen through every heat)
+        if (text !== undefined && id !== null && text.p.toString("latin1").replace(/\0+$/, "").trim() === "")
+            return [
+                scriptPort.nameTok(c("kill_panel_message_if_it_exists"), i),
+                scriptPort.nameTok(c("id"), i),
+                eq(),
+                scriptPort.nameTok(id.name()!, i),
+            ];
+        // (a text with no letter or digit is THPS3's font's icon - "@", the axe pick-up's panel_message_PickUp and
+        // PickUpVoided: an icon shown and taken away, not a message - left out)
+        if (text === undefined || !/[A-Za-z0-9]/.test(text.p.toString("latin1"))) return null;
         const out = [scriptPort.nameTok(c(CREATE_PANEL_MESSAGE), i)];
         if (id !== null) out.push(scriptPort.nameTok(c("id"), i), eq(), scriptPort.nameTok(id.name()!, i));
         out.push(scriptPort.nameTok(c("text"), i), eq(), new scriptPort.Tok(text.t, buttonGlyphs(text.p), i));

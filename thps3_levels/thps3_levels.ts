@@ -1902,7 +1902,7 @@ export function portScripts(
     const holds = scriptPort.holdingStates(sources);
     const restarts = scriptPort.restartScripts(array);
     const skaterGoto = (current: () => number | null): ((toks: scriptPort.Tok[]) => scriptPort.Tok[] | null) =>
-        scriptPort.skaterGotoRewrite(port.thug2.scripts, holds, restarts, current);
+        scriptPort.skaterGotoRewrite(holds, restarts, current);
     let freeTr: scriptPort.Translator | null = null;
     const tr = new scriptPort.Translator(
         sources,
@@ -3847,7 +3847,7 @@ export function cmdConvert(args: Args): void {
         // (round LEFTOUT34B: the cameras free skate's scripts play - written beside the level, loaded by the level's
         // LoadCameras; the career's LoadCameras, which replaces it, loads them too)
         const levelCameras =
-            port !== null && port.levelCameras.size
+            port?.levelCameras.size
                 ? levelCameraFiles(port.levelCameras, read(files.get("bsp")!), files.get("bsp")!)
                 : [];
         for (const cam of levelCameras)

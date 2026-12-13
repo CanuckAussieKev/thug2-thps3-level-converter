@@ -727,8 +727,16 @@ export interface CareerStats {
     // text) beside cas_stats_display_children (each row's stat: its request_stat_change field_id); THPS3 has no
     // descriptions
     names: { name: string; label: string }[];
+    // (round CAREERRULES) the lowest a stat is lowered to on THPS3's stats screen (STAT_FLOOR)
+    floor: number;
     source: string;
 }
+
+// THPS3's stats screen lowers a stat to its element's `lower`: the stats element's setup (THPS3.exe 0x004D3640) reads
+// lower / upper from its menu entry, 0 / 10 when not given - casmenu.qb's cas_stats_display_children give neither -, and
+// its step down (0x004D3B5B - 0x004D3BB1) stops at it; ApplyStatChange (0x004BCF10) refuses only a rise without the
+// points. Every skater, the custom one too, can lower a stat to 0.
+export const STAT_FLOOR = 0;
 
 // THPS3's physics.qb: staged as careers/<PHYSICS_FILE> (the career's `physics`, the pipeline's career_physics.ts).
 export const PHYSICS_FILE = "thps3_physics.qb";
@@ -783,6 +791,7 @@ export function readCareerStats(qbs: readonly qb.QbFile[]): CareerStats {
         start,
         points_available: num(custom.get("points_available"), "the custom skater's points_available"),
         names: statNames(g),
+        floor: STAT_FLOOR,
         source: "scripts/skater_profile.qb master_skater_list (name=custom); scripts/casmenu.qb cas_stats_children, cas_stats_display_children; THPS3.exe AwardStatPoint 0x004BCBB0, ApplyStatChange 0x004BCF10, the stats element's range 0x004D3640",
     };
 }

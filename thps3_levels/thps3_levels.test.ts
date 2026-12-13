@@ -20,8 +20,10 @@ import {
     collisionObjects,
     createOnceRewrite,
     ctfNodes,
+    FREE_SKATE_KEPT,
     legacyName,
     levelName,
+    PAUSE_REWRITES,
     solidCollision,
     textureChecksum,
     toThug2Material,
@@ -574,4 +576,15 @@ test("THPS3's own blend codes 0..16 read as THPS3.exe sets them (0x004F4420); th
     assert.deepEqual(blendMode(0x48), [1, false]);
     assert.deepEqual(blendMode(12), [5, false]);
     assert.notDeepEqual(blendMode(12, 0x23), [5, false]); // (SRCALPHA / SRCALPHA: no THUG2 mode, the PS2 reading)
+});
+
+test("free skate keeps the career's commands; PauseSkaters / UnPauseSkaters pause the run clock too (round LEFTOUT34B)", () => {
+    for (const m of ["PauseSkaters", "UnPauseSkaters", "PlaySkaterCamAnim", "LaunchPanelMessage", "MakeSkaterGoto"])
+        assert.ok(FREE_SKATE_KEPT.includes(m), m);
+    const toks = [scriptPort.nameTok(qb.checksum("PauseSkaters"), 0)];
+    const out = PAUSE_REWRITES.get(qb.checksum("PauseSkaters"))!(toks);
+    assert.deepEqual(
+        out.map((t) => t.name()),
+        [qb.checksum("PauseSkaters"), qb.checksum("clock")],
+    );
 });

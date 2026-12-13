@@ -1171,6 +1171,8 @@ export class Port {
     careerStartReport = "";
     careerTrickNames: string[] = []; // (THUG2's tricks' names - careerScripts.thug2TrickNames, the gap trick watch's)
     careerCameras = new Set<string>(); // (the cameras the career copy's cut scenes play - careerScripts.cameraRewrites)
+    levelCameras = new Set<string>(); // (round LEFTOUT34B: the cameras free skate's scripts play - the level's LoadCameras)
+    levelStylesNs = ""; // (round LEFTOUT34B: THPS3's message styles free skate's messages use)
     streams = new Set<number>(); // (round NODROP: the streams the levels' scripts play - thps3Music.writeStreams)
     // (round LEFTOUT34: the level's particle systems by their name's checksum - thps3.bspParticleSystems; the texture
     // stems the made particle objects use, and the texture names they came from - thps3_particles.ts)
@@ -1251,7 +1253,24 @@ const isNumberValue = (v: QbValue | undefined): v is number | Float => typeof v 
 //   ignores a flash with 0xDF6436D2 - no level script passes it); kept where the skater runs it
 //   (script_port ON_RUNNING_SKATER).
 // - SetMusicVolume [n (100)]: THPS3.exe 0x00417510 - the music's volume, as THUG2's 0x0044D460.
-export const SAME_AS_THUG2: readonly string[] = ["Vibrate", "DoFlash", "SetMusicVolume"];
+// - MakeSkaterGoto <state> [Params=] [skater=]: THPS3.exe 0x0041E180 - the running skater (or skater n) goes to the state
+//   script with the parameters, as THUG2's; kept by core's rule (script_port skaterGotoRewrite: where THUG2's skater
+//   has the state) - round LEFTOUT34B.
+export const SAME_AS_THUG2: readonly string[] = ["Vibrate", "DoFlash", "SetMusicVolume", "MakeSkaterGoto"];
+
+// THPS3's PauseSkaters / UnPauseSkaters (THPS3.exe 0x0041E5D0 / 0x0041E6E0) pause and resume the run clock as well as the
+// skaters (the skate module's byte +0x70, 0x0044A150 - what its PauseClock / UnpauseClock set): THUG2's with the engine's
+// `clock` flag (src/game/commands/world_cfuncs.cpp, NOT ORIGINAL; round LEFTOUT34B). PauseClock / UnpauseClock
+// themselves are the engine's commands (core thug2_cfuncs.ts ENGINE_CFUNC_NAMES).
+export const PAUSE_REWRITES: ReadonlyMap<number, (toks: scriptPort.Tok[]) => scriptPort.Tok[]> = new Map(
+    ["PauseSkaters", "UnPauseSkaters"].map((m) => [qb.checksum(m), scriptPort.withBareFlag("clock")]),
+);
+
+// The commands free skate keeps as the career does (round LEFTOUT34B - free skate is full gameplay: a statement THPS3 runs
+// in free skate runs in ours): THUG2's with THPS3's meaning (SAME_AS_THUG2), the cut scenes' cameras, the skaters'
+// pause and the messages (careerScripts.CAREER_KEPT: the cameras written beside the level and loaded by its
+// LoadCameras, the messages in THPS3's styles - freeSkateExtras).
+export const FREE_SKATE_KEPT: readonly string[] = [...SAME_AS_THUG2, ...careerScripts.CAREER_KEPT];
 
 // The made peds' trigger scripts (THUG2's ped AI), in every level's .qb.
 export const PED_WALK = "thps3_ped_walk";
@@ -1873,6 +1892,18 @@ export function portScripts(
         ...extra.provided, // (TPN-THPS3: THUGPRO's new scripts, added to the file after)
     ]);
     const createOnce = createOnceRewrite(objectNodeNames(converted, names));
+    // (round LEFTOUT34B: free skate's messages in THPS3's styles and its cut scenes' cameras, as the career's)
+    const freeStyleGlobals = new Map<number, qb.QbValue>();
+    for (const source of port.careerAllSources) for (const [k, v] of source.globals) freeStyleGlobals.set(k, v);
+    const freeStyles = new careerScripts.MessageStyles(freeStyleGlobals, (v) => names.get(v) ?? `#${hex8(v)}`, names);
+    port.levelCameras = new Set();
+    // (round LEFTOUT34B: MakeSkaterGoto by core's rule - script_port skaterGotoRewrite: kept where THUG2's skater has the
+    // state; THPS3's holding states left out of its restarts' scripts)
+    const holds = scriptPort.holdingStates(sources);
+    const restarts = scriptPort.restartScripts(array);
+    const skaterGoto = (current: () => number | null): ((toks: scriptPort.Tok[]) => scriptPort.Tok[] | null) =>
+        scriptPort.skaterGotoRewrite(port.thug2.scripts, holds, restarts, current);
+    let freeTr: scriptPort.Translator | null = null;
     const tr = new scriptPort.Translator(
         sources,
         port.thug2,
@@ -1889,15 +1920,25 @@ export function portScripts(
             proximInside: true,
             undrawn,
             collisionOnly,
-            rewrites: new Map([...ROTATION_REWRITES, ...createOnce]),
+            rewrites: careerScripts.freeSkateRewrites(
+                new Map([
+                    ...ROTATION_REWRITES,
+                    ...createOnce,
+                    ...PAUSE_REWRITES,
+                    [qb.checksum("MakeSkaterGoto"), skaterGoto(() => freeTr?.translating ?? null)],
+                ]),
+                freeStyles,
+                port.levelCameras,
+            ),
             shownPrefixes: shown,
             auditPart: "free skate",
-            keptIn: SAME_AS_THUG2,
+            keptIn: FREE_SKATE_KEPT,
             // (round NODROP: a game object's stream commands kept - writeLevelQb's nodes.supportStreams gives the objects
             // that run them the component)
             components: { [scriptPort.OBJECT]: ["stream"] },
         },
     );
+    freeTr = tr;
     const roots: [number, scriptPort.Context][] = [];
     for (const node of converted) {
         const script = node.get("TriggerScript");
@@ -1921,6 +1962,10 @@ export function portScripts(
     // (TPN-THPS3: the THPS3 scripts THUGPRO's new nodes and scripts use)
     for (const [s, context] of extra.roots) if (tr.canBring(s)) roots.push([s, context]);
     const out = tr.run(roots);
+    // (round LEFTOUT34B: free skate's message styles - a THPS3 global of a THUG2 script's name is never brought, as the
+    // career's below)
+    for (const g of [...tr.usedGlobals]) if (port.thug2.scripts.has(g)) tr.usedGlobals.delete(g);
+    port.levelStylesNs = freeStyles.stylesNs();
     // THPS3's career: the same roots through the career's copy of the scripts (thps3_career_scripts.ts) - the scripts
     // that come out different or new go into the career's .qb only (cmdConvert), the level's stay as they are
     port.careerScripts = new Map();
@@ -1948,8 +1993,9 @@ export function portScripts(
             names: Names,
             ped: ReadonlySet<number> | null = null,
             part = "career",
-        ): scriptPort.Translator =>
-            new scriptPort.Translator(
+        ): scriptPort.Translator => {
+            const running: { tr: scriptPort.Translator | null } = { tr: null };
+            running.tr = new scriptPort.Translator(
                 port.careerLevelSources ?? [...port.careerSources, careerLevel],
                 port.thug2,
                 // (a goal ped's own scripts - round THPS3GOALS: THPS3's people's behaviours they call, PED_SOURCES)
@@ -1968,8 +2014,10 @@ export function portScripts(
                         new Map([
                             ...ROTATION_REWRITES,
                             ...createOnce,
+                            ...PAUSE_REWRITES,
                             ...(ped !== null ? careerScripts.animRewrites(ped) : []),
                             ...careerScripts.cameraRewrites(port.careerCameras),
+                            [qb.checksum("MakeSkaterGoto"), skaterGoto(() => running.tr?.translating ?? null)],
                         ]),
                         styles,
                         port.careerTrickNames,
@@ -1987,6 +2035,8 @@ export function portScripts(
                     components: { [scriptPort.OBJECT]: ["stream"] }, // (round NODROP: as free skate's)
                 },
             );
+            return running.tr;
+        };
         const careerTr = translator(careerNames);
         // (and the scripts THPS3's GameStart / EndGame run around the goals' cameras - thps3Career.goalScriptNames: the
         // goals script names them, the classic intro runs them)
@@ -2214,7 +2264,7 @@ export function portScripts(
         for (const k of extra.tp.thps3Globals) if (!port.thug2.globals.has(k)) tr.usedGlobals.add(k);
         tpGlobals = thugproNew.globalsNs(extra.tp, names, port.thug2.globals);
     }
-    return [out, setup, tr.globalsNs() + tpGlobals, report];
+    return [out, setup, tr.globalsNs() + port.levelStylesNs + tpGlobals, report];
 }
 
 // TPN-THPS3: what portScripts takes from THUGPRO's new content - the script names it adds to the file (a trigger script
@@ -2977,6 +3027,22 @@ export function careerStartNodes(
         out.nodes.push(new Struct(entries));
         out.changed.push(`${text} ${change.map(([f, on]) => `${on ? "+" : "-"}${qb.nameText(f, names)}`).join(" ")}`);
     });
+    return out;
+}
+
+// The cameras of `names` the level's .bsp has (as the career's: its length in 60ths of a second), by name.
+function levelCameraFiles(
+    names: Iterable<string>,
+    bsp: Buffer,
+    bspFile: string,
+): (thps3Career.CareerCamera & { camera: thps3Cameras.LevelCamera })[] {
+    const bspCameras = thps3Cameras.readCameras(bsp, bspFile);
+    const out: (thps3Career.CareerCamera & { camera: thps3Cameras.LevelCamera })[] = [];
+    for (const name of [...new Set(names)].sort(compareStr)) {
+        const camera = bspCameras.find((cam) => cam.checksum === qb.checksum(name));
+        if (camera?.frames.length && !out.some((o) => o.name.toLowerCase() === name.toLowerCase()))
+            out.push({ name, frames: Math.round(camera.frames.at(-1)!.time * 60), camera });
+    }
     return out;
 }
 
@@ -3778,6 +3844,23 @@ export function cmdConvert(args: Args): void {
         let text = nodeText;
         // (round LEFTOUT34: the particle objects' textures, from the level's own folder - written below with the tdx)
         if (port !== null) text += thps3Particles.loadParticleTexturesNs(name, port.particleTextures.keys());
+        // (round LEFTOUT34B: the cameras free skate's scripts play - written beside the level, loaded by the level's
+        // LoadCameras; the career's LoadCameras, which replaces it, loads them too)
+        const levelCameras =
+            port !== null && port.levelCameras.size
+                ? levelCameraFiles(port.levelCameras, read(files.get("bsp")!), files.get("bsp")!)
+                : [];
+        for (const cam of levelCameras)
+            fs.writeFileSync(
+                path.join(levelDir, `${cam.name}.ska.xbx`),
+                thps3Cameras.thug2CameraSka(cam.camera, `${files.get("bsp")!} ${cam.name}`),
+            );
+        if (levelCameras.length) {
+            text += thps3Career.loadCamerasScript(name, levelCameras);
+            report.push(
+                `  free skate: cameras ${levelCameras.map((cam) => `${cam.name} (${cam.frames} frames)`).join(", ")}`,
+            );
+        }
         const careerLevel = career.levels.find((l) => l.loadScript.toLowerCase() === `load_${base}`.toLowerCase());
         const qbPath = path.join(levelDir, `${name}.qb`);
         const qbReport: string[] = [];
@@ -4067,7 +4150,7 @@ export function cmdConvert(args: Args): void {
             // And those the career copy's cut scenes play - careerScripts.cameraRewrites, round SUBHOUSES)
             const usedCameras = [...new Set(c.usedCameras)].map((n) => cameras.get(n.toLowerCase())!);
             if (port !== null && careerLevel.competition === null) {
-                for (const name of [...port.careerCameras].sort(compareStr)) {
+                for (const name of [...new Set([...port.careerCameras, ...port.levelCameras])].sort(compareStr)) {
                     const camera = bspCameras.find((cam) => cam.checksum === qb.checksum(name));
                     if (!camera?.frames.length || usedCameras.some((u) => u.name.toLowerCase() === name.toLowerCase()))
                         continue;

@@ -341,6 +341,19 @@ export function careerRewrites(
     return out;
 }
 
+// Free skate's rewrites (round LEFTOUT34B): `base`, THPS3's messages in its styles (messageRewrite) and the cut scenes'
+// cameras by name (cameraRewrites - the names go into `cameras`), as the career's - not its goal commands (GetGoal,
+// StartGapTrick: the career's goals).
+export function freeSkateRewrites(
+    base: ReadonlyMap<number, (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null>,
+    styles: MessageStyles,
+    cameras: Set<string>,
+): Map<number, (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null> {
+    const out = new Map([...base, ...cameraRewrites(cameras)]);
+    for (const m of MESSAGE_COMMANDS) out.set(c(m), messageRewrite(styles));
+    return out;
+}
+
 // The career .qb's own scripts (NeverScript): the Got_ scripts of the goals the level has, and the gap trick watch.
 export function careerScriptsNs(level: string, flags: readonly FlagGoal[]): string {
     const lines: string[] = [];

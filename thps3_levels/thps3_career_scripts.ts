@@ -643,7 +643,10 @@ export function gotCalls(scripts: ReadonlyMap<number, Uint8Array>): Map<FlagGoal
 // (AJC_Can_Script_Grommet: SK3_ImpressMePed, which praises the skater and sends the goal's counter its exception).
 // The free-skate port leaves them out (THUG2's ped AI runs its peds - script_port.DEFAULT_SOURCES); a career ped that
 // keeps its THPS3 script keeps these too (round THPS3GOALS).
-export const PED_SOURCES: readonly string[] = ["sk3_pedscripts.qb"];
+// (round SHPPED: and bdj_pedscripts.qb, Cruise Ship's people's - BDJ_SHP_PowerGuy and its states, which the power box
+// man's own script runs; he became a goal ped when the ferry goal's SendException to him was followed. THPS3's Scripts
+// folder has no other people's-behaviour file.)
+export const PED_SOURCES: readonly string[] = ["sk3_pedscripts.qb", "bdj_pedscripts.qb"];
 
 // The statements' commands that start another ped's script running: Create name=<ped> (the ped made, its
 // TriggerScript run) - also as the translation writes it, thps3_levels.ts CREATE_ONCE (IsAlive first: round SUBHOUSES;
@@ -687,7 +690,8 @@ function scriptEdges(
     return out;
 }
 
-// The peds (THPS3 node names) whose own TriggerScript reaches a Got_ script (the rule above). `peds`: node name -> its
+// The peds (THPS3 node names) whose own TriggerScript reaches a Got_ script (the rule above), and the peds a script
+// that reaches one starts (Create / SendFlag / SendException - STARTS_PED: round SHPPED). `peds`: node name -> its
 // THPS3 TriggerScript; `objects`: every object node's (peds' too) - the ones a script may start; `scripts`: the
 // translated scripts of a run with those scripts among the roots.
 export function goalPeds(
@@ -717,15 +721,26 @@ export function goalPeds(
         }
         return false;
     };
-    const out: number[] = [];
-    for (const [ped, script] of peds) {
+    const reachesGot = (script: number): boolean => {
         let r = reaches.get(script);
         if (r === undefined) {
             r = visit(script);
             reaches.set(script, r);
         }
-        if (r) out.push(ped);
+        return r;
+    };
+    // (round SHPPED: and the peds a goal's own scripts start - Create / SendFlag / SendException them: a script that
+    // reaches a Got_ script and starts a ped makes that ped's script part of the goal too, whatever the ped's own script
+    // reaches. Cruise Ship's prop cut scene: BDJ_SHP_TriggerPropLogic2 - which ends in Got_Scripted2 - creates
+    // TRG_FlyingPed and flags it BDJ_BOARDBROKEN; the ped's own script, which flies it along its path into the sea, names
+    // no goal. Before, only the ped's own script was walked and the flying ped stood as THUG2's ped AI.)
+    const startedByGoal = new Set<number>();
+    for (const [script, e] of edges) {
+        const started = [...e.peds].filter((p) => peds.has(p));
+        if (started.length && reachesGot(script)) for (const p of started) startedByGoal.add(p);
     }
+    const out: number[] = [];
+    for (const [ped, script] of peds) if (startedByGoal.has(ped) || reachesGot(script)) out.push(ped);
     return out;
 }
 

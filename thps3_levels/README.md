@@ -132,5 +132,5 @@ for THPS3 (`thps_formats/experimental/chunky.py`); the layouts here were worked 
 goal bit of each level, the competitions' medal bits, the stat points' level flags, and the global flags the scripts use
 (a level's unlock flag as the level's open flag). The game's IMPORT THPS3 SAVE item reads it. `node
 thps3_levels/thps3_save.ts <main.opt> <careers/thps3.json>` shows what a save would import (read only). The format and
-the mapping: the decomp's docs/careers/save-import.md. save_buffer.ts / career_save.ts are the same files as the THPS4
-converter's.
+the mapping: the decomp's docs/careers/save-import.md. The save's format and the import mapping are
+the converter core's (level_port/save_buffer.ts, career_save.ts), shared with the THPS4 converter.

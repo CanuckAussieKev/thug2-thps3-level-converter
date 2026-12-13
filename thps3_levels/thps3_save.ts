@@ -1,8 +1,8 @@
 // NOT ORIGINAL (round SAVEIMPORT) - THPS3's career save imported into the ported career: the careers json's
-// `save_import` (career_save.ts) made from THPS3's own scripts, and a command that shows what a save would import.
+// `save_import` (core's level_port/career_save.ts) made from THPS3's own scripts, and a command that shows what a save would import.
 //
 // THPS3's save (Data\Settings\OptionsAndPros\main.opt - THPS3.exe's path builder 0x004147E0, written by 0x00414D50,
-// read by 0x00415710): the title "Options and Pros" as a C string, then one structure (save_buffer.ts) - the options,
+// read by 0x00415710): the title "Options and Pros" as a C string, then one structure (core's level_port/save_buffer.ts) - the options,
 // records and one structure per pro skater (0x004BC950: version_number, appearance, info, Career, DeckFlags), then
 // CurrentSkater. Each skater's Career (0x004BB370) holds GoalFlags (16 levels x 2 words: bit <goal> of level <LevelNum>
 // - SetGoal 0x004BAF60), LevelFlags (the same shape: SetFlag 0x004BB260 - GOAL_STAT_POINT<n>, the letters, the deck) and
@@ -20,8 +20,14 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import {
+    importSave,
+    importText,
+    openFlag,
+    type SaveConstants,
+    type SaveImport,
+} from "thug2-level-converter-core/level_port/career_save.ts";
 import { exitWith, isMain, print, runMain } from "thug2-level-converter-core/lib/cli.ts";
-import { importSave, importText, openFlag, type SaveConstants, type SaveImport } from "./career_save.ts";
 import { type Career, goalIds, NO_GOALS, type PortedLevel, statPointFlag } from "./thps3_career.ts";
 
 export const SAVE_FILE = ["Data", "Settings", "OptionsAndPros", "main.opt"];

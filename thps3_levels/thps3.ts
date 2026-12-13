@@ -367,6 +367,116 @@ export function sectorsOf(
     }
 }
 
+// --- the particle systems (the world's extension, Neversoft plugin 0x0294AF04) -------------------------------------
+// (round LEFTOUT34) THPS3's level particle systems - smoke, steam, sparks: RenderWare 3.1 particle atomics the level
+// makes at load (THPS3.exe 0x0042E590, when the particle option is on), one per entry of this chunk, each found again
+// by its name by the script command SetParticleSysVisibility (0x00420170). The chunk as THPS3's stream reader
+// (0x004FC470) reads it: u32 version, u32 count, then per system: 3f position, the 64-byte frame matrix (right, up, at
+// rows of 3f + a word each, then a position the game doesn't use), then (what 0x0042E590 passes to the particle
+// plugin's setters, read there: 0x00523EE0 emitter, 0x00523F10 angle, 0x00523FE0 life, 0x00524080 colours,
+// 0x00523F50 size, 0x00524010 force, 0x00523F90 speed - their meaning from the plugin's particle motion, 0x005244A0)
+// f emitter width, f emitter height, f cone angle (degrees), u32 particle count, f life (seconds), u32 unused,
+// RGBA start colour, RGBA end colour, f aspect (height / width), f size, 3f force (the frame's axes), f growth (the
+// size at the end of a life over the size at its start), f speed, f speed variation, f spread falloff, u8 has texture
+// (then its RW texture chunk); version > 1: u32 the material's blend (the level materials' PS2 alpha-register code:
+// thps3_levels blendMode) and u32 its fixed alpha; > 2: u32 the name's checksum; > 3: u8 a flag.
+
+export interface ParticleSystem {
+    position: number[];
+    right: number[];
+    up: number[];
+    at: number[];
+    emitterWidth: number;
+    emitterHeight: number;
+    angle: number; // degrees
+    count: number;
+    life: number; // seconds
+    startColor: number[]; // RGBA 0..255
+    endColor: number[];
+    aspect: number;
+    size: number;
+    force: number[];
+    growth: number;
+    speed: number;
+    speedVariation: number;
+    spreadFalloff: number;
+    texture: RwTexture | null;
+    blend: number;
+    fixedAlpha: number;
+    name: number; // checksum (0: none)
+    flag: number;
+}
+
+export function readParticleSystems(data: Buffer, offset: number, size: number, name: string): ParticleSystem[] {
+    const r = new Reader(data.subarray(offset, offset + size), 0, name);
+    const [version, count] = r.read("2I") as [number, number];
+    if (version < 1 || version > 4) throw new FormatError(`${name}: particle systems version ${version}`);
+    const out: ParticleSystem[] = [];
+    for (let i = 0; i < count; i++) {
+        const position = r.read("3f");
+        const m = r.read("16f");
+        const [emitterWidth, emitterHeight, angle] = r.read("3f") as [number, number, number];
+        const [pcount] = r.read("I") as [number];
+        const [life] = r.read("f") as [number];
+        r.read("I");
+        const startColor = r.read("4B");
+        const endColor = r.read("4B");
+        const [aspect, psize] = r.read("2f") as [number, number];
+        const force = r.read("3f");
+        const [growth, speed, speedVariation, spreadFalloff] = r.read("4f") as [number, number, number, number];
+        const [hasTexture] = r.read("B") as [number];
+        let texture: RwTexture | null = null;
+        if (hasTexture) {
+            const [kind, n] = chunkHeader(r.data, r.offset, name);
+            if (kind !== TEXTURE) throw new FormatError(`${name}: particle system texture chunk ${hex(kind)}`);
+            texture = readTextureChunk(r.data, r.offset + 12, n, name);
+            r.offset += 12 + n;
+        }
+        const [blend, fixedAlpha] = version > 1 ? (r.read("2I") as [number, number]) : [0x44, 0];
+        const [sysName] = version > 2 ? (r.read("I") as [number]) : [0];
+        const [flag] = version > 3 ? (r.read("B") as [number]) : [0];
+        out.push({
+            position,
+            right: m.slice(0, 3),
+            up: m.slice(4, 7),
+            at: m.slice(8, 11),
+            emitterWidth,
+            emitterHeight,
+            angle,
+            count: pcount,
+            life,
+            startColor,
+            endColor,
+            aspect,
+            size: psize,
+            force,
+            growth,
+            speed,
+            speedVariation,
+            spreadFalloff,
+            texture,
+            blend,
+            fixedAlpha,
+            name: sysName,
+            flag,
+        });
+    }
+    if (r.offset !== size)
+        throw new FormatError(`${name}: particle systems end at 0x${hex(r.offset)}, not 0x${hex(size)}`);
+    return out;
+}
+
+// The particle systems of a level's .bsp (none without the plugin chunk).
+export function bspParticleSystems(data: Buffer, name = "bsp"): ParticleSystem[] {
+    const [, size] = chunkHeader(data, 0, name);
+    for (const [kind, o, n] of children(data, 12, 12 + size, name)) {
+        if (kind !== EXTENSION) continue;
+        for (const [k2, o2, n2] of children(data, o, o + n, name))
+            if (k2 === NEVERSOFT_WORLD) return readParticleSystems(data, o2, n2, name);
+    }
+    return [];
+}
+
 export function readBsp(data: Buffer, name = "bsp"): World {
     const [kind, size] = chunkHeader(data, 0, name);
     if (kind !== WORLD || 12 + size !== data.length)

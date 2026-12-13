@@ -7,6 +7,7 @@ import { Name, type QbValue, Struct, Vector } from "thug2-level-converter-core/l
 import * as scriptPort from "thug2-level-converter-core/level_port/script_port.ts";
 import * as thug2Scene from "thug2-level-converter-core/level_port/thug2_scene.ts";
 import { zfightGates } from "thug2-level-converter-core/level_port/zfight_gate.ts";
+import { pack } from "thug2-level-converter-core/lib/struct.ts";
 import { renameScene } from "./migrate_layouts.ts";
 import type * as thps3 from "./thps3.ts";
 import {
@@ -24,11 +25,13 @@ import {
     legacyName,
     levelName,
     PAUSE_REWRITES,
+    particleHidingNodes,
     skaterGotoRewrite,
     solidCollision,
     textureChecksum,
     toThug2Material,
 } from "./thps3_levels.ts";
+import { hidingScripts } from "./thps3_particles.ts";
 import { nodeEdits } from "./thugpro_compare.ts";
 
 const n = (text: string): Name => new Name(qb.checksum(text));
@@ -279,6 +282,62 @@ test("TP-13 .. TP-17: THUGPRO's node edits applied to THPS3's array in place", (
     assert.deepEqual((array[2] as Struct).get("Name"), n("New"));
     assert.ok(removed.has(qb.checksum("Box")));
     assert.deepEqual(applyNodeEdits(array, names, undefined), ["", new Set()]);
+});
+
+// (round SILIGHT) THPS3 makes every particle system visible and hides the ones its scripts show later from a node made at
+// the start: THUGPRO's TP-14 took CreatedAtStart off Skater Island's SI_ParticlesOff, and the systems we make from the
+// .bsp (six flashes 2000 units wide) drew all the time.
+test("particle systems: the start's hiding node keeps THPS3's CreatedAtStart; a firing script that shows them is not one", () => {
+    const names = new Map<number, string>();
+    const call = (script: string): [number, Buffer][] => [[0x16, pack("<I", qb.checksum(script))]];
+    const set = (system: string, visible: number): [number, Buffer][] => [
+        [0x16, pack("<I", qb.checksum("SetParticleSysVisibility"))],
+        [0x16, pack("<I", qb.checksum("system"))],
+        [0x07, Buffer.alloc(0)],
+        [0x1b, Buffer.from(`${system}\0`, "latin1")],
+        [0x16, pack("<I", qb.checksum("visible"))],
+        [0x07, Buffer.alloc(0)],
+        [0x17, pack("<i", visible)],
+    ];
+    const q = {
+        scripts: new Map([
+            [qb.checksum("Off"), [set("Flash01", 0), set("Smoke01", 0)]],
+            [qb.checksum("OffScript"), [call("Off")]],
+            [qb.checksum("Fire"), [set("Flash01", 1), call("Off")]],
+            [qb.checksum("Plain"), [call("Unrelated")]],
+        ]),
+    } as unknown as qb.QbFile;
+    const hiding = hidingScripts([q]);
+    assert.deepEqual([...hiding].sort(), ["Off", "OffScript"].map(qb.checksum).sort());
+    const n = (s: string): Name => new Name(qb.checksum(s));
+    const node = (name: string, script: string, created = true): Struct =>
+        new Struct([
+            [n("Name") as unknown as Name, n(name)],
+            [n("TriggerScript"), n(script)],
+            ...(created ? [[null, n("CreatedAtStart")] as qb.Entry] : []),
+        ]);
+    const array: QbValue[] = [
+        node("SI_Off", "OffScript"),
+        node("Cannons", "Fire"),
+        node("Quiet", "Plain"),
+        node("Late", "OffScript", false),
+    ];
+    const keep = particleHidingNodes(array, [q]);
+    assert.deepEqual([...keep], [qb.checksum("SI_Off")]);
+    const edits = {
+        moved: {},
+        flags: {
+            SI_Off: { add: [], remove: ["CreatedAtStart"] },
+            Cannons: { add: [], remove: ["CreatedAtStart"] },
+        },
+        terrain: {},
+        removed: [],
+        renamed: {},
+        rails: [],
+    };
+    applyNodeEdits(array, names, edits, keep);
+    assert.ok((array[0] as Struct).hasFlag("CreatedAtStart"));
+    assert.ok(!(array[1] as Struct).hasFlag("CreatedAtStart"));
 });
 
 test("TP-18: added rails as our rail nodes, Links by name, a missing cluster left out with TrickObject", () => {

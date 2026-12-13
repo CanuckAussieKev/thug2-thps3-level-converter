@@ -402,3 +402,30 @@ test("CareerLevelIs is decided for the level the career copy is for", () => {
     assert.ok(cs.careerEdit(data).equals(data));
     assert.ok(cs.namesCareerLevel(data));
 });
+
+test("THPS3's X button glyph (¬) in a message becomes THUG2's \\m0 (round COMPS)", () => {
+    assert.equal(
+        cs.buttonGlyphs(Buffer.from("Press \xac to Continue\0", "latin1")).toString("latin1"),
+        "Press \\m0 to Continue\0",
+    );
+    const plain = Buffer.from("Final Run\0", "latin1");
+    assert.equal(cs.buttonGlyphs(plain), plain);
+});
+
+test("the scripts a competition's sequences hand to the skater are roots too (round COMPS)", () => {
+    // CompEndRun -> MakeSkaterGoto SkaterJudgedAnims_Idle; Comp_Wait_RunStart_Setup -> SpawnSkaterScript
+    // Comp_Wait_RunStart, which goes to <CompSkaterWaitStart> (a parameter: not a name); FreezeSkaterTemp only called
+    const bodies = new Map<number, scriptPort.Tok[]>([
+        [qb.checksum("CompEndRun"), [word("MakeSkaterGoto"), word("SkaterJudgedAnims_Idle")]],
+        [qb.checksum("Comp_Wait_RunStart_Setup"), [word("SpawnSkaterScript"), word("Comp_Wait_RunStart")]],
+        [qb.checksum("Comp_Wait_RunStart"), [word("MakeSkaterGoto"), new scriptPort.Tok(0x2c, Buffer.alloc(4), 0)]],
+        [qb.checksum("SkaterJudgedAnims_Idle"), [word("FreezeSkaterTemp")]],
+        [qb.checksum("FreezeSkaterTemp"), [word("PausePhysics")]],
+    ]);
+    const roots = [qb.checksum("CompEndRun"), qb.checksum("Comp_Wait_RunStart_Setup")];
+    assert.deepEqual(cs.skaterHandOffs(roots, bodies), [
+        ...roots,
+        qb.checksum("SkaterJudgedAnims_Idle"),
+        qb.checksum("Comp_Wait_RunStart"),
+    ]);
+});

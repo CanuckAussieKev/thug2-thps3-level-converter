@@ -38,6 +38,7 @@ import {
     Vector,
 } from "thug2-level-converter-core/level_port/qb.ts";
 import * as scriptPort from "thug2-level-converter-core/level_port/script_port.ts";
+import * as careerTricks from "thug2-level-converter-core/level_port/skater_profile.ts";
 import * as staging from "thug2-level-converter-core/level_port/staging.ts";
 import * as streamPack from "thug2-level-converter-core/level_port/stream_pack.ts";
 import * as tex from "thug2-level-converter-core/level_port/tex.ts";
@@ -65,7 +66,6 @@ import * as thps3Links from "./thps3_links.ts";
 import * as thps3Music from "./thps3_music.ts";
 import { Thps3Peds } from "./thps3_peds.ts";
 import { ROTATION_REWRITES } from "./thps3_rotation.ts";
-import * as thps3Tricks from "./thps3_tricks.ts";
 import * as thugproNew from "./thugpro_new.ts";
 
 export { mipDown, trisToStrip }; // (level_port since the split)
@@ -4035,13 +4035,13 @@ ${thps3Career.loadCamerasScript(name, usedCameras)}`,
         if (physics === undefined) exitWith(`${scriptsDir}: physics.qb not found`);
         fs.writeFileSync(path.join(out, "careers", thps3Career.PHYSICS_FILE), fs.readFileSync(physics));
         // (round CAREERMOVES) THPS3's scripts beside the career - the pipeline makes its trick set from them - and its
-        // skaters' default key bindings, the career profile's (thps3_tricks.ts)
-        const staged = thps3Tricks.stageScripts(
+        // skaters' default key bindings, the career profile's (core skater_profile.ts)
+        const staged = careerTricks.stageScripts(
             scriptsDir,
-            path.join(out, "careers", thps3Tricks.SCRIPTS_FOLDER("thps3")),
+            path.join(out, "careers", careerTricks.SCRIPTS_FOLDER("thps3")),
         );
-        json.trick_set = { scripts: thps3Tricks.SCRIPTS_FOLDER("thps3"), source: "THPS3 Data\\Scripts" };
-        const profile = thps3Tricks.skaterProfile(
+        json.trick_set = { scripts: careerTricks.SCRIPTS_FOLDER("thps3"), source: "THPS3 Data\\Scripts" };
+        const profile = careerTricks.skaterProfile(
             sortedGlobQb(scriptsDir).map((p) => new qb.QbFile(fs.readFileSync(p), path.win32.basename(p))),
             "THPS3 Data\\Scripts\\skater_profile.qb master_skater_list (default_trick_mapping, specials)",
         );

@@ -73,6 +73,7 @@ import { Thps3Peds } from "./thps3_peds.ts";
 import * as thps3Prefixes from "./thps3_prefixes.ts";
 import { ROTATION_REWRITES } from "./thps3_rotation.ts";
 import * as thps3Save from "./thps3_save.ts";
+import * as thps3Sounds from "./thps3_sounds.ts";
 import * as thugproNew from "./thugpro_new.ts";
 
 export { mipDown, trisToStrip }; // (level_port since the split)
@@ -1186,6 +1187,7 @@ export class Port {
     levelStylesNs = ""; // (round LEFTOUT34B: THPS3's message styles free skate's messages use)
     levelMessageNames = new Map<number, string>(); // (round T3COMP: the names free skate's ported messages add)
     streams = new Set<number>(); // (round NODROP: the streams the levels' scripts play - thps3Music.writeStreams)
+    sounds = new thps3Sounds.SoundSet(); // (round T3GLASS: the sounds the scripts' LoadSound statements name - thps3Sounds.writeSounds)
     // (round LEFTOUT34: the level's particle systems by their name's checksum - thps3.bspParticleSystems; the texture
     // stems the made particle objects use, and the texture names they came from - thps3_particles.ts)
     particles = new Map<number, thps3.ParticleSystem>();
@@ -3274,6 +3276,11 @@ export function convertNodeArray(
         [port.levelSources, particleSwitches] = rewriteParticleSwitches(port.levelSources);
         if (port.careerLevelSources !== null)
             [port.careerLevelSources] = rewriteParticleSwitches(port.careerLevelSources);
+        // (round T3GLASS: every LoadSound of THPS3's scripts names THPS3's own sound file, brought as a .snd under
+        // sounds\thps3 - thps3_sounds.ts)
+        [port.levelSources] = rewriteSources(port.levelSources, thps3Sounds.soundRewrites(port.sounds));
+        if (port.careerLevelSources !== null)
+            [port.careerLevelSources] = rewriteSources(port.careerLevelSources, thps3Sounds.soundRewrites(port.sounds));
         // (the copies' names in the files' name tables - read from the level sources)
         for (const [k, v] of r.made) {
             port.level.names.set(k, v);
@@ -4505,6 +4512,8 @@ ${thps3Career.loadCamerasScript(name, usedCameras)}`,
     // (round NODROP) THPS3's streams the levels' scripts play: the stream pack
     if (port?.streams.size)
         thps3Music.writeStreams(args.thps3, out, port.streams, streamPack.thug2Streams(args.thug2), report);
+    // (round T3GLASS) THPS3's sounds the scripts load: .snd files under sounds\thps3
+    if (port?.sounds.size) thps3Sounds.writeSounds(args.thps3, out, port.sounds, report);
     // THPS3's own people the levels use: models, skeletons, animations, peds.json (thug2-level-converter-core/level_port/ped_models.ts)
     if (port?.peds) report.push(port.peds.write(out));
     portedLevels.writeManifest(path.join(out, portedLevels.MANIFEST), manifest);

@@ -1259,7 +1259,21 @@ const isNumberValue = (v: QbValue | undefined): v is number | Float => typeof v 
 // - MakeSkaterGoto <state> [Params=] [skater=]: THPS3.exe 0x0041E180 - the running skater (or skater n) goes to the state
 //   script with the parameters, as THUG2's; kept by core's rule (script_port skaterGotoRewrite: where THUG2's skater
 //   has the state) - round LEFTOUT34B.
-export const SAME_AS_THUG2: readonly string[] = ["Vibrate", "DoFlash", "SetMusicVolume", "MakeSkaterGoto"];
+// - KillSkater / SK3_KillSkater / SK3_KillSkater_Water (round WATERKILL): THPS3's skater member and sk3_scripts.qb's kill
+//   scripts - the same parameters as THUG2's of the names (DeathSound, message1-4, Bail, r/g/b; SK3_Killskater_Finish
+//   then the member KillSkater: the skater back at a restart). Core's kill zones already write THPS3's kills as these
+//   commands (nodes.ts THUG2_KILLS); left out of a script, a kill it makes away from a kill zone - Canada's
+//   river, LA's barriers reached through a level script - did nothing. THPS3 passes no nodename (its
+//   SK3_Killskater_Finish calls KillSkater bare). SK3_KillSkater_Pungee was never left out.
+export const SAME_AS_THUG2: readonly string[] = [
+    "Vibrate",
+    "DoFlash",
+    "SetMusicVolume",
+    "MakeSkaterGoto",
+    "KillSkater",
+    "SK3_KillSkater",
+    "SK3_KillSkater_Water",
+];
 
 // THPS3's PauseSkaters / UnPauseSkaters (THPS3.exe 0x0041E5D0 / 0x0041E6E0) pause and resume the run clock as well as the
 // skaters (the skate module's byte +0x70, 0x0044A150 - what its PauseClock / UnpauseClock set): THUG2's with the engine's
@@ -1982,6 +1996,20 @@ export function portScripts(
     port.linkGapReport = "";
     let careerAll = new Map<number, Buffer>(); // (the career copy's scripts, when the level has one)
     port.careerCameras = new Set();
+    // (round WATERKILL) The kill zones' trigger scripts: free skate writes each as one THUG2 kill command line (core
+    // nodes.killCommands: the script read for free skate, or THUGPRO's TP-76 kill zone) and the career used it as it
+    // was. In a ported career the source game's scripts decide (THUGPRO's kill zones are its levels' net games'): the
+    // career translates every one THPS3 defines again from THPS3's body - its copy of the level's career scripts
+    // (careerEdit's decided conditions), run on the skater as a trigger - and its copy replaces the level's in the
+    // career only. One THUGPRO added (no THPS3 body: canBring false) stays the level's.
+    const killZoneSet = new Set<number>();
+    for (const node of converted) {
+        const script = node.get("TriggerScript");
+        if (script instanceof Name && kills.has(script.value)) killZoneSet.add(script.value);
+    }
+    const killZoneRoots: [number, scriptPort.Context][] = [...killZoneSet]
+        .sort((a, b) => a - b)
+        .map((s) => [s, scriptPort.SKATER]);
     if (port.careerLevel !== null) {
         const careerLevel = port.careerLevel;
         const careerNames = new Map(names);
@@ -2011,7 +2039,8 @@ export function portScripts(
                 allNames,
                 names,
                 {
-                    provided: [...provided, ...careerScripts.CAREER_PROVIDED],
+                    // (round WATERKILL: not the kill zones' trigger scripts - THPS3's own in the career, killZoneRoots)
+                    provided: [...provided].filter((s) => !killZoneSet.has(s)).concat(careerScripts.CAREER_PROVIDED),
                     proximInside: true,
                     undrawn,
                     collisionOnly,
@@ -2054,13 +2083,19 @@ export function portScripts(
             port.careerCompRoots = careerScripts.skaterHandOffs(port.careerCompRoots, bodies);
         }
         const careerTr = translator(careerNames);
+        // (round WATERKILL: and the kill zones' trigger scripts - killZoneRoots)
+        const killRoots = killZoneRoots.filter(([s]) => careerTr.canBring(s));
         // (and the scripts THPS3's GameStart / EndGame run around the goals' cameras - thps3Career.goalScriptNames: the
         // goals script names them, the classic intro runs them)
         const goalScriptRoots: [number, scriptPort.Context][] = [
             ...port.careerGoalScripts.map((s): [number, scriptPort.Context] => [s, scriptPort.NONE]),
             ...port.careerCompRoots.map((s): [number, scriptPort.Context] => [s, scriptPort.SKATER]),
         ];
-        const careerOut = careerTr.run([...roots, ...goalScriptRoots.filter(([s]) => careerTr.canBring(s))]);
+        const careerOut = careerTr.run([
+            ...roots,
+            ...killRoots,
+            ...goalScriptRoots.filter(([s]) => careerTr.canBring(s)),
+        ]);
         const lostGoalScripts = goalScriptRoots.filter(([s]) => !careerTr.canBring(s)).length;
         if (lostGoalScripts) throw new FormatError(`${base}: ${lostGoalScripts} goal parameter script(s) not found`);
         // (round CAREER3c: THPS3's peds whose own scripts reach a goal's Got_ script keep them in the career -
@@ -2190,7 +2225,7 @@ export function portScripts(
         const careerLeft = [...leftOut].sort((a, b) => b[1] - a[1] || compareStr(a[0], b[0]));
         port.careerReport =
             `career copy: ${port.careerScripts.size} scripts the career's .qb replaces or adds (left out: ` +
-            `${careerLeft.map(([k, v]) => `${k} x${v}`).join(", ")})`;
+            `${careerLeft.map(([k, v]) => `${k} x${v}`).join(", ")}); kill zones run as THPS3's: ${killRoots.length}`;
     }
     // (the gaps that end by their start node's link - careerScripts.linkGapEnds: their start nodes, and whether the
     // converted node kept THPS3's Links - convertNodeArray keeps the sector nodes' since round CAREER3e)

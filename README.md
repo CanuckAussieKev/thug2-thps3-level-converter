@@ -21,7 +21,7 @@ Each pinned to a tagged commit in package.json (`git+https://git@github.com/...#
 
 ## Public API
 
-None: nothing here is imported by another repository (package.json exports no module). The converter is used through its commands.
+`thps3_levels/thps3_skin.ts` - THPS3's skinned models (.SKN: the bones, their bind pose, the skins) and animations (.ska) read, and THUG2's skeleton / animation formats and quaternion maths (core's, re-exported). The content pipeline's career animations read THPS3's skater rig and clips with it (round CAREERANIMS). Nothing else is exported; the converter is otherwise used through its commands.
 
 Commands (package.json's `commands`: the tools with a command line - importing a module never runs one): `thps3_levels/collfix.ts`, `thps3_levels/migrate_layouts.ts`, `thps3_levels/thps3_levels.ts`, `thps3_levels/thugpro_compare.ts`, `thps3_levels/thugpro_inventory.ts`.
 

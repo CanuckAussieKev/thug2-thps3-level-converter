@@ -588,3 +588,7 @@ test("free skate keeps the career's commands; PauseSkaters / UnPauseSkaters paus
         [qb.checksum("PauseSkaters"), qb.checksum("clock")],
     );
 });
+
+test("THPS3's kill commands are kept as THUG2's of the names, in free skate and the career (round WATERKILL)", () => {
+    for (const m of ["KillSkater", "SK3_KillSkater", "SK3_KillSkater_Water"]) assert.ok(FREE_SKATE_KEPT.includes(m), m);
+});

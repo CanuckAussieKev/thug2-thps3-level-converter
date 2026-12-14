@@ -744,6 +744,42 @@ export const RASTER_8888 = 0x0500;
 export const RASTER_888 = 0x0600;
 export const RASTER_PAL8 = 0x2000;
 export const RASTER_PAL4 = 0x4000;
+// (round T3CAS2) 16-bit ones - two of THPS3's CAS dictionaries (mask_thomas, metal_r_glove): read as 32-bit BGRA, each
+// channel widened by repeating its top bits (A1R5G5B5, R5G6B5, A4R4G4B4 - Direct3D's u16 orders)
+export const RASTER_1555 = 0x0100;
+export const RASTER_565 = 0x0200;
+export const RASTER_4444 = 0x0300;
+const widen = (v: number, bits: number): number => (bits === 1 ? v * 255 : (v << (8 - bits)) | (v >> (2 * bits - 8)));
+export function expand16(level: Buffer, format: number): Buffer {
+    const out = Buffer.alloc((level.length / 2) * 4);
+    for (let i = 0; i < level.length / 2; i++) {
+        const v = level.readUInt16LE(i * 2);
+        let a = 255;
+        let r: number;
+        let g: number;
+        let b: number;
+        if (format === RASTER_565) {
+            r = widen(v >> 11, 5);
+            g = widen((v >> 5) & 0x3f, 6);
+            b = widen(v & 0x1f, 5);
+        } else if (format === RASTER_4444) {
+            a = widen(v >> 12, 4);
+            r = widen((v >> 8) & 0xf, 4);
+            g = widen((v >> 4) & 0xf, 4);
+            b = widen(v & 0xf, 4);
+        } else {
+            a = widen(v >> 15, 1);
+            r = widen((v >> 10) & 0x1f, 5);
+            g = widen((v >> 5) & 0x1f, 5);
+            b = widen(v & 0x1f, 5);
+        }
+        out[i * 4] = b;
+        out[i * 4 + 1] = g;
+        out[i * 4 + 2] = r;
+        out[i * 4 + 3] = a;
+    }
+    return out;
+}
 
 export interface TdxTexture {
     name: string;
@@ -784,38 +820,41 @@ export function readTdx(data: Buffer, name = "tdx"): TdxTexture[] {
             number,
             number,
         ];
+        const sixteen =
+            depth === 16 && [RASTER_1555, RASTER_565, RASTER_4444].includes(format & 0xf00) && !(format & 0xf000);
         const t: TdxTexture = {
             name: texName,
             mask,
             filter,
             addressing,
-            format,
+            format: sixteen ? (format & ~0xf00) | RASTER_8888 : format,
             hasAlpha,
             width,
             height,
-            depth,
+            depth: sixteen ? 32 : depth,
             type,
             compression,
             levels: [],
         };
         if (
-            format & (RASTER_PAL8 | RASTER_PAL4) ||
-            compression ||
-            depth !== 32 ||
-            ((format & 0xf00) !== RASTER_8888 && (format & 0xf00) !== RASTER_888)
+            !sixteen &&
+            (format & (RASTER_PAL8 | RASTER_PAL4) ||
+                compression ||
+                depth !== 32 ||
+                ((format & 0xf00) !== RASTER_8888 && (format & 0xf00) !== RASTER_888))
         ) {
             throw new FormatError(
                 `${name}: texture ${t.name} is format ${hex(format)} depth ${depth} compression ${compression} ` +
-                    "(only 32-bit ones are read)",
+                    "(only 32-bit and 16-bit ones are read)",
             );
         }
         for (let i = 0; i < levels; i++) {
             const level = r.bytes(r.u32());
             const w = Math.max(1, width >> i);
             const h = Math.max(1, height >> i);
-            if (level.length !== w * h * 4)
+            if (level.length !== w * h * (sixteen ? 2 : 4) || (sixteen && compression))
                 throw new FormatError(`${name}: texture ${t.name} level ${i} is ${level.length} bytes`);
-            t.levels.push(level);
+            t.levels.push(sixteen ? expand16(level, format & 0xf00) : level);
         }
         r.expectEnd();
         textures.push(t);

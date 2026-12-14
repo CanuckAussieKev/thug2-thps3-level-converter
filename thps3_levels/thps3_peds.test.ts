@@ -277,3 +277,27 @@ test("THPS3's CAS parts: every skater part read, its removal masks as THUG2 stri
     const head = skin.readSkn(fs.readFileSync(path.join(THPS3_MODELS, "skater_m", "Head_M_W_Bald.SKN")), "bald");
     assert.equal(head.parts[0]!.geometry.removal?.flags, 4); // (it takes away the base's own head)
 });
+
+test("expand16: 16-bit texels as 32-bit BGRA, each channel widened from its top bits", () => {
+    const level = Buffer.alloc(6);
+    level.writeUInt16LE(0xffff, 0); // A1R5G5B5 white, opaque
+    level.writeUInt16LE(0x7c00, 2); // red, clear
+    level.writeUInt16LE(0x0421, 4); // 1 / 31 each, clear
+    assert.deepEqual([...thps3.expand16(level, thps3.RASTER_1555)], [255, 255, 255, 255, 0, 0, 255, 0, 8, 8, 8, 0]);
+    const rgb = Buffer.alloc(2);
+    rgb.writeUInt16LE(0x07e0, 0); // R5G6B5 green
+    assert.deepEqual([...thps3.expand16(rgb, thps3.RASTER_565)], [0, 255, 0, 255]);
+});
+
+test("convertCasPart: a part without a dictionary of its own takes the skater's textures", {
+    skip: !fs.existsSync(path.join(THPS3_MODELS, "skater_m", "skater_m.SKN")) && "THPS3 isn't installed",
+}, () => {
+    const dir = path.join(THPS3_MODELS, "skater_m");
+    const base = skin.readSkn(fs.readFileSync(path.join(dir, "skater_m.SKN")), "skater_m");
+    const shared = peds.readTdxBeside(path.join(dir, "skater_m.SKN"));
+    assert.ok(shared.length > 0);
+    const knee = fs.readdirSync(dir).find((f) => f.toLowerCase() === "extra_knee.skn")!;
+    const part = peds.convertCasPart(path.join(dir, knee), base, shared, 38, "knee");
+    assert.deepEqual(part.missing, []);
+    assert.ok(part.tex.length > 16);
+});

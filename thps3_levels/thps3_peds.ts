@@ -406,6 +406,58 @@ export function boardAtomics(model: skin.Skn, board: number): number[] {
     return out;
 }
 
+// (round T3CAS2) A Create-a-Skater part's files from its .SKN (THPS3's Data\Models\<folder>\<name>.skn) as THUG2's: the
+// skin (convertCasModel: THPS3's skater bones, in model space at `height` - the career rig's), its textures as THUG2's
+// dictionary - the .tdx beside it (any case), then `shared`'s for the names it hasn't (THPS3's CAS parts use the
+// skater's dictionary too: Extra_Knee.SKN has no .tdx of its own) - and the .cas. `missing`: the texture names its
+// materials name that neither has (their material drawn untextured).
+export interface CasPart extends CasModel {
+    tex: Buffer;
+    missing: string[];
+}
+export function readTdxBeside(file: string): thps3.TdxTexture[] {
+    const dir = path.dirname(file);
+    const want = `${path.basename(file).replace(/\.[^.]*$/, "")}.tdx`.toLowerCase();
+    const found = fs.readdirSync(dir).find((f) => f.toLowerCase() === want);
+    return found === undefined ? [] : thps3.readTdx(fs.readFileSync(path.join(dir, found)), found);
+}
+export function convertCasPart(
+    file: string,
+    base: skin.Skn,
+    shared: readonly thps3.TdxTexture[],
+    height: number,
+    name: string,
+    atomics?: readonly number[],
+): CasPart {
+    const model = skin.readSkn(fs.readFileSync(file), path.basename(file));
+    const own = readTdxBeside(file);
+    const names = new Set(own.map((t) => levels.textureChecksum(t.name)));
+    const wanted = new Set<string>();
+    for (const [k, part] of model.parts.entries()) {
+        if (atomics !== undefined && !atomics.includes(k)) continue;
+        for (const m of part.geometry.materials) {
+            const t = (m.ns?.texture ?? m.texture)?.name;
+            if (t) wanted.add(t);
+        }
+    }
+    const from = [...own];
+    const missing: string[] = [];
+    for (const t of [...wanted].sort()) {
+        const c = levels.textureChecksum(t);
+        if (names.has(c)) continue;
+        const other = shared.find((x) => levels.textureChecksum(x.name) === c);
+        if (other === undefined) missing.push(t);
+        else {
+            from.push(other);
+            names.add(c);
+        }
+    }
+    const texFile = levels.convertTextures(from);
+    const textures = new Set(texFile.textures.map((t) => t.checksum));
+    const converted = convertCasModel(model, base, height, name, textures, atomics);
+    return { ...converted, tex: tex.writeTex(texFile), missing };
+}
+
 // THUG2's .cas (version 2, or CAS_ORDERED): u32 version, u32 the part's flags, u32 count, then per break u32 mask, u32
 // mesh << 16 | a, u32 b | c << 16 - the strip's three indices at the triangle as a, c, b (the order break_strips
 // compares them in).

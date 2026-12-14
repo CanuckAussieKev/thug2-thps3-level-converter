@@ -120,6 +120,27 @@ type Names = Map<number, string>;
 // - a name THUG2 already has (its own Load_<name> / Level_<name> in Levels.qb: Load_AP, Load_LA - THUG2's classic
 //   Airport and Los Angeles, THPS3's levels remade, which THUGPRO plays for those two and for Canada).
 // `legacy`: every level thps3_<folder>, as before 2026-10-20 (--legacy-names).
+// (round T3CAS5) The career translation's part for THPS3's secrets (translated apart: careerScripts.SECRETS_SCRIPT).
+const SECRETS_PART = "career secrets";
+
+// (round T3CAS5) The career copy's renames of THPS3's level unlock flags: a career level's unlock_flag
+// (LEVEL_UNLOCKED_WAREHOUSE...) is its open flag in the career (core's career_save.openFlag - what the level list tests,
+// as the save import maps it: thps3_save.ts), so THPS3's own scripts that set it - UnlockNormalLvl, the secrets'
+// UnlockSecretLvl - open the converted level. `nameOf`: a level's THUG2 name from its THPS3 load script (null: not a
+// level this converter makes).
+export function careerFlagRenames(
+    career: thps3Career.Career,
+    nameOf: (loadScript: string) => string | null,
+): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const l of career.levels) {
+        if (l.unlockFlag === null) continue;
+        const name = nameOf(l.loadScript);
+        if (name !== null) out[l.unlockFlag] = careerSave.openFlag(name);
+    }
+    return out;
+}
+
 export function legacyName(base: string): string {
     return `thps3_${base.toLowerCase()}`;
 }
@@ -1310,6 +1331,10 @@ export class Port {
     careerStartNodes: string[] = [];
     careerStartReport = "";
     careerTrickNames: string[] = []; // (THUG2's tricks' names - careerScripts.thug2TrickNames, the gap trick watch's)
+    // (round T3CAS5: a career level's unlock flag -> its open flag in the career copy's names - careerFlagRenames; and
+    // THPS3's SecretScripts, the secrets the career copy's Goal_UnlockingSecrets gives)
+    careerRenames: Record<string, string> = {};
+    careerSecrets: string[] = [];
     careerCameras = new Set<string>(); // (the cameras the career copy's cut scenes play - careerScripts.cameraRewrites)
     levelCameras = new Set<string>(); // (round LEFTOUT34B: the cameras free skate's scripts play - the level's LoadCameras)
     levelStylesNs = ""; // (round LEFTOUT34B: THPS3's message styles free skate's messages use)
@@ -2260,7 +2285,13 @@ export function portScripts(
                 names,
                 {
                     // (round WATERKILL: not the kill zones' trigger scripts - THPS3's own in the career, killZoneRoots)
-                    provided: [...provided].filter((s) => !killZoneSet.has(s)).concat(careerScripts.CAREER_PROVIDED),
+                    provided: [...provided]
+                        .filter((s) => !killZoneSet.has(s))
+                        .concat(careerScripts.CAREER_PROVIDED)
+                        // (round T3CAS5: the secrets' script, translated apart - secretsOut - and called by the
+                        // competitions' gold sequences)
+                        .concat(part === SECRETS_PART ? [] : [qb.checksum(careerScripts.SECRETS_SCRIPT)]),
+                    renames: port.careerRenames,
                     proximInside: true,
                     undrawn,
                     collisionOnly,
@@ -2286,6 +2317,9 @@ export function portScripts(
                         ...careerScripts.CAREER_KEPT,
                         ...(port.careerCompRoots.length ? careerScripts.COMP_KEPT : []),
                         ...(ped !== null ? careerScripts.PED_ANIM_COMMANDS : []),
+                        // (round T3CAS5: THPS3's global flags, rewritten to the career's - careerScripts.FLAG_COMMANDS;
+                        // the translator tests the statement's own name against LEFT_OUT, so they're kept in)
+                        ...[...careerScripts.FLAG_COMMANDS.keys()].map((n) => n.toLowerCase()),
                     ],
                     // (the drop audit's part: the career peds' first run is replaced by their second)
                     auditPart: part,
@@ -2366,6 +2400,22 @@ export function portScripts(
             const there = careerOut.get(k);
             if (there !== undefined && !there.equals(code)) pedConflicts += 1;
             else careerOut.set(k, code);
+        }
+        // (round T3CAS5) THPS3's secrets - Goal_UnlockingSecrets and the scripts SecretScripts names (UnlockNextSecret runs
+        // them: careerScripts.UNLOCK_NEXT_SECRET) - translated on their own with their file allowed, into the career's
+        // .qb: the competitions' gold sequences call it, and the run's end (the career's secrets_script)
+        if (port.careerSecrets.length) {
+            const secretsOut = translator(careerNames, null, SECRETS_PART, [careerScripts.SECRETS_SOURCE]).run([
+                [qb.checksum(careerScripts.SECRETS_SCRIPT), scriptPort.NONE],
+                ...port.careerSecrets.map((n): [number, scriptPort.Context] => [qb.checksum(n), scriptPort.NONE]),
+            ]);
+            if (!secretsOut.has(qb.checksum(careerScripts.SECRETS_SCRIPT)))
+                throw new FormatError(`${base}: THPS3's ${careerScripts.SECRETS_SCRIPT} not translated`);
+            for (const [k, code] of secretsOut) {
+                const there = careerOut.get(k);
+                if (there !== undefined && !there.equals(code)) pedConflicts += 1;
+                else careerOut.set(k, code);
+            }
         }
         port.careerPeds = goalPeds.map((p) => ({
             name: p,
@@ -4222,6 +4272,12 @@ export function cmdConvert(args: Args): void {
                 ),
             ].map(([, data]) => data),
         );
+        port.careerRenames = careerFlagRenames(career, (loadScript) => {
+            const row = table.get(loadScript.replace(/^load_/i, "").toLowerCase());
+            if (row === undefined) return null;
+            return levelName(row[0], master.get(qb.checksum(`Load_${row[0]}`)) ?? null, thug2Names, args.legacyNames);
+        });
+        port.careerSecrets = career.secrets;
     }
     const careerLevels = new Map<string, thps3Career.PortedLevel>();
     const goalModels = new Set<string>();
@@ -4682,6 +4738,7 @@ export function cmdConvert(args: Args): void {
                 flags,
                 port !== null
                     ? careerScripts.careerScriptsNs(name, flags) +
+                          (port.careerSecrets.length ? careerScripts.unlockNextSecretNs(port.careerSecrets) : "") +
                           port.careerStylesNs +
                           port.careerGlobals +
                           port.careerPedAnims

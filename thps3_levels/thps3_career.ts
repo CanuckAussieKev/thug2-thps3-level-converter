@@ -24,6 +24,7 @@ import { FormatError } from "thug2-level-converter-core/level_port/binio.ts";
 import * as qb from "thug2-level-converter-core/level_port/qb.ts";
 import { Float } from "thug2-level-converter-core/lib/numbers.ts";
 import { decodeLatin1 } from "thug2-level-converter-core/lib/text.ts";
+import { SECRETS_LIST, SECRETS_SCRIPT } from "./thps3_career_scripts.ts";
 
 // --- statements as words -------------------------------------------------------------------------------------------
 
@@ -250,6 +251,9 @@ export interface Career {
     levels: CareerLevel[]; // StartRunScript's levels, in master_level_list's order
     unlocks: Map<string, Threshold[]>; // unlock flag -> every threshold around its UnlockNormalLvl
     requirements: { level: string; count: number; what: string }[]; // mainmenu.qb UnlockRequirements (the menu's text)
+    // (round T3CAS5) goal_scripts.qb SecretScripts: the scripts THPS3.exe's UnlockNextSecret runs, one per secret given
+    // (thps3_career_scripts.ts UNLOCK_NEXT_SECRET), in order
+    secrets: string[];
 }
 
 class Globals {
@@ -425,7 +429,11 @@ export function readCareer(qbs: readonly qb.QbFile[]): Career {
         for (const s of level.scores) s.text = level.texts.get(`Goal_${s.kind}_Text`) ?? "";
         levels.push(level);
     }
-    return { levels, unlocks: readUnlocks(g), requirements: readRequirements(g) };
+    const secretList = g.value(SECRETS_LIST);
+    const secrets = Array.isArray(secretList)
+        ? secretList.filter((v): v is qb.Name => v instanceof qb.Name).map((v) => g.name(v.value))
+        : [];
+    return { levels, unlocks: readUnlocks(g), requirements: readRequirements(g), secrets };
 }
 
 // (round T3COMP) THPS3's script that opens a level and says so - goal_scripts.qb UnlockNormalLvl S_Name=<title>
@@ -1227,6 +1235,9 @@ export function careerJson(
         points: { kind: "none" },
         // (round T3COMP: its levels opened by goals are announced by THPS3's own script, at the run's end - UNLOCK_SCRIPT)
         unlock_script: UNLOCK_SCRIPT,
+        // (round T3CAS5: its secrets given at the run's end - THPS3's EndGame runs Goal_UnlockingSecrets once the level's
+        // goals are all got; the script's own test - every gold and more than 53 goals - holds only then too)
+        ...(career.secrets.length ? { secrets_script: SECRETS_SCRIPT } : {}),
         // (the career's own stats and stat points, put on the skater while it runs - readCareerStats)
         ...(stats !== undefined ? { stats } : {}),
         // (round CAREERPHYSICS: THPS3's skater physics - its physics.qb, staged beside the career as PHYSICS_FILE)
@@ -1254,8 +1265,8 @@ export const LEFT_OUT: readonly { what: string; reason: string; source: string }
         source: "scripts/goal_scripts.qb SetUpSkaterDefaults; StartRunScript (ProfileEquals trickstyle)",
     },
     {
-        what: "pro videos, movies, secret levels and secret skaters (golds in every competition, 54 goals)",
-        reason: "THPS3's unlockables outside the level list",
-        source: "scripts/goal_scripts.qb Goal_CheckProVideoUnlock, Goal_UnlockingSecrets",
+        what: "pro videos and movies (Goal_CheckProVideoUnlock)",
+        reason: "THPS3's unlockables outside the level list - the secrets (Goal_UnlockingSecrets: skaters, levels, cheats) are ported (round T3CAS5)",
+        source: "scripts/goal_scripts.qb Goal_CheckProVideoUnlock",
     },
 ];

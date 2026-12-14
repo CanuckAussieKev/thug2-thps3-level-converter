@@ -29,6 +29,7 @@ import {
 } from "thug2-level-converter-core/level_port/career_save.ts";
 import { exitWith, isMain, print, runMain } from "thug2-level-converter-core/lib/cli.ts";
 import { type Career, goalIds, NO_GOALS, type PortedLevel, statPointFlag } from "./thps3_career.ts";
+import { SECRET_FLAG_BASE, secretFlag } from "./thps3_career_scripts.ts";
 
 export const SAVE_FILE = ["Data", "Settings", "OptionsAndPros", "main.opt"];
 const KIND_CONSTANT: Readonly<Record<string, string>> = {
@@ -79,9 +80,16 @@ export function saveImport(
                 levelBits.push({ level, bit: constants.int(`GOAL_STAT_POINT${n}`), flag: statPointFlag(p.level, n) });
     }
     // (a level's own unlock flag too: the level list sets it through a variable - flag=<flag>)
-    const globalFlags = [...new Set([...constants.globalFlags, ...openBy.keys()])]
-        .filter((flag) => !constants.cleared.has(flag))
-        .map((flag) => ({ bit: constants.int(flag), flag: openBy.get(flag) ?? flag }))
+    // (round T3CAS5: and the secrets given - THPS3.exe's UnlockNextSecret sets global flag SECRET_UNLOCKED_01 + i, which
+    // no script names: the career's flags of those numbers, thps3_career_scripts.ts secretFlag)
+    const secretBase = constants.int(SECRET_FLAG_BASE);
+    const globalFlags = [
+        ...[...new Set([...constants.globalFlags, ...openBy.keys()])]
+            .filter((flag) => !constants.cleared.has(flag))
+            .map((flag) => ({ bit: constants.int(flag), flag: openBy.get(flag) ?? flag })),
+        ...career.secrets.map((_, i) => ({ bit: secretBase + i, flag: secretFlag(i) })),
+    ]
+        .filter((f, i, all) => all.findIndex((o) => o.bit === f.bit && o.flag === f.flag) === i)
         .sort((a, b) => a.bit - b.bit || a.flag.localeCompare(b.flag));
     return {
         game: "THPS3",

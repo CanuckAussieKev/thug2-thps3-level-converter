@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
+import * as thps3 from "./thps3.ts";
 import * as peds from "./thps3_peds.ts";
 import * as skin from "./thps3_skin.ts";
 
@@ -153,4 +154,81 @@ test("THPS3's construction worker walking: posed through the written skeleton an
     assert.equal(s.bones.length, 14);
     const anim = skin.readSka(fs.readFileSync(walk), 14, walk);
     for (const time of [0, 0.3, 0.6]) assert.ok(peds.poseError(s, s, 37.85, anim, time) < 0.1);
+});
+
+test("writeCas: THUG2's .cas version 2 - the part's flags, a break per masked triangle as mesh << 16 | a, b | c << 16", () => {
+    const cas = peds.writeCas(0x1018, [[0x804, 3, 10, 12, 11]]);
+    assert.deepEqual(
+        [...new Uint32Array(cas.buffer, cas.byteOffset, cas.length / 4)],
+        [2, 0x1018, 1, 0x804, (3 << 16) | 10, 12 | (11 << 16)],
+    );
+});
+
+test("readRemoval: a skin part's triangle masks and flags from its geometry's Neversoft data (version 5 on)", () => {
+    const words = (...w: number[]): Buffer => Buffer.from(new Uint32Array(w).buffer);
+    const data = Buffer.concat([
+        words(6, 1),
+        Buffer.alloc(24), // version, n + n * 24
+        words(1),
+        Buffer.alloc(2), // n + n * 2
+        Buffer.alloc(2), // two bytes
+        Buffer.from([1, 0, 0, 0]),
+        Buffer.alloc(8), // a u16 count read as 4 bytes + count * 8
+        words(2, 0x4, 0x38000003, 0x200), // n masks, the flags
+        words(0), // version 6's
+    ]);
+    assert.deepEqual(thps3.readRemoval(data, 0, data.length, "t"), {
+        masks: [0x4, 0x38000003],
+        flags: 0x200,
+    });
+    assert.equal(thps3.readRemoval(Buffer.concat([words(4, 0, 0), Buffer.alloc(2), words(0)]), 0, 18, "t"), undefined);
+});
+
+test("readAtomicChunks: the atomic data read by what it holds, the extension walked by the sizes it says", () => {
+    const header = (kind: number, size: number): Buffer => Buffer.from(new Uint32Array([kind, size, 0x310]).buffer);
+    // a version 2 atomic data saying 52 bytes and holding 47, a skin of 4 and a 0x105 of 4 after it
+    const own = Buffer.concat([Buffer.from(new Uint32Array([2]).buffer), Buffer.alloc(43)]);
+    const ext = Buffer.concat([
+        header(thps3.NEVERSOFT, 52),
+        own,
+        header(0x116, 4),
+        Buffer.alloc(4),
+        header(0x105, 4),
+        Buffer.alloc(4),
+    ]);
+    const atomic = Buffer.concat([
+        header(thps3.STRUCT, 16),
+        Buffer.alloc(16),
+        header(thps3.EXTENSION, 64 + 16 + 16),
+        ext,
+    ]);
+    const [struct, chunks, end] = thps3.readAtomicChunks(atomic, 0, atomic.length, "t");
+    assert.deepEqual(struct, [thps3.STRUCT, 12, 16]);
+    assert.deepEqual(
+        chunks.map((c) => [c[0], c[2]]),
+        [
+            [thps3.NEVERSOFT, 47],
+            [0x116, 4],
+            [0x105, 4],
+        ],
+    );
+    assert.equal(end, atomic.length);
+});
+
+const THPS3_MODELS = path.join(THPS3, "Data", "Models");
+test("THPS3's CAS parts: every skater part read, its removal masks as THUG2 strip breaks", {
+    skip: !fs.existsSync(path.join(THPS3_MODELS, "skater_m", "skater_m.SKN")) && "THPS3 isn't installed",
+}, () => {
+    const base = skin.readSkn(fs.readFileSync(path.join(THPS3_MODELS, "skater_m", "skater_m.SKN")), "skater_m");
+    // (pant_cargoshorts.skn: one of the 26 whose atomic data says 52 bytes and holds 47)
+    const shorts = skin.readSkn(fs.readFileSync(path.join(THPS3_MODELS, "skater_m", "pant_cargoshorts.skn")), "shorts");
+    const converted = peds.convertCasModel(shorts, base, 0, "shorts", new Set());
+    assert.equal(converted.scene.sectors.length, 1);
+    assert.ok(converted.flags !== 0 && converted.unplaced === 0);
+    // (the base model: its head, arms, legs... masked for the parts that cover them, in one sector with its board)
+    const body = peds.convertCasModel(base, base, 0, "skater_m", new Set());
+    assert.ok(body.flags === 0 && body.breaks > 0 && body.unplaced === 0);
+    assert.equal(body.scene.sectors.length, 1);
+    const head = skin.readSkn(fs.readFileSync(path.join(THPS3_MODELS, "skater_m", "Head_M_W_Bald.SKN")), "bald");
+    assert.equal(head.parts[0]!.geometry.removal?.flags, 4); // (it takes away the base's own head)
 });

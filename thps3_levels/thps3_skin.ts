@@ -109,13 +109,11 @@ function findChunk(data: Buffer, start: number, end: number, kind: number, name:
 }
 
 export function readSkn(data: Buffer, name = "skn"): Skn {
-    const [clump, end] = thps3.readClump(data, 0, name);
-    // (the frames' bone numbers and the atomics' skins: walked again from the clump's chunks - to the end readClump
-    // found: the clump's declared size leaves out its extension's Neversoft header, as the .dff's)
-    const kids = thps3.children(data, 12, end, name);
-    const frameList = kids.find((k) => k[0] === thps3.FRAMELIST);
-    const atomics = kids.filter((k) => k[0] === thps3.ATOMIC);
-    if (frameList === undefined || !atomics.length) throw new FormatError(`${name}: no frame list / atomic`);
+    const [clump] = thps3.readClump(data, 0, name);
+    // (the frames' bone numbers and the atomics' skins: from the chunks readClump walked - the atomics' as the game
+    // reads them, thps3.readAtomicChunks)
+    const frameList = clump.frameList;
+    if (frameList === undefined || !clump.atomics.length) throw new FormatError(`${name}: no frame list / atomic`);
     const boneOfFrame: number[] = [];
     for (const [kind, o, n] of thps3.children(data, frameList[1], frameList[1] + frameList[2], name)) {
         if (kind !== thps3.EXTENSION) continue;
@@ -126,8 +124,8 @@ export function readSkn(data: Buffer, name = "skn"): Skn {
         throw new FormatError(`${name}: ${boneOfFrame.length} frame extensions for ${clump.frames.length} frames`);
     let bones: SknBone[] | null = null;
     const parts: SknPart[] = [];
-    for (const [k, atomic] of atomics.entries()) {
-        const skin = findChunk(data, atomic[1], atomic[1] + atomic[2], SKIN, name);
+    for (const [k, atomic] of clump.atomics.entries()) {
+        const skin = atomic.extension?.find((c) => c[0] === SKIN) ?? null;
         if (skin === null) throw new FormatError(`${name}: atomic ${k} has no skin`);
         const geometry = clump.geometries[clump.atomics[k]!.geometry];
         if (geometry === undefined) throw new FormatError(`${name}: atomic ${k}'s geometry`);

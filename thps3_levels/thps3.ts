@@ -524,6 +524,35 @@ export interface Geometry {
     normals: number[][];
     materials: RwMaterial[];
     binmesh: BinMesh | null;
+    removal?: Removal; // a skin part's (readRemoval)
+}
+
+// A skin part's removal data, from its geometry's Neversoft data (0x294AF02, version 5 on): when THPS3's Create-a-Skater
+// adds a part (0x00503DE0), the triangles already on the skater whose mask shares a bit with the new part's flags go
+// (0x00502260) - a head takes away the head under it, a long shirt the arms.
+export interface Removal {
+    masks: number[]; // per triangle of the geometry (its triangle list's order)
+    flags: number; // this part's: what it takes away
+}
+
+// THPS3's reader of the geometry's Neversoft data (0x004FE7A0): u32 version; u32 n + n * 24 bytes; from version 2
+// u32 n + n * 2 bytes; from 3 two bytes; from 4 a u16 count (read as 4 bytes) + count * 8 bytes; from 5 u32 n + n
+// triangle masks and the part's u32 flags; from 6 u32 n + n * 4 bytes.
+export function readRemoval(data: Buffer, offset: number, size: number, name: string): Removal | undefined {
+    const r = new Reader(data.subarray(offset, offset + size), 0, name);
+    const version = r.u32();
+    r.bytes(r.u32() * 24);
+    if (version < 2) return undefined;
+    r.bytes(r.u32() * 2);
+    if (version < 3) return undefined;
+    r.bytes(2);
+    if (version < 4) return undefined;
+    const [count] = r.read("HH") as [number, number];
+    r.bytes(count * 8);
+    if (version < 5) return undefined;
+    const masks: number[] = [];
+    for (let n = r.u32(); n > 0; n--) masks.push(r.u32());
+    return { masks, flags: r.u32() };
 }
 
 export interface Frame {
@@ -536,6 +565,45 @@ export interface Atomic {
     frame: number;
     geometry: number;
     flags: number;
+    // its extension's chunks as the game reads them (readAtomicChunks); absent where an atomic was made, not read
+    extension?: Chunk[];
+}
+
+// The game's atomic data (0x294AF01) is read by what it holds, not by its chunk's size (THPS3's reader, 0x004FE2C0:
+// u32 version, a byte count, 40 bytes, and from version 2 two more bytes) - and a few skins' (pant_cargoshorts.skn...)
+// say 52 bytes where it holds 47. The game's stream then goes on from where the reader stopped, while the extension's
+// walk counts down the sizes the chunks say: the atomic ends where the reads ended.
+export function atomicDataSize(data: Buffer, offset: number, name: string): number {
+    if (offset + 4 > data.length) throw new FormatError(`${name}: atomic data past the end at 0x${hex(offset)}`);
+    return data.readUInt32LE(offset) >= 2 ? 47 : 45;
+}
+
+// An atomic's chunks (its struct, its extension) and its extension's, walked as the game reads them: [the struct, the
+// extension's chunks with the sizes read, the offset the atomic ends at].
+export function readAtomicChunks(data: Buffer, offset: number, size: number, name: string): [Chunk, Chunk[], number] {
+    const [skind, ssize, sversion] = chunkHeader(data, offset, name);
+    if (skind !== STRUCT || sversion !== VERSION)
+        throw new FormatError(`${name}: no atomic struct at 0x${hex(offset)}`);
+    const struct: Chunk = [STRUCT, offset + 12, ssize];
+    let o = offset + 12 + ssize;
+    const [ekind, esize, eversion] = chunkHeader(data, o, name);
+    if (ekind !== EXTENSION || eversion !== VERSION)
+        throw new FormatError(`${name}: no atomic extension at 0x${hex(o)}`);
+    o += 12;
+    const extension: Chunk[] = [];
+    let left = esize;
+    while (left > 0) {
+        const [kind, n, version] = chunkHeader(data, o, name);
+        if (version !== VERSION)
+            throw new FormatError(`${name}: chunk ${hex(kind)} at 0x${hex(o)} has version ${hex(version)}`);
+        const read = kind === NEVERSOFT ? Math.min(n, atomicDataSize(data, o + 12, name)) : n;
+        extension.push([kind, o + 12, read]);
+        o += 12 + read;
+        left -= 12 + n;
+    }
+    if (left !== 0 || o > offset + size)
+        throw new FormatError(`${name}: atomic extension at 0x${hex(offset)} overruns`);
+    return [struct, extension, o];
 }
 
 export interface Clump {
@@ -544,6 +612,7 @@ export interface Clump {
     atomics: Atomic[];
     checksum: number;
     atomicCount?: number;
+    frameList?: Chunk; // its frame list chunk (the frames' extensions: the skins' bone numbers)
 }
 
 export function readGeometry(data: Buffer, offset: number, size: number, name: string): Geometry {
@@ -590,6 +659,10 @@ export function readGeometry(data: Buffer, offset: number, size: number, name: s
         if (kind === EXTENSION) {
             for (const [kind2, o2, n2] of children(data, o, o + n, name)) {
                 if (kind2 === BINMESH) g.binmesh = readBinmesh(data, o2, n2, name);
+                else if (kind2 === NEVERSOFT_GEOMETRY) {
+                    const removal = readRemoval(data, o2, n2, name);
+                    if (removal !== undefined) g.removal = removal;
+                }
             }
         }
     }
@@ -610,6 +683,7 @@ export function readClump(data: Buffer, offset: number, name: string): [Clump, n
         if (kind === STRUCT) {
             clump.atomicCount = unpackNumbers("<I", data, body)[0]!;
         } else if (kind === FRAMELIST) {
+            clump.frameList = [kind, body, size];
             const kids = children(data, body, body + size, name);
             const s = only(kids, STRUCT, name, "frame list");
             const count = unpackNumbers("<I", data, s[1])[0]!;
@@ -626,10 +700,11 @@ export function readClump(data: Buffer, offset: number, name: string): [Clump, n
                 if (kind2 === GEOMETRY) clump.geometries.push(readGeometry(data, o2, n2, name));
             }
         } else if (kind === ATOMIC) {
-            const kids = children(data, body, body + size, name);
-            const s = only(kids, STRUCT, name, "atomic");
+            const [s, extension, end] = readAtomicChunks(data, body, size, name);
             const [frame, geometry, flags] = unpackNumbers("<4I", data, s[1]) as [number, number, number, number];
-            clump.atomics.push({ frame, geometry, flags });
+            clump.atomics.push({ frame, geometry, flags, extension });
+            o = end;
+            continue;
         } else if (kind === EXTENSION) {
             for (const [kind2, o2, n2] of children(data, body, body + size, name)) {
                 if (kind2 === NEVERSOFT && n2 >= 8) clump.checksum = unpackNumbers("<I", data, o2 + 4)[0]!;

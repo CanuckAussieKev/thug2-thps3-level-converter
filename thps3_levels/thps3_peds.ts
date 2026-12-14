@@ -347,8 +347,67 @@ export function convertModel(
     name: string,
     textures: ReadonlySet<number>,
 ): thug2Scene.Scene {
+    return buildSkin(model, base, height, name, textures, false).scene;
+}
+
+// A Create-a-Skater part (round T3CAS): the model as convertModel makes it but in one sector (THUG2 finds a strip
+// break's mesh by its index in its sector, the first of that index in the model - SceneRef::find_mesh), and its
+// removal data (thps3.Removal) as THUG2's .cas: the part's flags, and per triangle with a mask a strip break - the
+// triangle's place in its mesh's strip, which THUG2 takes out (SceneRef::break_strips) when a part on the skater has a
+// flag of its mask. THPS3 does the same as each part is added (0x00502260).
+export interface CasModel {
+    scene: thug2Scene.Scene;
+    cas: Buffer;
+    flags: number;
+    breaks: number; // triangles with a mask
+    unplaced: number; // triangles with a mask not found in the strips (none expected)
+}
+export function convertCasModel(
+    model: skin.Skn,
+    base: skin.Skn,
+    height: number,
+    name: string,
+    textures: ReadonlySet<number>,
+): CasModel {
+    return buildSkin(model, base, height, name, textures, true);
+}
+
+// THUG2's .cas (version 2): u32 version, u32 the part's flags, u32 count, then per break u32 mask, u32 mesh << 16 | a,
+// u32 b | c << 16 - the strip's three indices at the triangle as a, c, b (the order break_strips compares them in).
+export function writeCas(
+    flags: number,
+    breaks: readonly (readonly [number, number, number, number, number])[],
+): Buffer {
+    const out = Buffer.alloc(12 + 12 * breaks.length);
+    out.writeUInt32LE(2, 0);
+    out.writeUInt32LE(flags >>> 0, 4);
+    out.writeUInt32LE(breaks.length, 8);
+    breaks.forEach(([mask, mesh, a, b, c], i) => {
+        out.writeUInt32LE(mask >>> 0, 12 + 12 * i);
+        out.writeUInt32LE(((mesh << 16) | a) >>> 0, 16 + 12 * i);
+        out.writeUInt32LE((b | (c << 16)) >>> 0, 20 + 12 * i);
+    });
+    return out;
+}
+
+function buildSkin(
+    model: skin.Skn,
+    base: skin.Skn,
+    height: number,
+    name: string,
+    textures: ReadonlySet<number>,
+    oneSector: boolean,
+): CasModel {
     const materials: thug2Scene.Material[] = [];
     const sectors: thug2Scene.Sector[] = [];
+    const breaks: [number, number, number, number, number][] = [];
+    let masked = 0;
+    // (the part's flags: THPS3 takes triangles away only from the parts already on the skater when one is added, never
+    // the part's own - its masks' bits of its own flags left out, as THUG2 applies every part's flags to every part)
+    let flags = 0;
+    for (const part of model.parts) flags |= part.geometry.removal?.flags ?? 0;
+    const oneMeshes: thug2Scene.Mesh[] = [];
+    const oneAll: number[][] = [];
     const place = (p: readonly number[]): number[] => add(skin.rotate(ROOT, p), [0, height, 0]);
     for (const [k, part] of model.parts.entries()) {
         const g = part.geometry;
@@ -363,12 +422,47 @@ export function convertModel(
                   m,
                   outwardStrip(levels.trisToStrip(tris), g.positions, g.normals),
               ]);
-        const meshes: thug2Scene.Mesh[] = [];
-        const all: number[][] = [];
+        const meshes: thug2Scene.Mesh[] = oneSector ? oneMeshes : [];
+        const all: number[][] = oneSector ? oneAll : [];
+        // (the removal masks by triangle - its vertices, either winding - and material)
+        const removal = g.removal;
+        // (a triangle can be there twice - both its sides: a break each)
+        const maskOf = new Map<string, { mask: number; count: number }>();
+        if (removal !== undefined) {
+            g.triangles.forEach(([m, a, b, c], t) => {
+                const mask = (removal.masks[t] ?? 0) & ~flags;
+                if (!mask) return;
+                masked++;
+                const key = `${m}:${[a, b, c].sort((x, y) => x - y).join(",")}`;
+                const was = maskOf.get(key);
+                maskOf.set(key, {
+                    mask: was === undefined ? mask : was.mask | mask,
+                    count: (was?.count ?? 0) + 1,
+                });
+            });
+        }
         for (const [material, strip] of strips) {
             if (strip.length < 3) continue;
             const used = [...new Set(strip)].sort((a, b) => a - b);
             const local = new Map(used.map((v, i) => [v, i]));
+            if (maskOf.size) {
+                // (THUG2 breaks the first place in the strip with the three indices: a triangle's second copy is found
+                // only when it's in the strip the other way round)
+                const used = new Map<string, number>();
+                const windows = new Set<string>();
+                for (let i = 0; i + 2 < strip.length; i++) {
+                    const w = [strip[i]!, strip[i + 1]!, strip[i + 2]!];
+                    if (w[0] === w[1] || w[1] === w[2] || w[0] === w[2]) continue;
+                    const key = `${material}:${[...w].sort((x, y) => x - y).join(",")}`;
+                    const found = maskOf.get(key);
+                    if (found === undefined || (used.get(key) ?? 0) >= found.count || windows.has(w.join(",")))
+                        continue;
+                    used.set(key, (used.get(key) ?? 0) + 1);
+                    windows.add(w.join(","));
+                    const [a, c, b] = w.map((v) => local.get(v)!) as [number, number, number];
+                    breaks.push([found.mask, meshes.length, a, b, c]);
+                }
+            }
             const vertices = used.map((v): thug2Scene.SkinVertex => {
                 const order = [0, 1, 2, 3]
                     .filter((i) => part.vertexWeights[v]![i]! > 0)
@@ -405,7 +499,7 @@ export function convertModel(
                 }),
             );
         }
-        if (!meshes.length) continue;
+        if (oneSector || !meshes.length) continue;
         const [lo, hi, center, radius] = geometry.bounds(all);
         sectors.push({
             checksum: checksum(`${name}_${k}`),
@@ -416,7 +510,31 @@ export function convertModel(
             meshes,
         });
     }
-    return { versions: [1, 1, 1], materials, sectors, hierarchyCount: 0, tail: Buffer.alloc(0) };
+    if (oneSector && oneMeshes.length) {
+        const [lo, hi, center, radius] = geometry.bounds(oneAll);
+        sectors.push({
+            checksum: checksum(`${name}_0`),
+            bone: -1,
+            flags: SECTOR_FLAGS,
+            bbox: [...lo, ...hi],
+            sphere: [...center, radius],
+            meshes: oneMeshes,
+        });
+    }
+    const placed = breaks.length;
+    return {
+        scene: {
+            versions: [1, 1, 1],
+            materials,
+            sectors,
+            hierarchyCount: 0,
+            tail: Buffer.alloc(0),
+        },
+        cas: writeCas(flags, breaks),
+        flags,
+        breaks: placed,
+        unplaced: masked - placed,
+    };
 }
 
 // A triangle's face (its winding's normal, unnormalised) against its vertices' normals: > 0 along them.

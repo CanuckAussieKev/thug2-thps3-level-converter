@@ -8,6 +8,7 @@ import * as fs from "node:fs";
 import { test } from "node:test";
 import * as qb from "thug2-level-converter-core/level_port/qb.ts";
 import * as career from "./thps3_career.ts";
+import * as levels from "./thps3_levels.ts";
 import { scriptNames } from "./thps3_levels.ts";
 
 const level = (over: Partial<career.CareerLevel>): career.CareerLevel => ({
@@ -132,6 +133,7 @@ test("unlocks: goals in the goal levels, medals as goals in the competition leve
             { level: "LevelNum_Rio", count: 10, what: "Goals" },
             { level: "LevelNum_Suburbia", count: 1, what: "Medal" },
         ],
+        secrets: [],
     };
     c.levels[1]!.competition = {
         params: "RioCompParams",
@@ -178,6 +180,10 @@ test("unlocks: goals in the goal levels, medals as goals in the competition leve
 const thps3 = "C:/Games/THPS3/Data/Scripts/goal_scripts.qb";
 test("THPS3's own career", { skip: !fs.existsSync(thps3) && "THPS3 not installed" }, () => {
     const c = career.readCareer(scriptNames("C:/Games/THPS3"));
+    // (round T3CAS5: SecretScripts - the 22 secrets UnlockNextSecret gives, in order)
+    assert.equal(c.secrets.length, 22);
+    assert.equal(c.secrets[0]!.toLowerCase(), "thps3_secret_1");
+    assert.equal(c.secrets[21]!.toLowerCase(), "thps3_secret_22");
     assert.deepEqual(
         c.levels.map((l) => [l.title, l.scores.map((s) => s.score), l.competition?.restartNode ?? null]),
         [
@@ -242,11 +248,12 @@ test("THPS3's own career", { skip: !fs.existsSync(thps3) && "THPS3 not installed
     // (the custom skater's pick-ups: SetUpSkaterDefaults' is_custom sets SKATE_LINE3, CreateSkateLines2 creates
     // TRG_Goal_LetterC for it; CreateSecretTape creates TRG_Goal_Secret_Tape)
     // (and its stat points: is_custom sets STAT_SET_D, CreateTrickPoints2 creates TRG_Stat_Point_D0<n> for
-    // GOAL_STAT_POINT<n>)
+    // GOAL_STAT_POINT<n>; round CAREERUI: its deck, CreateDeckIcon's TRG_Goal_Deck_<n> for DECK_ICON<n> - DECK_ICON1)
     assert.deepEqual(career.readPickupRule(scriptNames("C:/Games/THPS3")), {
         letterPrefix: "TRG_Goal_LetterC",
         tape: "TRG_Goal_Secret_Tape",
         statPoints: STAT_POINTS,
+        deck: "TRG_Goal_Deck_1",
     });
     // (the custom skater's stats: THPS3's nine, all 5, no points to spend; the stats screen's rows in its order)
     const stats = career.readCareerStats(scriptNames("C:/Games/THPS3"));
@@ -477,4 +484,18 @@ test("a competition's steps (round COMPS): the goal's comp_steps and the career 
         career.compStepScripts(l.competition!.steps, (v) => v === qb.checksum("CJR_Rio_Judge_CloseUp")),
         [qb.checksum("CJR_Rio_Judge_CloseUp")],
     );
+});
+
+test("a career level's unlock flag is its open flag in the career's scripts (T3CAS5)", () => {
+    const c: career.Career = {
+        levels: [level({}), level({ title: "Rio", loadScript: "load_rio", unlockFlag: "LEVEL_UNLOCKED_RIO" })],
+        unlocks: new Map(),
+        requirements: [],
+        secrets: ["THPS3_secret_1"],
+    };
+    assert.deepEqual(
+        levels.careerFlagRenames(c, (l) => (l === "load_rio" ? "rio" : null)),
+        { LEVEL_UNLOCKED_RIO: "ported_career_open_rio" },
+    );
+    assert.equal(career.careerJson(c, new Map())["secrets_script"], "Goal_UnlockingSecrets");
 });

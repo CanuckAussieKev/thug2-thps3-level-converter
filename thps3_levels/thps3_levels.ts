@@ -120,6 +120,27 @@ type Names = Map<number, string>;
 // - a name THUG2 already has (its own Load_<name> / Level_<name> in Levels.qb: Load_AP, Load_LA - THUG2's classic
 //   Airport and Los Angeles, THPS3's levels remade, which THUGPRO plays for those two and for Canada).
 // `legacy`: every level thps3_<folder>, as before 2026-10-20 (--legacy-names).
+// (round T3CAS5) The career translation's part for THPS3's secrets (translated apart: careerScripts.SECRETS_SCRIPT).
+const SECRETS_PART = "career secrets";
+
+// (round T3CAS5) The career copy's renames of THPS3's level unlock flags: a career level's unlock_flag
+// (LEVEL_UNLOCKED_WAREHOUSE...) is its open flag in the career (core's career_save.openFlag - what the level list tests,
+// as the save import maps it: thps3_save.ts), so THPS3's own scripts that set it - UnlockNormalLvl, the secrets'
+// UnlockSecretLvl - open the converted level. `nameOf`: a level's THUG2 name from its THPS3 load script (null: not a
+// level this converter makes).
+export function careerFlagRenames(
+    career: thps3Career.Career,
+    nameOf: (loadScript: string) => string | null,
+): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const l of career.levels) {
+        if (l.unlockFlag === null) continue;
+        const name = nameOf(l.loadScript);
+        if (name !== null) out[l.unlockFlag] = careerSave.openFlag(name);
+    }
+    return out;
+}
+
 export function legacyName(base: string): string {
     return `thps3_${base.toLowerCase()}`;
 }
@@ -279,6 +300,19 @@ export function textureChecksum(name: string): number {
     return name ? qb.checksum(name) : 0;
 }
 
+// (round T3CAS4) A skin's texture (the skater's Create-a-Skater parts, the peds) under the key THUG2's skins keep theirs:
+// a script replaces a skin's texture by its name (ReplaceSkinTexture in THPS3, a part's replace= / with= in THUG2), and
+// THUG2 finds it in the model's dictionary as the CRC of the name's .png times one of 2, 3, 4, 6, 12, 8, 24
+// (TextureSet::find_texture, 0x0049F660 - the multipliers at 0x0067E520; THUG2's own skins' textures carry 12 or 24:
+// models\skater_male\shirt_tshirt's CS_NSN_TShirt01 is 12 x its _auto32m0 name's, Hair_M_W_Afro's 24 x its own). Under
+// the name's CRC alone (what a world's textures keep) no replacement ever found one - Tony Hawk's shirt, shorts, shoes
+// and board and every swapped option stayed the base model's. The materials name the texture by the same key.
+export const SKIN_TEXTURE_MULTIPLIER = 24;
+export function skinTextureChecksum(name: string): number {
+    if (!name) return 0;
+    return Math.imul(SKIN_TEXTURE_MULTIPLIER, qb.checksum(/\.png$/i.test(name) ? name : `${name}.png`)) >>> 0;
+}
+
 export function address(mode: number): number {
     // RenderWare's addressing (1 wrap, 2 mirror, 3 clamp, 4 border) as THUG2's (0 wrap, 1 clamp).
     return mode === 3 || mode === 4 ? 1 : 0;
@@ -300,11 +334,22 @@ export function toThug2Material(
     checksum: number,
     m: thps3.RwMaterial,
     textures: ReadonlySet<number>,
+    atomic = false,
+    key: (name: string) => number = textureChecksum,
 ): thug2Scene.Material {
     // A THPS3 material (thps3.readMaterial) as THUG2's: one pass.
-    const ns = m.ns ?? DEFAULT_NS;
+    // (round T3CAS3) `atomic`: a material of a clump's atomic (a skin - the skater's CAS parts, the peds -, a vehicle, a
+    // goal model, a level's game object), not of the world's sectors. The material flags MAT_TRANSPARENT and MAT_DECAL
+    // are the world sectors' own: THPS3's sector instance callback (THPS3.exe 0x004F4B00, installed by 0x004F49D0 as the
+    // RW world-sector pipeline's) files each sector mesh by its material, and the world's draw (0x004F9AA0 ->
+    // 0x004F4840) draws the materials without 0x08 first, then those with it, z-write off for a 0x10 one. Atomics don't
+    // go through those lists (RenderWare's atomic pipeline draws them, depth written), so an atomic's pass is
+    // transparent by its blend alone and never a decal - Hawk's face (CS_NH_hawk_face: flags 0x18, blend 0, opaque
+    // texels) was drawn with the transparent meshes without depth.
+    const ns0 = m.ns ?? DEFAULT_NS;
+    const ns = atomic ? { ...ns0, flags: ns0.flags & ~(thps3.MAT_TRANSPARENT | thps3.MAT_DECAL) } : ns0;
     const texInfo = ns.texture ?? m.texture;
-    let texture = texInfo ? textureChecksum(texInfo.name) : 0;
+    let texture = texInfo ? key(texInfo.name) : 0;
     if (texture && !textures.has(texture)) texture = 0;
     const [mode] = blendMode(ns.blend, ns.fixedAlpha & 0xff);
     let flags = thug2Scene.PASS_SMOOTH;
@@ -356,14 +401,18 @@ export function toThug2Material(
     };
 }
 
-export function convertTextures(tdx: readonly thps3.TdxTexture[], mips = true): tex.TexFile {
+export function convertTextures(
+    tdx: readonly thps3.TdxTexture[],
+    mips = true,
+    key: (name: string) => number = textureChecksum,
+): tex.TexFile {
     // THPS3's 32-bit textures (BGRA, as Direct3D's A8R8G8B8) in THUG2's dictionary, checksum = the name's; mip levels
     // made down to the level whose shorter side is 4, as THUG2's own (THPS3's have one level: without them distant
     // textures shimmer; a chain stopped early - it was 4 levels, down to 8 x 8 - still does on tiled floors and ramps).
     const out: tex.Texture[] = [];
     const seen = new Set<number>();
     for (const t of tdx) {
-        const checksum = textureChecksum(t.name);
+        const checksum = key(t.name);
         if (seen.has(checksum)) continue;
         seen.add(checksum);
         const first = t.levels[0];
@@ -405,7 +454,7 @@ export function writeGoalModel(port: Port, model: string, out: string, mips: boo
     const known = new Set(textures.textures.map((t) => t.checksum));
     const raw = mats.map(([, m]) => m);
     const checksums = mats.map(([c]) => c);
-    const materials = raw.map((m, i) => toThug2Material(checksums[i]!, m, known));
+    const materials = raw.map((m, i) => toThug2Material(checksums[i]!, m, known, true));
     const warnings: string[] = [];
     const sceneIn = { sectors: sceneSectors([sector], raw, checksums, new Set()) };
     const used = new Set(sceneIn.sectors.flatMap((s) => s.meshes.map((mesh) => mesh.material)));
@@ -459,7 +508,7 @@ export function writeVehicleModel(port: Port, model: string, out: string, ns: st
     const known = new Set(textures.textures.map((t) => t.checksum));
     const raw = mats.map(([, m]) => m);
     const checksums = mats.map(([c]) => c);
-    const materials = raw.map((m, i) => toThug2Material(checksums[i]!, m, known));
+    const materials = raw.map((m, i) => toThug2Material(checksums[i]!, m, known, true));
     const warnings: string[] = [];
     const sceneIn = { sectors: sceneSectors(sectors, raw, checksums, new Set()) };
     const used = new Set(sceneIn.sectors.flatMap((s) => s.meshes.map((mesh) => mesh.material)));
@@ -940,7 +989,8 @@ export function convertWorld(
         raw.push(...objects[1].map(([, m]) => m));
         checksums.push(...objects[1].map(([c]) => c));
     }
-    const materials = raw.map((m, i) => toThug2Material(checksums[i]!, m, known));
+    // (the game objects' materials, after the world's: atomics - toThug2Material)
+    const materials = raw.map((m, i) => toThug2Material(checksums[i]!, m, known, i >= world.materials.length));
     for (const m of raw) {
         const info = m.ns?.texture ?? m.texture;
         if (info && !known.has(textureChecksum(info.name)))
@@ -1281,6 +1331,10 @@ export class Port {
     careerStartNodes: string[] = [];
     careerStartReport = "";
     careerTrickNames: string[] = []; // (THUG2's tricks' names - careerScripts.thug2TrickNames, the gap trick watch's)
+    // (round T3CAS5: a career level's unlock flag -> its open flag in the career copy's names - careerFlagRenames; and
+    // THPS3's SecretScripts, the secrets the career copy's Goal_UnlockingSecrets gives)
+    careerRenames: Record<string, string> = {};
+    careerSecrets: string[] = [];
     careerCameras = new Set<string>(); // (the cameras the career copy's cut scenes play - careerScripts.cameraRewrites)
     levelCameras = new Set<string>(); // (round LEFTOUT34B: the cameras free skate's scripts play - the level's LoadCameras)
     levelStylesNs = ""; // (round LEFTOUT34B: THPS3's message styles free skate's messages use)
@@ -2231,7 +2285,13 @@ export function portScripts(
                 names,
                 {
                     // (round WATERKILL: not the kill zones' trigger scripts - THPS3's own in the career, killZoneRoots)
-                    provided: [...provided].filter((s) => !killZoneSet.has(s)).concat(careerScripts.CAREER_PROVIDED),
+                    provided: [...provided]
+                        .filter((s) => !killZoneSet.has(s))
+                        .concat(careerScripts.CAREER_PROVIDED)
+                        // (round T3CAS5: the secrets' script, translated apart - secretsOut - and called by the
+                        // competitions' gold sequences)
+                        .concat(part === SECRETS_PART ? [] : [qb.checksum(careerScripts.SECRETS_SCRIPT)]),
+                    renames: port.careerRenames,
                     proximInside: true,
                     undrawn,
                     collisionOnly,
@@ -2257,6 +2317,9 @@ export function portScripts(
                         ...careerScripts.CAREER_KEPT,
                         ...(port.careerCompRoots.length ? careerScripts.COMP_KEPT : []),
                         ...(ped !== null ? careerScripts.PED_ANIM_COMMANDS : []),
+                        // (round T3CAS5: THPS3's global flags, rewritten to the career's - careerScripts.FLAG_COMMANDS;
+                        // the translator tests the statement's own name against LEFT_OUT, so they're kept in)
+                        ...[...careerScripts.FLAG_COMMANDS.keys()].map((n) => n.toLowerCase()),
                     ],
                     // (the drop audit's part: the career peds' first run is replaced by their second)
                     auditPart: part,
@@ -2337,6 +2400,22 @@ export function portScripts(
             const there = careerOut.get(k);
             if (there !== undefined && !there.equals(code)) pedConflicts += 1;
             else careerOut.set(k, code);
+        }
+        // (round T3CAS5) THPS3's secrets - Goal_UnlockingSecrets and the scripts SecretScripts names (UnlockNextSecret runs
+        // them: careerScripts.UNLOCK_NEXT_SECRET) - translated on their own with their file allowed, into the career's
+        // .qb: the competitions' gold sequences call it, and the run's end (the career's secrets_script)
+        if (port.careerSecrets.length) {
+            const secretsOut = translator(careerNames, null, SECRETS_PART, [careerScripts.SECRETS_SOURCE]).run([
+                [qb.checksum(careerScripts.SECRETS_SCRIPT), scriptPort.NONE],
+                ...port.careerSecrets.map((n): [number, scriptPort.Context] => [qb.checksum(n), scriptPort.NONE]),
+            ]);
+            if (!secretsOut.has(qb.checksum(careerScripts.SECRETS_SCRIPT)))
+                throw new FormatError(`${base}: THPS3's ${careerScripts.SECRETS_SCRIPT} not translated`);
+            for (const [k, code] of secretsOut) {
+                const there = careerOut.get(k);
+                if (there !== undefined && !there.equals(code)) pedConflicts += 1;
+                else careerOut.set(k, code);
+            }
         }
         port.careerPeds = goalPeds.map((p) => ({
             name: p,
@@ -4193,6 +4272,12 @@ export function cmdConvert(args: Args): void {
                 ),
             ].map(([, data]) => data),
         );
+        port.careerRenames = careerFlagRenames(career, (loadScript) => {
+            const row = table.get(loadScript.replace(/^load_/i, "").toLowerCase());
+            if (row === undefined) return null;
+            return levelName(row[0], master.get(qb.checksum(`Load_${row[0]}`)) ?? null, thug2Names, args.legacyNames);
+        });
+        port.careerSecrets = career.secrets;
     }
     const careerLevels = new Map<string, thps3Career.PortedLevel>();
     const goalModels = new Set<string>();
@@ -4653,6 +4738,7 @@ export function cmdConvert(args: Args): void {
                 flags,
                 port !== null
                     ? careerScripts.careerScriptsNs(name, flags) +
+                          (port.careerSecrets.length ? careerScripts.unlockNextSecretNs(port.careerSecrets) : "") +
                           port.careerStylesNs +
                           port.careerGlobals +
                           port.careerPedAnims
@@ -4754,12 +4840,15 @@ ${thps3Career.loadCamerasScript(name, usedCameras)}`,
         fs.mkdirSync(path.join(out, "careers"), { recursive: true });
         const json = thps3Career.careerJson(career, careerLevels, careerStats);
         // (round SAVEIMPORT) THPS3's own save imported into the career: where it is, how its bits map (thps3_save.ts)
-        json.save_import = thps3Save.saveImport(
+        const saveImport = thps3Save.saveImport(
             new careerSave.SaveConstants(globalQbs),
             career,
             careerLevels,
             path.resolve(resolveInstall(args.thps3, "thps3"), ...thps3Save.SAVE_FILE),
         );
+        json.save_import = saveImport;
+        // (round PERSKATER) what THPS3 kept per skater: each skater its own career and stats (thps3_save.ts perSkater)
+        json.per_skater = thps3Save.perSkater(saveImport, thps3Career.readSkaterStarts(globalQbs));
         // (round CAREERPHYSICS) THPS3's physics.qb beside the career (its `physics`)
         const physics = sortedGlobQb(scriptsDir).find((p) => path.win32.basename(p).toLowerCase() === "physics.qb");
         if (physics === undefined) exitWith(`${scriptsDir}: physics.qb not found`);

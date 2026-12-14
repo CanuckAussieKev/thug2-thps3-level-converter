@@ -11,6 +11,7 @@ import { zfightGates } from "thug2-level-converter-core/level_port/zfight_gate.t
 import { pack } from "thug2-level-converter-core/lib/struct.ts";
 import { renameScene } from "./migrate_layouts.ts";
 import type * as thps3 from "./thps3.ts";
+import * as levels from "./thps3_levels.ts";
 import {
     appendRails,
     applyNodeEdits,
@@ -624,6 +625,38 @@ test("an environment-mapped pass (uv flag 0x80) as THUG2's env pass, not a uv sc
     assert.deepEqual(scroll.uvWibble, [0, -0.5, 0, 0, 0, 0, 0, 0]);
 });
 
+test("an atomic's material (a skin, a vehicle, a game object): MAT_TRANSPARENT / MAT_DECAL are the world sectors' - its blend alone", () => {
+    const material = (flags: number, blend: number): thps3.RwMaterial => ({
+        rwColor: [200, 200, 200, 255],
+        texture: null,
+        ns: {
+            id: 0xfa0,
+            passCount: 1,
+            flags,
+            terrain: 0,
+            colors: [[200, 200, 200, 255]],
+            blend,
+            fixedAlpha: 0,
+            texture: { name: "CS_NH_hawk_face.png", mask: "", filter: 2, uAddress: 1, vAddress: 0 },
+            uvFlags: 0,
+        },
+    });
+    const textures = new Set([textureChecksum("CS_NH_hawk_face.png")]);
+    // Hawk's face: flags 0x18, blend 0 - opaque, depth written, with the opaque meshes
+    const face = toThug2Material(1, material(0x18, 0), textures, true);
+    assert.equal(face.drawOrder, 0);
+    assert.equal(face.passes[0]!.flags & (thug2Scene.PASS_DECAL | thug2Scene.PASS_TRANSPARENT), 0);
+    // a blended logo (blend 0x44): transparent by its blend, no decal
+    const logo = toThug2Material(2, material(0x18, 0x44), textures, true);
+    assert.equal(logo.drawOrder, 1500);
+    assert.equal(logo.passes[0]!.flags & thug2Scene.PASS_DECAL, 0);
+    assert.equal(logo.passes[0]!.flags & thug2Scene.PASS_TRANSPARENT, thug2Scene.PASS_TRANSPARENT);
+    // the world's sectors keep both flags
+    const sticker = toThug2Material(3, material(0x18, 0), textures);
+    assert.equal(sticker.drawOrder, 1500);
+    assert.equal(sticker.passes[0]!.flags & thug2Scene.PASS_DECAL, thug2Scene.PASS_DECAL);
+});
+
 // z-fighting gates (thug2-level-converter-core/level_port/zfight_gate.ts): each level as the converter wrote and resolved it, at most
 // what it was when the gate was set (2026-10-25, C:\Games\THUG2-4) - skipped
 // where there is no such conversion (THUG2_ZFIGHT_GAME: the game folder, default the main install).
@@ -817,4 +850,18 @@ test("waypoints keep THPS3's SpawnObjScript for its own walkers (its cars too); 
             [qb.checksum("RespawnCar"), scriptPort.VEHICLE],
         ],
     );
+});
+
+test("a skin's texture is keyed as THUG2 finds a skin's texture by name (round T3CAS4)", () => {
+    // TextureSet::find_texture tries the CRC of the name's .png times 2, 3, 4, 6, 12, 8, 24
+    const crc = qb.checksum("cs_nh_shirt.png");
+    const key = levels.skinTextureChecksum("CS_NH_shirt.png");
+    assert.ok([2, 3, 4, 6, 12, 8, 24].some((k) => Math.imul(k, crc) >>> 0 === key));
+    assert.equal(levels.skinTextureChecksum("CS_NH_shirt"), key); // (find_texture adds a missing .png)
+    assert.equal(levels.skinTextureChecksum(""), 0);
+    // a skin's material names its texture by the same key
+    const known = new Set([key]);
+    const m = { texture: { name: "CS_NH_shirt.png" } } as unknown as thps3.RwMaterial;
+    const out = levels.toThug2Material(1, m, known, true, levels.skinTextureChecksum);
+    assert.equal(out.passes[0]!.texture, key);
 });

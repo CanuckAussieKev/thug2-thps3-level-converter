@@ -24,6 +24,7 @@ import { FormatError } from "thug2-level-converter-core/level_port/binio.ts";
 import * as qb from "thug2-level-converter-core/level_port/qb.ts";
 import { Float } from "thug2-level-converter-core/lib/numbers.ts";
 import { decodeLatin1 } from "thug2-level-converter-core/lib/text.ts";
+import { SECRETS_LIST, SECRETS_SCRIPT } from "./thps3_career_scripts.ts";
 
 // --- statements as words -------------------------------------------------------------------------------------------
 
@@ -250,6 +251,9 @@ export interface Career {
     levels: CareerLevel[]; // StartRunScript's levels, in master_level_list's order
     unlocks: Map<string, Threshold[]>; // unlock flag -> every threshold around its UnlockNormalLvl
     requirements: { level: string; count: number; what: string }[]; // mainmenu.qb UnlockRequirements (the menu's text)
+    // (round T3CAS5) goal_scripts.qb SecretScripts: the scripts THPS3.exe's UnlockNextSecret runs, one per secret given
+    // (thps3_career_scripts.ts UNLOCK_NEXT_SECRET), in order
+    secrets: string[];
 }
 
 class Globals {
@@ -425,7 +429,11 @@ export function readCareer(qbs: readonly qb.QbFile[]): Career {
         for (const s of level.scores) s.text = level.texts.get(`Goal_${s.kind}_Text`) ?? "";
         levels.push(level);
     }
-    return { levels, unlocks: readUnlocks(g), requirements: readRequirements(g) };
+    const secretList = g.value(SECRETS_LIST);
+    const secrets = Array.isArray(secretList)
+        ? secretList.filter((v): v is qb.Name => v instanceof qb.Name).map((v) => g.name(v.value))
+        : [];
+    return { levels, unlocks: readUnlocks(g), requirements: readRequirements(g), secrets };
 }
 
 // (round T3COMP) THPS3's script that opens a level and says so - goal_scripts.qb UnlockNormalLvl S_Name=<title>
@@ -767,6 +775,13 @@ export interface LevelGoals {
     tape: string | null; // the career's tape node
     flags: FlagGoal[];
     statPoints?: string[]; // the career's stat point nodes (the ported career's flags they set: statPointFlag)
+    deck?: string; // (round CAREERUI) the career's deck icon node (the flag it sets: deckFlag)
+}
+
+// (round CAREERUI) The career flag a level's deck icon sets once got (THPS3's GOAL_DECK level flag - its level screen's
+// "Deck: Yes / No").
+export function deckFlag(thug2Level: string): string {
+    return `${thug2Level.toLowerCase()}_deck`;
 }
 
 // The career flag a level's stat point <n> (1..5) sets once got (PortedCareer_SetFlag - the career's save; THPS3's
@@ -787,6 +802,7 @@ export interface PickupRule {
     letterPrefix: string; // TRG_Goal_LetterC
     tape: string; // TRG_Goal_Secret_Tape
     statPoints: string[]; // TRG_Stat_Point_D01..D05, GOAL_STAT_POINT1..5's
+    deck?: string; // (round CAREERUI) TRG_Goal_Deck_1 - CreateDeckIcon's node of the custom skater's DECK_ICON<n>
 }
 
 export function readPickupRule(qbs: readonly qb.QbFile[]): PickupRule {
@@ -847,7 +863,23 @@ export function readPickupRule(qbs: readonly qb.QbFile[]): PickupRule {
     }
     if (statPoints.length === 0 || statPoints.some((p) => p === undefined))
         throw new FormatError("goal_scripts.qb: the custom skater's stat points not read (CreateTrickPoints2)");
-    return { letterPrefix, tape, statPoints };
+    // (round CAREERUI: CreateDeckIcon - `if GetFlag flag=DECK_ICON<n>` around `Create name=TRG_Goal_Deck_<n>`, inside its
+    // `if GetFlag flag=GOAL_DECK else`: the deck of the custom skater's DECK_ICON flag)
+    let deck: string | undefined;
+    const deckOpen: (string | null)[] = [];
+    for (const ws of g.script("CreateDeckIcon")) {
+        const first = ws[0];
+        if (first?.k === "op" && first.v === "if") {
+            const f = isName(ws[1], "GetFlag") ? args(ws).get(qb.checksum("flag")) : undefined;
+            deckOpen.push(f?.k === "name" ? g.name(f.v) : null);
+        } else if (first?.k === "op" && first.v === "endif") {
+            deckOpen.pop();
+        } else if (isName(first, "Create")) {
+            const n = args(ws).get(qb.checksum("name"));
+            if (n?.k === "name" && deckOpen.some((f) => f !== null && flags.includes(f))) deck = g.name(n.v);
+        }
+    }
+    return { letterPrefix, tape, statPoints, ...(deck !== undefined ? { deck } : {}) };
 }
 
 // --- the career's stats (round C3STATS) ----------------------------------------------------------------------------
@@ -937,6 +969,7 @@ export const PHYSICS_ENGINE: readonly string[] = [
     "turns_before_grind", // 0x004A8620: a script's Rotate turns (0x004A5C20) right after the state, before try_grind (0x004A60F0)
     "turn_fixed_rate", // 0x004A5C20: a Rotate turn steps (degrees / duration) x pi x frame / 180 each frame until its time is up - no last step cut
     "flip_mirrors_pose", // 0x00504080 / 0x00504B10: the pose mirrored by the skater's flip as it is now (0x00502D00 at once), the playing animation too
+    "cheat_frame_time", // 0x004A8A21-0x004A8AAE: the skater's frame times Matrix_speed in the air (CheatMatrix / CHEAT_MATRIX), times Sim_speed with CHEAT_SIM
 ];
 
 function statNames(g: Globals): CareerStats["names"] {
@@ -992,6 +1025,26 @@ export function readCareerStats(qbs: readonly qb.QbFile[]): CareerStats {
         floor: STAT_FLOOR,
         source: "scripts/skater_profile.qb master_skater_list (name=custom); scripts/casmenu.qb cas_stats_children, cas_stats_display_children; THPS3.exe AwardStatPoint 0x004BCBB0, ApplyStatChange 0x004BCF10, the stats element's range 0x004D3640",
     };
+}
+
+// (round PERSKATER) Every skater of master_skater_list's own starting stats and points_available, by its name (lower case):
+// THPS3 kept each skater's stats in its own `info` (0x004BC950), a pro's starting from its own.
+export function readSkaterStarts(qbs: readonly qb.QbFile[]): Record<string, Record<string, number>> {
+    const g = new Globals(qbs);
+    const list = g.value("master_skater_list");
+    const out: Record<string, Record<string, number>> = {};
+    for (const s of Array.isArray(list) ? list : []) {
+        const name = s instanceof qb.Struct ? s.get("name") : undefined;
+        const text = name instanceof qb.Name ? g.names.get(name.value) : undefined;
+        if (!(s instanceof qb.Struct) || text === undefined) continue;
+        const own: Record<string, number> = {};
+        for (const stat of [...THPS3_STATS, "points_available"]) {
+            const v = s.get(stat);
+            if (typeof v === "number" && Number.isInteger(v)) own[stat] = v;
+        }
+        out[text.toLowerCase()] = own;
+    }
+    return out;
 }
 
 // A career node's name: THPS3's with _Career (the level's own node of THPS3's name stays as free skate has it -
@@ -1051,6 +1104,7 @@ export function careerLevelQb(
     const letters = new Map<string, qb.Struct>();
     let tape: qb.Struct | null = null;
     const statNodes = new Map<number, qb.Struct>(); // (rule.statPoints' index -> its node)
+    let deckNode: qb.Struct | null = null;
     const prefix = rule.letterPrefix.toLowerCase();
     for (const node of Array.isArray(nodeArray) ? nodeArray : []) {
         if (!(node instanceof qb.Struct)) continue;
@@ -1063,6 +1117,7 @@ export function careerLevelQb(
         if (n.value === qb.checksum(rule.tape)) tape = node;
         const stat = rule.statPoints.findIndex((p) => qb.checksum(p) === n.value);
         if (stat >= 0) statNodes.set(stat, node);
+        if (rule.deck !== undefined && n.value === qb.checksum(rule.deck)) deckNode = node;
     }
     const careerNode = (node: qb.Struct, extra: qb.Entry[] = []): string => {
         const thps3Name = names.get((node.get("Name") as qb.Name).value)!;
@@ -1115,6 +1170,18 @@ export function careerLevelQb(
         );
     } else if (statNodes.size) {
         report.push(`career: stat points left out - ${statNodes.size} of the ${rule.statPoints.length} nodes`);
+    }
+    // (round CAREERUI) The custom skater's deck icon (every street level's; THPS3's CreateDeckIcon runs in career mode
+    // unless the level's GOAL_DECK is set): the framework's ported_career_deck_icon picks it up - its career flag,
+    // THPS3's "New Deck" message and gap sound (Got_Deck_Icon) - and leaves it out once got.
+    if (deckNode !== null && level.competition === null) {
+        goals.deck = careerNode(deckNode, [
+            [null, key("CreatedAtStart")],
+            [key("TriggerScript"), key("ported_career_deck_icon")],
+            [key("params"), new qb.Struct([[key("flag"), key(deckFlag(thug2Level))]])],
+        ]);
+    } else if (rule.deck !== undefined && level.competition === null) {
+        report.push(`career: the deck icon left out - no ${rule.deck} node`);
     }
     const lines = [goalsScript(level, `${thug2Level}_career_goals`, goals, cameras)];
     const kinds: GoalCameraKind[] = [
@@ -1207,6 +1274,11 @@ export function careerJson(
             ...(l.competition !== null ? { start_goal: `${p.level}_classic_goal_Competition` } : {}),
             // (and IsCompetition, THPS3.exe 0x00420690, is true there: the pause menu's Restart Comp / End Competition)
             ...(l.competition !== null ? { competition: true } : {}),
+            // (round CAREERUI: its level screen's stat points and deck - the flags its pick-ups set)
+            ...(p.goals?.statPoints?.length
+                ? { stat_points: p.goals.statPoints.map((_, i) => statPointFlag(p.level, i + 1)) }
+                : {}),
+            ...(p.goals?.deck !== undefined ? { deck_flag: deckFlag(p.level) } : {}),
             unlock,
             source: `scripts/goal_scripts.qb StartRunScript (CareerLevelIs ${l.levelNum})`,
         };
@@ -1229,6 +1301,9 @@ export function careerJson(
         points: { kind: "none" },
         // (round T3COMP: its levels opened by goals are announced by THPS3's own script, at the run's end - UNLOCK_SCRIPT)
         unlock_script: UNLOCK_SCRIPT,
+        // (round T3CAS5: its secrets given at the run's end - THPS3's EndGame runs Goal_UnlockingSecrets once the level's
+        // goals are all got; the script's own test - every gold and more than 53 goals - holds only then too)
+        ...(career.secrets.length ? { secrets_script: SECRETS_SCRIPT } : {}),
         // (the career's own stats and stat points, put on the skater while it runs - readCareerStats)
         ...(stats !== undefined ? { stats } : {}),
         // (round CAREERPHYSICS: THPS3's skater physics - its physics.qb, staged beside the career as PHYSICS_FILE)
@@ -1246,18 +1321,13 @@ export const LEFT_OUT: readonly { what: string; reason: string; source: string }
         source: "scripts/goal_scripts.qb Goal_STAT_POINT, Got_STAT_POINT",
     },
     {
-        what: "deck icons (DECK_ICON1-3)",
-        reason: "a deck unlock (GOAL_DECK, the skate shop's new deck), not a goal, and THUG2 has no deck unlock of the kind",
-        source: "scripts/goal_scripts.qb CreateDeckIcon, Goal_Deck_Icon",
-    },
-    {
         what: "the pro skaters' own letter lines, trick spots and pick-up sets",
         reason: "THPS3 picks them by its pro (SetUpSkaterDefaults, ProfileEquals trickstyle); THUG2's skaters aren't THPS3's pros - the custom skater's set and the street trick spot are used",
         source: "scripts/goal_scripts.qb SetUpSkaterDefaults; StartRunScript (ProfileEquals trickstyle)",
     },
     {
-        what: "pro videos, movies, secret levels and secret skaters (golds in every competition, 54 goals)",
-        reason: "THPS3's unlockables outside the level list",
-        source: "scripts/goal_scripts.qb Goal_CheckProVideoUnlock, Goal_UnlockingSecrets",
+        what: "pro videos and movies (Goal_CheckProVideoUnlock)",
+        reason: "THPS3's unlockables outside the level list - the secrets (Goal_UnlockingSecrets: skaters, levels, cheats) are ported (round T3CAS5)",
+        source: "scripts/goal_scripts.qb Goal_CheckProVideoUnlock",
     },
 ];

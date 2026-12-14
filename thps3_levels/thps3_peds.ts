@@ -347,28 +347,232 @@ export function convertModel(
     name: string,
     textures: ReadonlySet<number>,
 ): thug2Scene.Scene {
+    return buildSkin(model, base, height, name, textures, { cas: false }).scene;
+}
+
+// A Create-a-Skater part (round T3CAS): the model as convertModel makes it but in one sector (THUG2 finds a strip
+// break's mesh by its index in its sector, the first of that index in the model - SceneRef::find_mesh), and its
+// removal data (thps3.Removal) as THUG2's .cas: the part's flags, and per triangle with a mask a strip break - the
+// triangle's place in its mesh's strip, which THUG2 takes out (SceneRef::break_strips) when a part on the skater has a
+// flag of its mask. THPS3 does the same as each part is added (0x00502260).
+// (round T3CAS2) Its .cas is version 3 (CAS_ORDERED): THPS3's order of removal - a part's flags take triangles only from
+// the parts added before it (0x00503DE0 removes from the atomics already on the skater, then adds the part); THUG2's
+// engine reads version 3 so (RenderModel::break_own_strips), its own version 2 parts as before.
+// Exact duplicate triangles (the same three vertices and material, wound the same way once faced outwards - hat_helmet's
+// and hat_helmet_cab's doubled ones) are drawn once: THUG2 finds a break by its three indices, the first place in the
+// strip, so a second copy could never be taken away (the user's decision 2026-12-14).
+// `atomics`: the model's atomics to take (default all) - the base model's board is its own part (boardAtomics).
+export interface CasModel {
+    scene: thug2Scene.Scene;
+    cas: Buffer;
+    flags: number;
+    breaks: number; // strip breaks (a triangle with a mask: one per order it's drawn in)
+    unplaced: number; // masked triangles not found in the strips (none expected)
+    duplicates: number; // exact duplicate triangles left out
+    // (round T3CAS4) its materials' names (`<name>_<atomic>_<index>`, their checksums the scene's) by whether THPS3's
+    // Create-a-Skater colours them: THPS3 tints a part's materials whose terrain byte is 0 and leaves the others as
+    // they are (its board pieces 1, pads and glasses 20 - the colour 0x004B7A40 -> 0x00504010 -> 0x004FAF80 sets).
+    tinted: string[];
+    untinted: string[];
+}
+export const CAS_ORDERED = 3;
+export function convertCasModel(
+    model: skin.Skn,
+    base: skin.Skn,
+    height: number,
+    name: string,
+    textures: ReadonlySet<number>,
+    atomics?: readonly number[],
+): CasModel {
+    return buildSkin(model, base, height, name, textures, { cas: true, atomics });
+}
+
+// (round T3CAS2) The atomics of a skater base model that are its board: skinned only to the board's bones - bone
+// `board` (the skater rig's board bone, 26) and the bones under it (its trucks). THPS3's skater_m.SKN / skater_f.SKN
+// hold the board so; THUG2's skater has it as its own part (`board`, hidden off the board).
+export function boardAtomics(model: skin.Skn, board: number): number[] {
+    const under = new Set<number>([board]);
+    model.bones.forEach((b, i) => {
+        if (under.has(b.parent)) under.add(i);
+    });
+    const out: number[] = [];
+    model.parts.forEach((part, k) => {
+        let any = false;
+        let all = true;
+        for (const [v, bones] of part.vertexBones.entries()) {
+            for (const [j, bone] of bones.entries()) {
+                if (!(part.vertexWeights[v]![j]! > 0)) continue;
+                any = true;
+                if (!under.has(bone)) all = false;
+            }
+        }
+        if (any && all) out.push(k);
+    });
+    return out;
+}
+
+// (round T3CAS2) A Create-a-Skater part's files from its .SKN (THPS3's Data\Models\<folder>\<name>.skn) as THUG2's: the
+// skin (convertCasModel: THPS3's skater bones, in model space at `height` - the career rig's), its textures as THUG2's
+// dictionary - the .tdx beside it (any case), then `shared`'s for the names it hasn't (THPS3's CAS parts use the
+// skater's dictionary too: Extra_Knee.SKN has no .tdx of its own) - and the .cas. `missing`: the texture names its
+// materials name that neither has (their material drawn untextured).
+export interface CasPart extends CasModel {
+    tex: Buffer;
+    missing: string[];
+}
+export function readTdxBeside(file: string): thps3.TdxTexture[] {
+    const dir = path.dirname(file);
+    const want = `${path.basename(file).replace(/\.[^.]*$/, "")}.tdx`.toLowerCase();
+    const found = fs.readdirSync(dir).find((f) => f.toLowerCase() === want);
+    return found === undefined ? [] : thps3.readTdx(fs.readFileSync(path.join(dir, found)), found);
+}
+export function convertCasPart(
+    file: string,
+    base: skin.Skn,
+    shared: readonly thps3.TdxTexture[],
+    height: number,
+    name: string,
+    atomics?: readonly number[],
+): CasPart {
+    const model = skin.readSkn(fs.readFileSync(file), path.basename(file));
+    const own = readTdxBeside(file);
+    const names = new Set(own.map((t) => levels.textureChecksum(t.name)));
+    const wanted = new Set<string>();
+    for (const [k, part] of model.parts.entries()) {
+        if (atomics !== undefined && !atomics.includes(k)) continue;
+        for (const m of part.geometry.materials) {
+            const t = (m.ns?.texture ?? m.texture)?.name;
+            if (t) wanted.add(t);
+        }
+    }
+    const from = [...own];
+    const missing: string[] = [];
+    for (const t of [...wanted].sort()) {
+        const c = levels.textureChecksum(t);
+        if (names.has(c)) continue;
+        const other = shared.find((x) => levels.textureChecksum(x.name) === c);
+        if (other === undefined) missing.push(t);
+        else {
+            from.push(other);
+            names.add(c);
+        }
+    }
+    const texFile = levels.convertTextures(from, true, levels.skinTextureChecksum);
+    const textures = new Set(texFile.textures.map((t) => t.checksum));
+    const converted = convertCasModel(model, base, height, name, textures, atomics);
+    return { ...converted, tex: tex.writeTex(texFile), missing };
+}
+
+// THUG2's .cas (version 2, or CAS_ORDERED): u32 version, u32 the part's flags, u32 count, then per break u32 mask, u32
+// mesh << 16 | a, u32 b | c << 16 - the strip's three indices at the triangle as a, c, b (the order break_strips
+// compares them in).
+export function writeCas(
+    flags: number,
+    breaks: readonly (readonly [number, number, number, number, number])[],
+    version = 2,
+): Buffer {
+    const out = Buffer.alloc(12 + 12 * breaks.length);
+    out.writeUInt32LE(version, 0);
+    out.writeUInt32LE(flags >>> 0, 4);
+    out.writeUInt32LE(breaks.length, 8);
+    breaks.forEach(([mask, mesh, a, b, c], i) => {
+        out.writeUInt32LE(mask >>> 0, 12 + 12 * i);
+        out.writeUInt32LE(((mesh << 16) | a) >>> 0, 16 + 12 * i);
+        out.writeUInt32LE((b | (c << 16)) >>> 0, 20 + 12 * i);
+    });
+    return out;
+}
+
+function buildSkin(
+    model: skin.Skn,
+    base: skin.Skn,
+    height: number,
+    name: string,
+    textures: ReadonlySet<number>,
+    options: { cas: boolean; atomics?: readonly number[] | undefined },
+): CasModel {
+    // (a CAS part: one sector, its masks as breaks, exact duplicate triangles once)
+    const oneSector = options.cas;
     const materials: thug2Scene.Material[] = [];
+    const tinted: string[] = [];
+    const untinted: string[] = [];
     const sectors: thug2Scene.Sector[] = [];
+    const breaks: [number, number, number, number, number][] = [];
+    let masked = 0;
+    let duplicates = 0;
+    let placedTriangles = 0;
+    // (the part's flags: THPS3 takes triangles away only from the parts already on the skater when one is added, never
+    // the part's own - its masks' bits of its own flags left out)
+    let flags = 0;
+    const taken = (k: number): boolean => options.atomics === undefined || options.atomics.includes(k);
+    for (const [k, part] of model.parts.entries()) if (taken(k)) flags |= part.geometry.removal?.flags ?? 0;
+    const oneMeshes: thug2Scene.Mesh[] = [];
+    const oneAll: number[][] = [];
     const place = (p: readonly number[]): number[] => add(skin.rotate(ROOT, p), [0, height, 0]);
     for (const [k, part] of model.parts.entries()) {
+        if (!taken(k)) continue;
         const g = part.geometry;
         const checksums = g.materials.map((m, i) => {
             const c = checksum(`${name}_${k}_${i}`);
-            materials.push(levels.toThug2Material(c, m, textures));
+            materials.push(levels.toThug2Material(c, m, textures, true, levels.skinTextureChecksum));
+            ((m.ns?.terrain ?? 0) === 0 ? tinted : untinted).push(`${name}_${k}_${i}`);
             return c;
         });
-        const strips: [number, number[]][] = g.binmesh?.strips
+        const outward: [number, number[]][] = g.binmesh?.strips
             ? g.binmesh.meshes.map((m) => [m.material, outwardStrip(m.indices, g.positions, g.normals)])
             : [...groupTriangles(g.triangles)].map(([m, tris]) => [
                   m,
                   outwardStrip(levels.trisToStrip(tris), g.positions, g.normals),
               ]);
-        const meshes: thug2Scene.Mesh[] = [];
-        const all: number[][] = [];
+        // (the removal masks by triangle - its vertices, either winding - and material)
+        const removal = g.removal;
+        // (a triangle can be there twice - both its sides, or a duplicate: one entry with both copies' masks, a break
+        // at each place it's drawn)
+        const maskOf = new Map<string, { mask: number; placed: boolean }>();
+        if (removal !== undefined) {
+            g.triangles.forEach(([m, a, b, c], t) => {
+                const mask = (removal.masks[t] ?? 0) & ~flags;
+                if (!mask) return;
+                const key = `${m}:${[a, b, c].sort((x, y) => x - y).join(",")}`;
+                const was = maskOf.get(key);
+                maskOf.set(key, { mask: was === undefined ? mask : was.mask | mask, placed: false });
+            });
+        }
+        // (a triangle's mask: a break where it's drawn)
+        const masked3 = (m: number, t: readonly number[]): boolean =>
+            maskOf.has(`${m}:${[...t].sort((x, y) => x - y).join(",")}`);
+        const strips: [number, number[]][] = oneSector
+            ? outward.flatMap(([m, strip]) => {
+                  const once = withoutDuplicates(strip);
+                  duplicates += once.duplicates;
+                  return withinStripScratch(once.strip, (t) => masked3(m, t)).map((piece): [number, number[]] => [
+                      m,
+                      piece,
+                  ]);
+              })
+            : outward;
+        const meshes: thug2Scene.Mesh[] = oneSector ? oneMeshes : [];
+        const all: number[][] = oneSector ? oneAll : [];
         for (const [material, strip] of strips) {
             if (strip.length < 3) continue;
             const used = [...new Set(strip)].sort((a, b) => a - b);
             const local = new Map(used.map((v, i) => [v, i]));
+            if (maskOf.size) {
+                // (THUG2 breaks the first place in the strip with the three indices in that order: each different
+                // order a triangle is drawn in gets a break - an exact duplicate is drawn once, withoutDuplicates)
+                const windows = new Set<string>();
+                for (let i = 0; i + 2 < strip.length; i++) {
+                    const w = [strip[i]!, strip[i + 1]!, strip[i + 2]!];
+                    if (w[0] === w[1] || w[1] === w[2] || w[0] === w[2]) continue;
+                    const key = `${material}:${[...w].sort((x, y) => x - y).join(",")}`;
+                    const found = maskOf.get(key);
+                    if (found === undefined || windows.has(w.join(","))) continue;
+                    found.placed = true;
+                    windows.add(w.join(","));
+                    const [a, c, b] = w.map((v) => local.get(v)!) as [number, number, number];
+                    breaks.push([found.mask, meshes.length, a, b, c]);
+                }
+            }
             const vertices = used.map((v): thug2Scene.SkinVertex => {
                 const order = [0, 1, 2, 3]
                     .filter((i) => part.vertexWeights[v]![i]! > 0)
@@ -405,7 +609,9 @@ export function convertModel(
                 }),
             );
         }
-        if (!meshes.length) continue;
+        masked += maskOf.size;
+        for (const found of maskOf.values()) if (found.placed) placedTriangles++;
+        if (oneSector || !meshes.length) continue;
         const [lo, hi, center, radius] = geometry.bounds(all);
         sectors.push({
             checksum: checksum(`${name}_${k}`),
@@ -416,7 +622,35 @@ export function convertModel(
             meshes,
         });
     }
-    return { versions: [1, 1, 1], materials, sectors, hierarchyCount: 0, tail: Buffer.alloc(0) };
+    if (oneSector && oneMeshes.length) {
+        const [lo, hi, center, radius] = geometry.bounds(oneAll);
+        sectors.push({
+            checksum: checksum(`${name}_0`),
+            bone: -1,
+            flags: SECTOR_FLAGS,
+            bbox: [...lo, ...hi],
+            sphere: [...center, radius],
+            meshes: oneMeshes,
+        });
+    }
+    const placed = breaks.length;
+    const unplaced = masked - placedTriangles;
+    return {
+        scene: {
+            versions: [1, 1, 1],
+            materials,
+            sectors,
+            hierarchyCount: 0,
+            tail: Buffer.alloc(0),
+        },
+        cas: writeCas(flags, breaks, oneSector ? CAS_ORDERED : 2),
+        flags,
+        breaks: placed,
+        unplaced,
+        duplicates,
+        tinted,
+        untinted,
+    };
 }
 
 // A triangle's face (its winding's normal, unnormalised) against its vertices' normals: > 0 along them.
@@ -448,6 +682,54 @@ function stripTriangles(strip: readonly number[]): [number, number, number][] {
         tris.push(i % 2 ? [a, c, b] : [a, b, c]);
     }
     return tris;
+}
+
+// THUG2's strip breaks rebuild a mesh's strip in a scratch of 3,072 indices, each break adding two (SceneRef::
+// break_strips, the reference build's 0x007CAA40 - 0x1800 bytes): a CAS part's mesh must fit with every break it
+// may get.
+export const STRIP_SCRATCH = 3072;
+
+// (round T3CAS2) A strip as pieces that each fit STRIP_SCRATCH with a break at every masked triangle (`masked`: the
+// triangle as drawn): halved by its triangles until they do; unchanged when it fits.
+export function withinStripScratch(
+    strip: readonly number[],
+    masked: (t: readonly number[]) => boolean,
+    limit = STRIP_SCRATCH,
+): number[][] {
+    // (a mesh no break reaches isn't rebuilt: any length)
+    const cost = (s: readonly number[]): number => {
+        let breaks = 0;
+        for (let i = 0; i + 2 < s.length; i++) {
+            const w = [s[i]!, s[i + 1]!, s[i + 2]!];
+            if (w[0] !== w[1] && w[1] !== w[2] && w[0] !== w[2] && masked(w)) breaks++;
+        }
+        return breaks ? s.length + 2 * breaks : 0;
+    };
+    if (cost(strip) <= limit) return [[...strip]];
+    const tris = stripTriangles(strip);
+    if (tris.length < 2) return [[...strip]];
+    const half = tris.length >> 1;
+    return [
+        ...withinStripScratch(joinTriangles(tris.slice(0, half)), masked, limit),
+        ...withinStripScratch(joinTriangles(tris.slice(half)), masked, limit),
+    ];
+}
+
+// (round T3CAS2) A strip with its exact duplicate triangles (the same three vertices wound the same way as drawn) left
+// out after the first, rejoined (joinTriangles); unchanged when it has none.
+export function withoutDuplicates(strip: readonly number[]): { strip: number[]; duplicates: number } {
+    const tris = stripTriangles(strip);
+    const seen = new Set<string>();
+    const kept = tris.filter(([a, b, c]) => {
+        // (the same winding: its rotations are one triangle)
+        const m = Math.min(a, b, c);
+        const key = (m === a ? [a, b, c] : m === b ? [b, c, a] : [c, a, b]).join(",");
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+    });
+    if (kept.length === tris.length) return { strip: [...strip], duplicates: 0 };
+    return { strip: joinTriangles(kept), duplicates: tris.length - kept.length };
 }
 
 // Triangles as one strip, each joined to the last by degenerate ones only: ..., c, c, a, a, (a,) b, c' - the first
@@ -679,7 +961,7 @@ export class Thps3Peds {
                     info.tdx === null
                         ? []
                         : thps3.readTdx(fs.readFileSync(path.join(this.modelsDir, info.folder, info.tdx)));
-                const texFile = levels.convertTextures(tdx);
+                const texFile = levels.convertTextures(tdx, true, levels.skinTextureChecksum);
                 const textures = new Set(texFile.textures.map((t) => t.checksum));
                 const scene = convertModel(s, base, h, name, textures);
                 for (const m of scene.materials) {

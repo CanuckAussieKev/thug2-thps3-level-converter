@@ -72,6 +72,77 @@ export const PLAY_CAM = "thps3_play_skater_cam_anim";
 // the message of its id replaced, a text box of its style's dims.
 export const PANEL_MESSAGE = "thps3_panel_message";
 // The career's names the translator takes as the level's own (scriptPort TranslatorOptions.provided).
+// (round T3CAS5) THPS3's global flags in the career copy: SetGlobalFlag / UnSetGlobalFlag / GetGlobalFlag flag=<F> are
+// the career's flag F (PortedCareer_SetFlag... - its save, by the flag's name, as the save import keeps THPS3's global
+// flags: thps3_save.ts) - so what THPS3 sets as progress is the career's progress: a competition's gold
+// (comp_scripts.qb CompEndSequence_1st: GOT_GOLD_RIO...), a secret unlocked (goal_scripts.qb UnlockSecretChar's
+// S_Flag: SKATER_UNLOCKED_MAUL...). A converted level's unlock flag (LEVEL_UNLOCKED_<x>) is that level's open flag:
+// the translator's renames (careerFlagRenames).
+export const FLAG_COMMANDS: ReadonlyMap<string, string> = new Map([
+    ["SetGlobalFlag", "PortedCareer_SetFlag"],
+    ["UnSetGlobalFlag", "PortedCareer_UnSetFlag"],
+    ["GetGlobalFlag", "PortedCareer_GetFlag"],
+]);
+// (round T3CAS5) THPS3's goal counts (GoalsGreaterThan n, THPS3.exe 0x0041C760: the goals got in the levels that aren't
+// competitions are more than n; MedalsGreaterThan n, 0x0041C8E0: the competition levels with a medal) - the engine's
+// PortedCareer_GoalsWonMoreThan n [competitions] over the career's levels (a competition level's one goal is its medal).
+export const GOAL_COUNT = "PortedCareer_GoalsWonMoreThan";
+export const GOAL_COUNT_COMMANDS: ReadonlyMap<string, boolean> = new Map([
+    ["GoalsGreaterThan", false],
+    ["MedalsGreaterThan", true],
+]);
+// (round T3CAS5) THPS3's secrets (goal_scripts.qb Goal_UnlockingSecrets: all three golds and more than 53 goals - once per
+// career (UNLOCKED_SECRET), and once more with the custom skater (SPECIAL_CAS_CAREER_DONE) - UnlockNextSecret then
+// ExecuteNextSecret, which runs the THPS3_secretScript_<n> of the secret given: Darth Maul, Wolverine, the Warehouse...).
+// UnlockNextSecret is THPS3.exe's (0x00420E70): the first of SecretScripts whose flag (global flag SECRET_UNLOCKED_01
+// + its index) isn't set gets it set and its script run at once (spawned and updated: 0x00428510, 0x00427940). The
+// career copy's UNLOCK_NEXT_SECRET does the same over the career's flags (unlockNextSecretNs).
+export const SECRETS_SCRIPT = "Goal_UnlockingSecrets";
+export const SECRETS_SOURCE = "goal_scripts.qb";
+export const UNLOCK_NEXT_SECRET = "thps3_unlock_next_secret";
+export const SECRETS_LIST = "SecretScripts";
+export const SECRET_FLAG_BASE = "SECRET_UNLOCKED_01";
+// The career's flag of secret i (0-based): THPS3 names the first (SECRET_UNLOCKED_01) and numbers the rest from it - the
+// career names them by the first's pattern.
+export function secretFlag(i: number, base = SECRET_FLAG_BASE): string {
+    if (i === 0) return base;
+    const m = /^(.*?)(\d+)$/.exec(base);
+    return m ? `${m[1]}${String(Number(m[2]) + i).padStart(m[2]!.length, "0")}` : `${base}_${i}`;
+}
+export function unlockNextSecretNs(scripts: readonly string[], base = SECRET_FLAG_BASE): string {
+    const lines = [`script ${UNLOCK_NEXT_SECRET} {`];
+    scripts.forEach((script, i) => {
+        const flag = secretFlag(i, base);
+        lines.push(
+            `    if ! PortedCareer_GetFlag flag=${flag} {`,
+            `        PortedCareer_SetFlag flag=${flag}`,
+            `        ${script}`,
+            "        return",
+            "    }",
+        );
+    });
+    lines.push("}");
+    return `${lines.join("\n")}\n`;
+}
+export function secretRewrites(): Map<number, (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null> {
+    const out = new Map<number, (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null>();
+    for (const [from, to] of FLAG_COMMANDS)
+        out.set(c(from), (toks) => [scriptPort.nameTok(c(to), toks[0]!.i), ...toks.slice(1)]);
+    for (const [from, competitions] of GOAL_COUNT_COMMANDS)
+        out.set(c(from), (toks) => [
+            scriptPort.nameTok(c(GOAL_COUNT), toks[0]!.i),
+            ...toks.slice(1),
+            ...(competitions ? [scriptPort.nameTok(c("competitions"), toks[0]!.i)] : []),
+        ]);
+    out.set(c("UnlockNextSecret"), (toks) => [scriptPort.nameTok(c(UNLOCK_NEXT_SECRET), toks[0]!.i), ...toks.slice(1)]);
+    return out;
+}
+// (the engine's commands the rewrites name)
+export const CAREER_COMMANDS: readonly string[] = [...FLAG_COMMANDS.values(), GOAL_COUNT];
+// (THPS3's commands those rewrites replace that THUG2 hasn't: the translator checks a statement by its own name, so
+// they're given as provided - what runs is the rewrite's)
+export const REWRITTEN_COMMANDS: readonly string[] = ["UnlockNextSecret", ...GOAL_COUNT_COMMANDS.keys()];
+
 export const CAREER_PROVIDED: readonly number[] = [
     ...GOT_SCRIPTS.keys(),
     START_GAP_TRICK,
@@ -79,6 +150,9 @@ export const CAREER_PROVIDED: readonly number[] = [
     WAIT_FOR_X,
     PLAY_CAM,
     PANEL_MESSAGE, // (round T3COMP: the messages' script - MessageStyles.stylesNs, in the career's text)
+    UNLOCK_NEXT_SECRET, // (round T3CAS5)
+    ...CAREER_COMMANDS,
+    ...REWRITTEN_COMMANDS,
 ].map(c);
 
 // THPS3 script file bytes with the career's decided conditions written in (same length: the command's checksum
@@ -458,7 +532,7 @@ export function careerRewrites(
     styles: MessageStyles | null = null,
     trickNames: readonly string[] = [],
 ): Map<number, (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null> {
-    const out = new Map(base);
+    const out = new Map([...base, ...secretRewrites()]);
     if (styles !== null) for (const m of MESSAGE_COMMANDS) out.set(c(m), messageRewrite(styles));
     out.set(c("GetGoal"), (toks) => {
         // GetGoal Goal=GOAL_<x> -> GoalManager_HasWonGoal name=<level>_classic_goal_<kind>; null (false) when the

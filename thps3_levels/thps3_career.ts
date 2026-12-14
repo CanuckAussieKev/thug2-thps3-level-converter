@@ -936,6 +936,7 @@ export const PHYSICS_ENGINE: readonly string[] = [
     "upright_while_rotating", // 0x004A25A0: kept upright (0x0049CE20) unless in vert air - while the display turns too
     "turns_before_grind", // 0x004A8620: a script's Rotate turns (0x004A5C20) right after the state, before try_grind (0x004A60F0)
     "turn_fixed_rate", // 0x004A5C20: a Rotate turn steps (degrees / duration) x pi x frame / 180 each frame until its time is up - no last step cut
+    "flip_mirrors_pose", // 0x00504080 / 0x00504B10: the pose mirrored by the skater's flip as it is now (0x00502D00 at once), the playing animation too
 ];
 
 function statNames(g: Globals): CareerStats["names"] {

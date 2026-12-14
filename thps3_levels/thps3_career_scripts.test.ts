@@ -594,7 +594,11 @@ test("THPS3's message script: its font loaded, a text box, the style run on it (
         word("panel_message_goal"),
     ]);
     const ns = styles.stylesNs();
-    assert.ok(ns.startsWith(`script ${cs.PANEL_MESSAGE} {\n    LoadFont <font_file>\n`));
+    assert.ok(
+        ns.startsWith(
+            `script ${cs.PANEL_MESSAGE} {\n    if GotParam color_tab {\n        LoadFont <font_file> color_tab=<color_tab>\n    } else {\n        LoadFont <font_file>\n    }\n`,
+        ),
+    );
     assert.ok(ns.includes("type=TextBlockElement"));
     assert.ok(ns.includes("dims=<dims>"));
     assert.ok(ns.includes("RunScriptOnScreenElement id=<id> <style>"));
@@ -634,4 +638,25 @@ test("THPS3's one camera animation: a new one replaces what plays, finished read
             .careerScriptsNs("rio", [])
             .includes(`script ${cs.PLAY_CAM} {\n    KillSkaterCamAnim all\n    PlaySkaterCamAnim <...>\n}`),
     );
+});
+
+test("THPS3's colour codes: &c<n> is THUG2's \\c<n>, the style's colours the font's table (round CAREERSKATER2)", () => {
+    assert.equal(cs.messageText(Buffer.from("&c1All wet", "latin1")).toString("latin1"), "\\c1All wet");
+    assert.equal(cs.messageText(Buffer.from("&C1You &c2won", "latin1")).toString("latin1"), "\\c1You \\c2won");
+    const styles = new cs.MessageStyles(styleGlobals, (n) => styleNames.get(n) ?? "");
+    const rw = cs.messageRewrite(styles);
+    const plain = rw([word("LaunchPanelMessage"), str("Hi")])!;
+    assert.equal(
+        plain.some((t) => t.name() === qb.checksum("color_tab")),
+        false,
+    );
+    const coded = rw([word("LaunchPanelMessage"), str("&c1All wet")])!;
+    assert.equal(argValue(coded, "color_tab")!.t, 0x05);
+    assert.equal(styles.use(qb.checksum("message_prop_default"))!.table.length, 16);
+    // (the layer's own copies: the prefix names its scripts)
+    const layer = new cs.MessageStyles(styleGlobals, (n) => styleNames.get(n) ?? "", null, "thps3_layer");
+    assert.equal(layer.panelMessage, "thps3_layer_panel_message");
+    const out = cs.messageRewrite(layer)([word("LaunchPanelMessage"), str("Hi")])!;
+    assert.equal(out[0]!.name(), qb.checksum("thps3_layer_panel_message"));
+    assert.equal(out.at(-1)!.name(), qb.checksum("thps3_layer_style_message_prop_default"));
 });

@@ -929,6 +929,7 @@ export const PHYSICS_ENGINE: readonly string[] = [
     "balance_start_by_kind_only", // 0x004B052E: DoBalanceTrick reads kind, buttons, tweak, flip check only (manual and nose manual two kinds)
     "adjust_balance_manual_only", // 0x004B0220: AdjustBalance changes the manual's balance whatever the trick
     "balance_cleared_at_reset", // 0x004ACFE0 (KillSkater 0x004AD380): the skater's reset clears every balance
+    "exception_ends_balance", // 0x0049A550: an exception the skater takes ends its balance trick, but SetExceptionThatPreservesBalanceTrick's
 ];
 
 function statNames(g: Globals): CareerStats["names"] {

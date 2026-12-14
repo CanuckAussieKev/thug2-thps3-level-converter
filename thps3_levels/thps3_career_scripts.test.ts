@@ -660,3 +660,36 @@ test("THPS3's colour codes: &c<n> is THUG2's \\c<n>, the style's colours the fon
     assert.equal(out[0]!.name(), qb.checksum("thps3_layer_panel_message"));
     assert.equal(out.at(-1)!.name(), qb.checksum("thps3_layer_style_message_prop_default"));
 });
+
+test("THPS3's global flags are the career's, its goal counts the engine's, UnlockNextSecret the career's own (T3CAS5)", () => {
+    const rw = cs.careerRewrites("foun", new Set());
+    const names = (toks: scriptPort.Tok[] | null): number[] => toks!.filter((t) => t.t === 0x16).map((t) => t.name()!);
+    const set = rw.get(qb.checksum("SetGlobalFlag"))!([
+        word("SetGlobalFlag"),
+        word("flag"),
+        eq(),
+        word("GOT_GOLD_RIO"),
+    ]);
+    assert.deepEqual(names(set), ["PortedCareer_SetFlag", "flag", "GOT_GOLD_RIO"].map(qb.checksum));
+    const get = rw.get(qb.checksum("GetGlobalFlag"))!([word("GetGlobalFlag"), word("flag"), eq(), word("X")]);
+    assert.equal(names(get)[0], qb.checksum("PortedCareer_GetFlag"));
+    const goals = rw.get(qb.checksum("GoalsGreaterThan"))!([word("GoalsGreaterThan"), int(53)]);
+    assert.deepEqual(names(goals), [qb.checksum(cs.GOAL_COUNT)]);
+    const medals = rw.get(qb.checksum("MedalsGreaterThan"))!([word("MedalsGreaterThan"), int(2)]);
+    assert.deepEqual(names(medals), [qb.checksum(cs.GOAL_COUNT), qb.checksum("competitions")]);
+    const next = rw.get(qb.checksum("UnlockNextSecret"))!([word("UnlockNextSecret")]);
+    assert.deepEqual(names(next), [qb.checksum(cs.UNLOCK_NEXT_SECRET)]);
+    for (const n of [cs.UNLOCK_NEXT_SECRET, ...cs.CAREER_COMMANDS])
+        assert.ok(cs.CAREER_PROVIDED.includes(qb.checksum(n)), n);
+});
+
+test("the career's UnlockNextSecret: the first secret not given yet, its flag set and its script run (THPS3.exe 0x00420E70)", () => {
+    assert.equal(cs.secretFlag(0), "SECRET_UNLOCKED_01");
+    assert.equal(cs.secretFlag(9), "SECRET_UNLOCKED_10");
+    assert.equal(cs.secretFlag(21), "SECRET_UNLOCKED_22");
+    const ns = cs.unlockNextSecretNs(["THPS3_secret_1", "THPS3_secret_2"]);
+    assert.match(
+        ns,
+        /script thps3_unlock_next_secret \{\n {4}if ! PortedCareer_GetFlag flag=SECRET_UNLOCKED_01 \{\n {8}PortedCareer_SetFlag flag=SECRET_UNLOCKED_01\n {8}THPS3_secret_1\n {8}return\n {4}\}\n {4}if ! PortedCareer_GetFlag flag=SECRET_UNLOCKED_02/,
+    );
+});

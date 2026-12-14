@@ -970,6 +970,7 @@ export const PHYSICS_ENGINE: readonly string[] = [
     "turn_fixed_rate", // 0x004A5C20: a Rotate turn steps (degrees / duration) x pi x frame / 180 each frame until its time is up - no last step cut
     "flip_mirrors_pose", // 0x00504080 / 0x00504B10: the pose mirrored by the skater's flip as it is now (0x00502D00 at once), the playing animation too
     "cheat_frame_time", // 0x004A8A21-0x004A8AAE: the skater's frame times Matrix_speed in the air (CheatMatrix / CHEAT_MATRIX), times Sim_speed with CHEAT_SIM
+    "script_after_tricks", // 0x004A8620: the skater's script (0x00427940) after the trick checks (0x0049B160 / 0x0049ACA0 / 0x0049AF40 / 0x0049B7E0), before the bash and the state's step
 ];
 
 function statNames(g: Globals): CareerStats["names"] {

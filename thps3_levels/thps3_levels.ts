@@ -4754,12 +4754,15 @@ ${thps3Career.loadCamerasScript(name, usedCameras)}`,
         fs.mkdirSync(path.join(out, "careers"), { recursive: true });
         const json = thps3Career.careerJson(career, careerLevels, careerStats);
         // (round SAVEIMPORT) THPS3's own save imported into the career: where it is, how its bits map (thps3_save.ts)
-        json.save_import = thps3Save.saveImport(
+        const saveImport = thps3Save.saveImport(
             new careerSave.SaveConstants(globalQbs),
             career,
             careerLevels,
             path.resolve(resolveInstall(args.thps3, "thps3"), ...thps3Save.SAVE_FILE),
         );
+        json.save_import = saveImport;
+        // (round PERSKATER) what THPS3 kept per skater: each skater its own career and stats (thps3_save.ts perSkater)
+        json.per_skater = thps3Save.perSkater(saveImport, thps3Career.readSkaterStarts(globalQbs));
         // (round CAREERPHYSICS) THPS3's physics.qb beside the career (its `physics`)
         const physics = sortedGlobQb(scriptsDir).find((p) => path.win32.basename(p).toLowerCase() === "physics.qb");
         if (physics === undefined) exitWith(`${scriptsDir}: physics.qb not found`);

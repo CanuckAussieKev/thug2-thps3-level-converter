@@ -993,6 +993,26 @@ export function readCareerStats(qbs: readonly qb.QbFile[]): CareerStats {
     };
 }
 
+// (round PERSKATER) Every skater of master_skater_list's own starting stats and points_available, by its name (lower case):
+// THPS3 kept each skater's stats in its own `info` (0x004BC950), a pro's starting from its own.
+export function readSkaterStarts(qbs: readonly qb.QbFile[]): Record<string, Record<string, number>> {
+    const g = new Globals(qbs);
+    const list = g.value("master_skater_list");
+    const out: Record<string, Record<string, number>> = {};
+    for (const s of Array.isArray(list) ? list : []) {
+        const name = s instanceof qb.Struct ? s.get("name") : undefined;
+        const text = name instanceof qb.Name ? g.names.get(name.value) : undefined;
+        if (!(s instanceof qb.Struct) || text === undefined) continue;
+        const own: Record<string, number> = {};
+        for (const stat of [...THPS3_STATS, "points_available"]) {
+            const v = s.get(stat);
+            if (typeof v === "number" && Number.isInteger(v)) own[stat] = v;
+        }
+        out[text.toLowerCase()] = own;
+    }
+    return out;
+}
+
 // A career node's name: THPS3's with _Career (the level's own node of THPS3's name stays as free skate has it -
 // TP-69 keeps the pick-ups there without a model; PortedCareer_AddNodes refuses a name the level has).
 export function careerNodeName(thps3Name: string): string {

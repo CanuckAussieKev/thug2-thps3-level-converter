@@ -98,6 +98,31 @@ export function saveImport(
     };
 }
 
+// (round PERSKATER) What THPS3 kept per skater, as the career's per_skater (the engine's ported_career.h): each skater -
+// every pro and the custom skater - its own Career (0x004BC950 -> 0x004BB370: GoalFlags, LevelFlags - goals won, medals,
+// stat points picked up -, its global flags) and its own stats (`info`: each pro starting from its own, `start`); the
+// global flags from FIRST_SHARED_GLOBAL_FLAG on are read from the first skater's Career (0x00420FE0) - shared by every
+// skater (`shared_flags`: the save import's global flags with those bits - the secret levels, skaters, cheats, movies).
+export interface PerSkater {
+    progress: boolean;
+    stats: boolean;
+    points_to_all: boolean;
+    shared_flags: string[];
+    start: Record<string, Record<string, number>>;
+    source: string;
+}
+export function perSkater(spec: SaveImport, start: Record<string, Record<string, number>>): PerSkater {
+    const from = spec.shared_flags_from ?? Number.MAX_SAFE_INTEGER;
+    return {
+        progress: true,
+        stats: true,
+        points_to_all: false,
+        shared_flags: [...new Set(spec.global_flags.filter((f) => f.bit >= from).map((f) => f.flag))].sort(),
+        start,
+        source: "THPS3.exe 0x004BC950 (a skater), 0x004BB370 (its Career), 0x00420FE0 (shared global flags); scripts/skater_profile.qb master_skater_list",
+    };
+}
+
 // node thps3_save.ts <save (main.opt)> <careers/thps3.json>: what the save would import into the career.
 function main(): undefined {
     const [save, json] = process.argv.slice(2);

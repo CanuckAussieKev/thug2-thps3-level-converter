@@ -3979,7 +3979,7 @@ export function cmdConvert(args: Args): void {
     let port: Port | null = null;
     if (!args.noScripts) {
         // (round NODROP: every script THPS3 defines, in any of its files - a script it defines nowhere is no drop)
-        scriptPort.knowGameScriptsIn(path.join(resolveInstall(args.thps3, "thps3"), "Data"));
+        scriptPort.knowGameScriptsIn(path.join(resolveInstall(args.thps3, "thps3"), "Data"), "thps3");
         port = new Port(
             new scriptPort.Thug2(args.thug2),
             sortedGlobQb(scriptsDir).map(

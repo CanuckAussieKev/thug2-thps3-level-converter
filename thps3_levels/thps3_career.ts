@@ -935,6 +935,7 @@ export const PHYSICS_ENGINE: readonly string[] = [
     "ground_snap_acos_unclamped", // 0x0049ED30 (_CIacos at 0x0049F1DC): kept to the ground when the turn's acos is past [-1, 1]
     "upright_while_rotating", // 0x004A25A0: kept upright (0x0049CE20) unless in vert air - while the display turns too
     "turns_before_grind", // 0x004A8620: a script's Rotate turns (0x004A5C20) right after the state, before try_grind (0x004A60F0)
+    "turn_fixed_rate", // 0x004A5C20: a Rotate turn steps (degrees / duration) x pi x frame / 180 each frame until its time is up - no last step cut
 ];
 
 function statNames(g: Globals): CareerStats["names"] {

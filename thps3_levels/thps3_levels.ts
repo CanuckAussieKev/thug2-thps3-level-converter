@@ -1907,6 +1907,9 @@ export class PortedNodes {
                 [null, key(n, "NoCollision")],
                 [null, key(n, "NoRail")],
                 [null, key(n, "NoSkitch")],
+                // (round BATCH12: its wheels turn by THPS3's rules - the engine's AutomobileDynamicsModule, THPS3.exe
+                // 0x00484DB0: whole-degree spin, the arc step's steering, no body tilt)
+                [null, key(n, "THPS3Wheels")],
                 [key(n, "model"), thps3Vehicles.thug2Model(model)],
                 [key(n, "skeletonName"), key(n, thps3Vehicles.SKELETON)],
                 // (THPS3's vehicles move wherever the camera is: never suspended; THPS3's LOD models not used - every
@@ -3042,6 +3045,55 @@ export function ctfNodes(
 
 // The level's compatibility data from the profile (thug2-thugpro-compat/profile.ts; TP-10 ctf_flags, TP-11 team_nodes,
 // TP-12 spawns).
+// TPN-THPS3-3 (THUGPRO's Vehicle sets: its model, class, skeleton on a THPS3 object) is THUGPRO's network-game form -
+// the user's decision 2026-12-14: outside network games the object is THPS3's own (PortedNodes.vehicle: THPS3's model,
+// THPS3's box contact). A set whose node no network game makes - AbsentInNetGames, THPS3's or TP-14's flags (Tokyo's
+// cars, planes and bullet trains, Suburbia's truck and plane) - has nothing to change there: left out, the node THPS3's
+// own everywhere. A set whose node a network game makes is kept (both modes - one node can't be two objects) and
+// reported for the user. Changes tpNew.sets; returns the report lines.
+export function netOnlySets(
+    tpNew: thugproNew.LevelNew,
+    array: readonly QbValue[],
+    flags: Record<string, { add?: string[]; remove?: string[] }> | undefined,
+): string[] {
+    const absent = qb.checksum("AbsentInNetGames");
+    const edited = new Map<number, { add?: string[]; remove?: string[] }>();
+    for (const [k, v] of Object.entries(flags ?? {})) edited.set(qb.checksum(k), v);
+    const absentInNet = new Map<number, boolean>();
+    for (const node of array) {
+        if (!(node instanceof Struct) || !(node.get("Name") instanceof Name)) continue;
+        const v = (node.get("Name") as Name).value;
+        const edit = edited.get(v);
+        const has = (list: string[] | undefined): boolean => (list ?? []).some((f) => qb.checksum(f) === absent);
+        absentInNet.set(
+            v,
+            (node.entries.some(([k, f]) => k === null && f instanceof Name && f.value === absent) || has(edit?.add)) &&
+                !has(edit?.remove),
+        );
+    }
+    const left: string[] = [];
+    const kept: string[] = [];
+    tpNew.sets = tpNew.sets.filter((s) => {
+        if (s.entry.id !== "TPN-THPS3-3") return true;
+        if (absentInNet.get(s.name) === true) {
+            left.push(s.entry.target.name);
+            return false;
+        }
+        kept.push(s.entry.target.name);
+        return true;
+    });
+    const out: string[] = [];
+    if (left.length)
+        out.push(
+            `  TPN-THPS3-3: ${left.length} Vehicle sets left out - no network game makes the node, THPS3's own outside (${left.join(", ")})`,
+        );
+    if (kept.length)
+        out.push(
+            `  TPN-THPS3-3: ${kept.length} Vehicle sets kept - a network game makes the node; THUGPRO's in every mode (a question for the user): ${kept.join(", ")}`,
+        );
+    return out;
+}
+
 export function levelCompat(profile: compat.Profile, level: string): LevelCompat {
     const get = (key: string): Record<string, CompatPlacement> =>
         (profile.section("thps3_levels", key)[level] ?? {}) as Record<string, CompatPlacement>;
@@ -4258,6 +4310,10 @@ export function cmdConvert(args: Args): void {
         }
         const tpNew = thugproNew.loadNew(newEntries, args.thugpro);
         for (const line of thugproNew.resolveGlobals(tpNew, [q, ...globalQbs])) report.push(`  ${line}`);
+        // (TPN-THPS3-3 only in network games - the user's decision 2026-12-14: outside them THPS3's own Vehicle)
+        report.push(
+            ...netOnlySets(tpNew, (q.get("NodeArray") as QbValue[] | undefined) ?? [], compatData.edits?.flags),
+        );
         // (PC-THPS3-15: the plain moving props stay our solid LevelObjects - THUGPRO's Vehicle `set` left out for them)
         const solidMovers = movers.moversFor(pc.get("PC-THPS3-15", base.toLowerCase())?.objects, name);
         if (solidMovers.length && port !== null) {

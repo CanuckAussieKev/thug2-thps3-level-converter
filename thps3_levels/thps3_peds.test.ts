@@ -164,6 +164,31 @@ test("writeCas: THUG2's .cas version 2 - the part's flags, a break per masked tr
     );
 });
 
+test("withoutDuplicates: a triangle drawn twice the same way round drawn once; the other way round kept", () => {
+    // (0 1 2), (1 2 0) again - the same triangle -, (0 2 1) its other side
+    const strip = peds.joinTriangles([
+        [0, 1, 2],
+        [1, 2, 0],
+        [0, 2, 1],
+        [3, 4, 5],
+    ]);
+    const once = peds.withoutDuplicates(strip);
+    assert.equal(once.duplicates, 1);
+    assert.deepEqual(
+        once.strip,
+        peds.joinTriangles([
+            [0, 1, 2],
+            [0, 2, 1],
+            [3, 4, 5],
+        ]),
+    );
+    assert.deepEqual(peds.withoutDuplicates([0, 1, 2, 3]), { strip: [0, 1, 2, 3], duplicates: 0 });
+});
+
+test("writeCas: version 3 - THPS3's order of removal - when asked", () => {
+    assert.equal(peds.writeCas(1, [], peds.CAS_ORDERED).readUInt32LE(0), 3);
+});
+
 test("readRemoval: a skin part's triangle masks and flags from its geometry's Neversoft data (version 5 on)", () => {
     const words = (...w: number[]): Buffer => Buffer.from(new Uint32Array(w).buffer);
     const data = Buffer.concat([
@@ -225,10 +250,30 @@ test("THPS3's CAS parts: every skater part read, its removal masks as THUG2 stri
     const converted = peds.convertCasModel(shorts, base, 0, "shorts", new Set());
     assert.equal(converted.scene.sectors.length, 1);
     assert.ok(converted.flags !== 0 && converted.unplaced === 0);
-    // (the base model: its head, arms, legs... masked for the parts that cover them, in one sector with its board)
-    const body = peds.convertCasModel(base, base, 0, "skater_m", new Set());
+    assert.equal(converted.cas.readUInt32LE(0), peds.CAS_ORDERED);
+    // (the base model: its head, arms, legs... masked for the parts that cover them, in one sector; its board atomic -
+    // skinned to the board's bones only - a part of its own)
+    const board = peds.boardAtomics(base, 26);
+    assert.deepEqual(board, [0]);
+    const others = base.parts.map((_, k) => k).filter((k) => !board.includes(k));
+    const body = peds.convertCasModel(base, base, 0, "skater_m", new Set(), others);
     assert.ok(body.flags === 0 && body.breaks > 0 && body.unplaced === 0);
     assert.equal(body.scene.sectors.length, 1);
+    const deck = peds.convertCasModel(base, base, 0, "skater_m_board", new Set(), board);
+    assert.ok(deck.breaks === 0 && deck.scene.sectors[0]!.meshes.length > 0);
+    // (the helmets' doubled triangles drawn once: every masked triangle then has its break)
+    for (const name of ["hat_helmet", "hat_helmet_cab"]) {
+        const file = fs.readdirSync(path.join(THPS3_MODELS, "skater_m")).find((f) => f.toLowerCase() === `${name}.skn`);
+        if (file === undefined) continue;
+        const helmet = peds.convertCasModel(
+            skin.readSkn(fs.readFileSync(path.join(THPS3_MODELS, "skater_m", file)), name),
+            base,
+            0,
+            name,
+            new Set(),
+        );
+        assert.ok(helmet.duplicates > 0 && helmet.unplaced === 0, `${name}: ${helmet.duplicates} ${helmet.unplaced}`);
+    }
     const head = skin.readSkn(fs.readFileSync(path.join(THPS3_MODELS, "skater_m", "Head_M_W_Bald.SKN")), "bald");
     assert.equal(head.parts[0]!.geometry.removal?.flags, 4); // (it takes away the base's own head)
 });

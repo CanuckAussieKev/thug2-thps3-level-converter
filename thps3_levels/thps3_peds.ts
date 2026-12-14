@@ -507,7 +507,7 @@ function buildSkin(
         const g = part.geometry;
         const checksums = g.materials.map((m, i) => {
             const c = checksum(`${name}_${k}_${i}`);
-            materials.push(levels.toThug2Material(c, m, textures));
+            materials.push(levels.toThug2Material(c, m, textures, true));
             return c;
         });
         const outward: [number, number[]][] = g.binmesh?.strips

@@ -300,9 +300,19 @@ export function toThug2Material(
     checksum: number,
     m: thps3.RwMaterial,
     textures: ReadonlySet<number>,
+    atomic = false,
 ): thug2Scene.Material {
     // A THPS3 material (thps3.readMaterial) as THUG2's: one pass.
-    const ns = m.ns ?? DEFAULT_NS;
+    // (round T3CAS3) `atomic`: a material of a clump's atomic (a skin - the skater's CAS parts, the peds -, a vehicle, a
+    // goal model, a level's game object), not of the world's sectors. The material flags MAT_TRANSPARENT and MAT_DECAL
+    // are the world sectors' own: THPS3's sector instance callback (THPS3.exe 0x004F4B00, installed by 0x004F49D0 as the
+    // RW world-sector pipeline's) files each sector mesh by its material, and the world's draw (0x004F9AA0 ->
+    // 0x004F4840) draws the materials without 0x08 first, then those with it, z-write off for a 0x10 one. Atomics don't
+    // go through those lists (RenderWare's atomic pipeline draws them, depth written), so an atomic's pass is
+    // transparent by its blend alone and never a decal - Hawk's face (CS_NH_hawk_face: flags 0x18, blend 0, opaque
+    // texels) was drawn with the transparent meshes without depth.
+    const ns0 = m.ns ?? DEFAULT_NS;
+    const ns = atomic ? { ...ns0, flags: ns0.flags & ~(thps3.MAT_TRANSPARENT | thps3.MAT_DECAL) } : ns0;
     const texInfo = ns.texture ?? m.texture;
     let texture = texInfo ? textureChecksum(texInfo.name) : 0;
     if (texture && !textures.has(texture)) texture = 0;
@@ -405,7 +415,7 @@ export function writeGoalModel(port: Port, model: string, out: string, mips: boo
     const known = new Set(textures.textures.map((t) => t.checksum));
     const raw = mats.map(([, m]) => m);
     const checksums = mats.map(([c]) => c);
-    const materials = raw.map((m, i) => toThug2Material(checksums[i]!, m, known));
+    const materials = raw.map((m, i) => toThug2Material(checksums[i]!, m, known, true));
     const warnings: string[] = [];
     const sceneIn = { sectors: sceneSectors([sector], raw, checksums, new Set()) };
     const used = new Set(sceneIn.sectors.flatMap((s) => s.meshes.map((mesh) => mesh.material)));
@@ -459,7 +469,7 @@ export function writeVehicleModel(port: Port, model: string, out: string, ns: st
     const known = new Set(textures.textures.map((t) => t.checksum));
     const raw = mats.map(([, m]) => m);
     const checksums = mats.map(([c]) => c);
-    const materials = raw.map((m, i) => toThug2Material(checksums[i]!, m, known));
+    const materials = raw.map((m, i) => toThug2Material(checksums[i]!, m, known, true));
     const warnings: string[] = [];
     const sceneIn = { sectors: sceneSectors(sectors, raw, checksums, new Set()) };
     const used = new Set(sceneIn.sectors.flatMap((s) => s.meshes.map((mesh) => mesh.material)));
@@ -940,7 +950,8 @@ export function convertWorld(
         raw.push(...objects[1].map(([, m]) => m));
         checksums.push(...objects[1].map(([c]) => c));
     }
-    const materials = raw.map((m, i) => toThug2Material(checksums[i]!, m, known));
+    // (the game objects' materials, after the world's: atomics - toThug2Material)
+    const materials = raw.map((m, i) => toThug2Material(checksums[i]!, m, known, i >= world.materials.length));
     for (const m of raw) {
         const info = m.ns?.texture ?? m.texture;
         if (info && !known.has(textureChecksum(info.name)))

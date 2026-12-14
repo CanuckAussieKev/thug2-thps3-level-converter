@@ -11,6 +11,7 @@ import { zfightGates } from "thug2-level-converter-core/level_port/zfight_gate.t
 import { pack } from "thug2-level-converter-core/lib/struct.ts";
 import { renameScene } from "./migrate_layouts.ts";
 import type * as thps3 from "./thps3.ts";
+import * as levels from "./thps3_levels.ts";
 import {
     appendRails,
     applyNodeEdits,
@@ -849,4 +850,18 @@ test("waypoints keep THPS3's SpawnObjScript for its own walkers (its cars too); 
             [qb.checksum("RespawnCar"), scriptPort.VEHICLE],
         ],
     );
+});
+
+test("a skin's texture is keyed as THUG2 finds a skin's texture by name (round T3CAS4)", () => {
+    // TextureSet::find_texture tries the CRC of the name's .png times 2, 3, 4, 6, 12, 8, 24
+    const crc = qb.checksum("cs_nh_shirt.png");
+    const key = levels.skinTextureChecksum("CS_NH_shirt.png");
+    assert.ok([2, 3, 4, 6, 12, 8, 24].some((k) => Math.imul(k, crc) >>> 0 === key));
+    assert.equal(levels.skinTextureChecksum("CS_NH_shirt"), key); // (find_texture adds a missing .png)
+    assert.equal(levels.skinTextureChecksum(""), 0);
+    // a skin's material names its texture by the same key
+    const known = new Set([key]);
+    const m = { texture: { name: "CS_NH_shirt.png" } } as unknown as thps3.RwMaterial;
+    const out = levels.toThug2Material(1, m, known, true, levels.skinTextureChecksum);
+    assert.equal(out.passes[0]!.texture, key);
 });

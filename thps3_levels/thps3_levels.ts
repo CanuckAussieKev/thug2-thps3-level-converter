@@ -279,6 +279,19 @@ export function textureChecksum(name: string): number {
     return name ? qb.checksum(name) : 0;
 }
 
+// (round T3CAS4) A skin's texture (the skater's Create-a-Skater parts, the peds) under the key THUG2's skins keep theirs:
+// a script replaces a skin's texture by its name (ReplaceSkinTexture in THPS3, a part's replace= / with= in THUG2), and
+// THUG2 finds it in the model's dictionary as the CRC of the name's .png times one of 2, 3, 4, 6, 12, 8, 24
+// (TextureSet::find_texture, 0x0049F660 - the multipliers at 0x0067E520; THUG2's own skins' textures carry 12 or 24:
+// models\skater_male\shirt_tshirt's CS_NSN_TShirt01 is 12 x its _auto32m0 name's, Hair_M_W_Afro's 24 x its own). Under
+// the name's CRC alone (what a world's textures keep) no replacement ever found one - Tony Hawk's shirt, shorts, shoes
+// and board and every swapped option stayed the base model's. The materials name the texture by the same key.
+export const SKIN_TEXTURE_MULTIPLIER = 24;
+export function skinTextureChecksum(name: string): number {
+    if (!name) return 0;
+    return Math.imul(SKIN_TEXTURE_MULTIPLIER, qb.checksum(/\.png$/i.test(name) ? name : `${name}.png`)) >>> 0;
+}
+
 export function address(mode: number): number {
     // RenderWare's addressing (1 wrap, 2 mirror, 3 clamp, 4 border) as THUG2's (0 wrap, 1 clamp).
     return mode === 3 || mode === 4 ? 1 : 0;
@@ -301,6 +314,7 @@ export function toThug2Material(
     m: thps3.RwMaterial,
     textures: ReadonlySet<number>,
     atomic = false,
+    key: (name: string) => number = textureChecksum,
 ): thug2Scene.Material {
     // A THPS3 material (thps3.readMaterial) as THUG2's: one pass.
     // (round T3CAS3) `atomic`: a material of a clump's atomic (a skin - the skater's CAS parts, the peds -, a vehicle, a
@@ -314,7 +328,7 @@ export function toThug2Material(
     const ns0 = m.ns ?? DEFAULT_NS;
     const ns = atomic ? { ...ns0, flags: ns0.flags & ~(thps3.MAT_TRANSPARENT | thps3.MAT_DECAL) } : ns0;
     const texInfo = ns.texture ?? m.texture;
-    let texture = texInfo ? textureChecksum(texInfo.name) : 0;
+    let texture = texInfo ? key(texInfo.name) : 0;
     if (texture && !textures.has(texture)) texture = 0;
     const [mode] = blendMode(ns.blend, ns.fixedAlpha & 0xff);
     let flags = thug2Scene.PASS_SMOOTH;
@@ -366,14 +380,18 @@ export function toThug2Material(
     };
 }
 
-export function convertTextures(tdx: readonly thps3.TdxTexture[], mips = true): tex.TexFile {
+export function convertTextures(
+    tdx: readonly thps3.TdxTexture[],
+    mips = true,
+    key: (name: string) => number = textureChecksum,
+): tex.TexFile {
     // THPS3's 32-bit textures (BGRA, as Direct3D's A8R8G8B8) in THUG2's dictionary, checksum = the name's; mip levels
     // made down to the level whose shorter side is 4, as THUG2's own (THPS3's have one level: without them distant
     // textures shimmer; a chain stopped early - it was 4 levels, down to 8 x 8 - still does on tiled floors and ramps).
     const out: tex.Texture[] = [];
     const seen = new Set<number>();
     for (const t of tdx) {
-        const checksum = textureChecksum(t.name);
+        const checksum = key(t.name);
         if (seen.has(checksum)) continue;
         seen.add(checksum);
         const first = t.levels[0];

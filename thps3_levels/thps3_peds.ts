@@ -369,6 +369,11 @@ export interface CasModel {
     breaks: number; // strip breaks (a triangle with a mask: one per order it's drawn in)
     unplaced: number; // masked triangles not found in the strips (none expected)
     duplicates: number; // exact duplicate triangles left out
+    // (round T3CAS4) its materials' names (`<name>_<atomic>_<index>`, their checksums the scene's) by whether THPS3's
+    // Create-a-Skater colours them: THPS3 tints a part's materials whose terrain byte is 0 and leaves the others as
+    // they are (its board pieces 1, pads and glasses 20 - the colour 0x004B7A40 -> 0x00504010 -> 0x004FAF80 sets).
+    tinted: string[];
+    untinted: string[];
 }
 export const CAS_ORDERED = 3;
 export function convertCasModel(
@@ -452,7 +457,7 @@ export function convertCasPart(
             names.add(c);
         }
     }
-    const texFile = levels.convertTextures(from);
+    const texFile = levels.convertTextures(from, true, levels.skinTextureChecksum);
     const textures = new Set(texFile.textures.map((t) => t.checksum));
     const converted = convertCasModel(model, base, height, name, textures, atomics);
     return { ...converted, tex: tex.writeTex(texFile), missing };
@@ -489,6 +494,8 @@ function buildSkin(
     // (a CAS part: one sector, its masks as breaks, exact duplicate triangles once)
     const oneSector = options.cas;
     const materials: thug2Scene.Material[] = [];
+    const tinted: string[] = [];
+    const untinted: string[] = [];
     const sectors: thug2Scene.Sector[] = [];
     const breaks: [number, number, number, number, number][] = [];
     let masked = 0;
@@ -507,7 +514,8 @@ function buildSkin(
         const g = part.geometry;
         const checksums = g.materials.map((m, i) => {
             const c = checksum(`${name}_${k}_${i}`);
-            materials.push(levels.toThug2Material(c, m, textures, true));
+            materials.push(levels.toThug2Material(c, m, textures, true, levels.skinTextureChecksum));
+            ((m.ns?.terrain ?? 0) === 0 ? tinted : untinted).push(`${name}_${k}_${i}`);
             return c;
         });
         const outward: [number, number[]][] = g.binmesh?.strips
@@ -640,6 +648,8 @@ function buildSkin(
         breaks: placed,
         unplaced,
         duplicates,
+        tinted,
+        untinted,
     };
 }
 
@@ -951,7 +961,7 @@ export class Thps3Peds {
                     info.tdx === null
                         ? []
                         : thps3.readTdx(fs.readFileSync(path.join(this.modelsDir, info.folder, info.tdx)));
-                const texFile = levels.convertTextures(tdx);
+                const texFile = levels.convertTextures(tdx, true, levels.skinTextureChecksum);
                 const textures = new Set(texFile.textures.map((t) => t.checksum));
                 const scene = convertModel(s, base, h, name, textures);
                 for (const m of scene.materials) {

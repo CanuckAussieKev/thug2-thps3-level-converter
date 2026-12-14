@@ -930,6 +930,10 @@ export const PHYSICS_ENGINE: readonly string[] = [
     "adjust_balance_manual_only", // 0x004B0220: AdjustBalance changes the manual's balance whatever the trick
     "balance_cleared_at_reset", // 0x004ACFE0 (KillSkater 0x004AD380): the skater's reset clears every balance
     "exception_ends_balance", // 0x0049A550: an exception the skater takes ends its balance trick, but SetExceptionThatPreservesBalanceTrick's
+    "bonk_no_object_push", // 0x004A08A0: an air bonk has no push from a moving object hit
+    "ground_turn_float_rate", // 0x0049C130: the ground turn's rate a float, the velocity turned by rate x frame unrounded
+    "ground_snap_acos_unclamped", // 0x0049ED30 (_CIacos at 0x0049F1DC): kept to the ground when the turn's acos is past [-1, 1]
+    "upright_while_rotating", // 0x004A25A0: kept upright (0x0049CE20) unless in vert air - while the display turns too
 ];
 
 function statNames(g: Globals): CareerStats["names"] {

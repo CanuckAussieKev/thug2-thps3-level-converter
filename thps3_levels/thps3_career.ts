@@ -775,6 +775,13 @@ export interface LevelGoals {
     tape: string | null; // the career's tape node
     flags: FlagGoal[];
     statPoints?: string[]; // the career's stat point nodes (the ported career's flags they set: statPointFlag)
+    deck?: string; // (round CAREERUI) the career's deck icon node (the flag it sets: deckFlag)
+}
+
+// (round CAREERUI) The career flag a level's deck icon sets once got (THPS3's GOAL_DECK level flag - its level screen's
+// "Deck: Yes / No").
+export function deckFlag(thug2Level: string): string {
+    return `${thug2Level.toLowerCase()}_deck`;
 }
 
 // The career flag a level's stat point <n> (1..5) sets once got (PortedCareer_SetFlag - the career's save; THPS3's
@@ -795,6 +802,7 @@ export interface PickupRule {
     letterPrefix: string; // TRG_Goal_LetterC
     tape: string; // TRG_Goal_Secret_Tape
     statPoints: string[]; // TRG_Stat_Point_D01..D05, GOAL_STAT_POINT1..5's
+    deck?: string; // (round CAREERUI) TRG_Goal_Deck_1 - CreateDeckIcon's node of the custom skater's DECK_ICON<n>
 }
 
 export function readPickupRule(qbs: readonly qb.QbFile[]): PickupRule {
@@ -855,7 +863,23 @@ export function readPickupRule(qbs: readonly qb.QbFile[]): PickupRule {
     }
     if (statPoints.length === 0 || statPoints.some((p) => p === undefined))
         throw new FormatError("goal_scripts.qb: the custom skater's stat points not read (CreateTrickPoints2)");
-    return { letterPrefix, tape, statPoints };
+    // (round CAREERUI: CreateDeckIcon - `if GetFlag flag=DECK_ICON<n>` around `Create name=TRG_Goal_Deck_<n>`, inside its
+    // `if GetFlag flag=GOAL_DECK else`: the deck of the custom skater's DECK_ICON flag)
+    let deck: string | undefined;
+    const deckOpen: (string | null)[] = [];
+    for (const ws of g.script("CreateDeckIcon")) {
+        const first = ws[0];
+        if (first?.k === "op" && first.v === "if") {
+            const f = isName(ws[1], "GetFlag") ? args(ws).get(qb.checksum("flag")) : undefined;
+            deckOpen.push(f?.k === "name" ? g.name(f.v) : null);
+        } else if (first?.k === "op" && first.v === "endif") {
+            deckOpen.pop();
+        } else if (isName(first, "Create")) {
+            const n = args(ws).get(qb.checksum("name"));
+            if (n?.k === "name" && deckOpen.some((f) => f !== null && flags.includes(f))) deck = g.name(n.v);
+        }
+    }
+    return { letterPrefix, tape, statPoints, ...(deck !== undefined ? { deck } : {}) };
 }
 
 // --- the career's stats (round C3STATS) ----------------------------------------------------------------------------
@@ -1078,6 +1102,7 @@ export function careerLevelQb(
     const letters = new Map<string, qb.Struct>();
     let tape: qb.Struct | null = null;
     const statNodes = new Map<number, qb.Struct>(); // (rule.statPoints' index -> its node)
+    let deckNode: qb.Struct | null = null;
     const prefix = rule.letterPrefix.toLowerCase();
     for (const node of Array.isArray(nodeArray) ? nodeArray : []) {
         if (!(node instanceof qb.Struct)) continue;
@@ -1090,6 +1115,7 @@ export function careerLevelQb(
         if (n.value === qb.checksum(rule.tape)) tape = node;
         const stat = rule.statPoints.findIndex((p) => qb.checksum(p) === n.value);
         if (stat >= 0) statNodes.set(stat, node);
+        if (rule.deck !== undefined && n.value === qb.checksum(rule.deck)) deckNode = node;
     }
     const careerNode = (node: qb.Struct, extra: qb.Entry[] = []): string => {
         const thps3Name = names.get((node.get("Name") as qb.Name).value)!;
@@ -1142,6 +1168,18 @@ export function careerLevelQb(
         );
     } else if (statNodes.size) {
         report.push(`career: stat points left out - ${statNodes.size} of the ${rule.statPoints.length} nodes`);
+    }
+    // (round CAREERUI) The custom skater's deck icon (every street level's; THPS3's CreateDeckIcon runs in career mode
+    // unless the level's GOAL_DECK is set): the framework's ported_career_deck_icon picks it up - its career flag,
+    // THPS3's "New Deck" message and gap sound (Got_Deck_Icon) - and leaves it out once got.
+    if (deckNode !== null && level.competition === null) {
+        goals.deck = careerNode(deckNode, [
+            [null, key("CreatedAtStart")],
+            [key("TriggerScript"), key("ported_career_deck_icon")],
+            [key("params"), new qb.Struct([[key("flag"), key(deckFlag(thug2Level))]])],
+        ]);
+    } else if (rule.deck !== undefined && level.competition === null) {
+        report.push(`career: the deck icon left out - no ${rule.deck} node`);
     }
     const lines = [goalsScript(level, `${thug2Level}_career_goals`, goals, cameras)];
     const kinds: GoalCameraKind[] = [
@@ -1234,6 +1272,11 @@ export function careerJson(
             ...(l.competition !== null ? { start_goal: `${p.level}_classic_goal_Competition` } : {}),
             // (and IsCompetition, THPS3.exe 0x00420690, is true there: the pause menu's Restart Comp / End Competition)
             ...(l.competition !== null ? { competition: true } : {}),
+            // (round CAREERUI: its level screen's stat points and deck - the flags its pick-ups set)
+            ...(p.goals?.statPoints?.length
+                ? { stat_points: p.goals.statPoints.map((_, i) => statPointFlag(p.level, i + 1)) }
+                : {}),
+            ...(p.goals?.deck !== undefined ? { deck_flag: deckFlag(p.level) } : {}),
             unlock,
             source: `scripts/goal_scripts.qb StartRunScript (CareerLevelIs ${l.levelNum})`,
         };
@@ -1274,11 +1317,6 @@ export const LEFT_OUT: readonly { what: string; reason: string; source: string }
         what: "the stat points' bob and the pros' named points (Possession / Demerit / Mullet... Points)",
         reason: "the pick-ups spin as THPS3's (Obj_RotX 90, Obj_RotZ 250) without the Obj_MoveToRelPos bob; the named points are the pros' and secret skaters' - the custom skater's are Stat Points",
         source: "scripts/goal_scripts.qb Goal_STAT_POINT, Got_STAT_POINT",
-    },
-    {
-        what: "deck icons (DECK_ICON1-3)",
-        reason: "a deck unlock (GOAL_DECK, the skate shop's new deck), not a goal, and THUG2 has no deck unlock of the kind",
-        source: "scripts/goal_scripts.qb CreateDeckIcon, Goal_Deck_Icon",
     },
     {
         what: "the pro skaters' own letter lines, trick spots and pick-up sets",

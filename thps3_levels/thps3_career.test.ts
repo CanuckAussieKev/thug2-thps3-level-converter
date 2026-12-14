@@ -248,11 +248,12 @@ test("THPS3's own career", { skip: !fs.existsSync(thps3) && "THPS3 not installed
     // (the custom skater's pick-ups: SetUpSkaterDefaults' is_custom sets SKATE_LINE3, CreateSkateLines2 creates
     // TRG_Goal_LetterC for it; CreateSecretTape creates TRG_Goal_Secret_Tape)
     // (and its stat points: is_custom sets STAT_SET_D, CreateTrickPoints2 creates TRG_Stat_Point_D0<n> for
-    // GOAL_STAT_POINT<n>)
+    // GOAL_STAT_POINT<n>; round CAREERUI: its deck, CreateDeckIcon's TRG_Goal_Deck_<n> for DECK_ICON<n> - DECK_ICON1)
     assert.deepEqual(career.readPickupRule(scriptNames("C:/Games/THPS3")), {
         letterPrefix: "TRG_Goal_LetterC",
         tape: "TRG_Goal_Secret_Tape",
         statPoints: STAT_POINTS,
+        deck: "TRG_Goal_Deck_1",
     });
     // (the custom skater's stats: THPS3's nine, all 5, no points to spend; the stats screen's rows in its order)
     const stats = career.readCareerStats(scriptNames("C:/Games/THPS3"));

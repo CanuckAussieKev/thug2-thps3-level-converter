@@ -146,9 +146,21 @@ export const MESSAGE_COMMANDS = ["LaunchPanelMessage", "LaunchLocalMessage"] as 
 // font's twelve button glyphs 0xA1-0xAC, ¬ the last), THUG2's text writes "\m0" (its own "Press \m0 to continue"),
 // the only one in THPS3's messages - and its line break: "|" ("Average Of Top 2 Runs Is | Your Final Score",
 // "Congratulations! | You Won The GOLD Medal!"), THUG2's "\n" (its texts' "...\nSony Computer Entertainment Inc.").
+// (round CAREERSKATER2) And its colour codes: "&c<digit>" (THPS3.exe 0x004C85D0, either case of c) draws what
+// follows in the message's colour of that index (its style's `colors`, the index taken modulo their count; 0 the
+// first - the message's own), THUG2's "\c<digit>" in its font's colour table's (0 the text's own): the table is the
+// style's colours (PortedStyle.table, given to LoadFont by PANEL_MESSAGE's script - colourCodes).
+export const colourCodes = (text: Buffer): boolean => /&c[0-9]/i.test(text.toString("latin1"));
 export function messageText(text: Buffer): Buffer {
-    if (!text.includes(0xac) && !text.includes(0x7c)) return text;
-    return Buffer.from(text.toString("latin1").replaceAll("\xac", "\\m0").replaceAll("|", "\\n"), "latin1");
+    if (!text.includes(0xac) && !text.includes(0x7c) && !colourCodes(text)) return text;
+    return Buffer.from(
+        text
+            .toString("latin1")
+            .replaceAll("\xac", "\\m0")
+            .replaceAll("|", "\\n")
+            .replace(/&c([0-9])/gi, "\\c$1"),
+        "latin1",
+    );
 }
 export const DEFAULT_STYLE = "message_prop_default";
 export const CREATE_PANEL_MESSAGE = "create_panel_message";
@@ -227,13 +239,19 @@ export function messageRewrite(styles: MessageStyles): (toks: scriptPort.Tok[]) 
             return new scriptPort.Tok(0x1f, b, i);
         };
         const named = (text: string): scriptPort.Tok => scriptPort.nameTok(styles.named(text), i);
-        const out = [named(PANEL_MESSAGE)];
+        const out = [named(styles.panelMessage)];
         out.push(scriptPort.nameTok(c("id"), i), eq(), scriptPort.nameTok(slot, i));
         out.push(scriptPort.nameTok(c("text"), i), eq(), ...textToks);
         out.push(named("font_face"), eq(), named(ported.font));
         out.push(named("font_file"), eq(), new scriptPort.Tok(0x1b, Buffer.from(`${ported.font}\0`, "latin1"), i));
         out.push(named("dims"), eq(), pair(ported.dims[0], ported.dims[1]));
         out.push(named("rgba"), eq(), tok(0x05), ...ported.rgba.map(int), tok(0x06));
+        // (round CAREERSKATER2: a text with THPS3's colour codes - its style's colours as the font's table, messageText)
+        if (text !== undefined && colourCodes(text.p)) {
+            out.push(named("color_tab"), eq(), tok(0x05));
+            for (const entry of ported.table) out.push(tok(0x05), ...entry.map(int), tok(0x06));
+            out.push(tok(0x06));
+        }
         out.push(scriptPort.nameTok(c("style"), i), eq(), named(ported.script));
         return out;
     };
@@ -254,6 +272,9 @@ export interface PortedStyle {
     font: string;
     rgba: readonly number[];
     dims: readonly [number, number];
+    // (round CAREERSKATER2) its colours as THUG2's font colour table (16 entries, r g b a): entry n THPS3's colour n
+    // modulo their count, as its colour codes pick them (messageText)
+    table: readonly (readonly number[])[];
 }
 // (round T3COMP) THPS3's fonts (Data\Fonts\<name>.fnt) as the messages' own: the pipeline converts every one into the
 // data overlay as fonts\thps3_font_<name>.fnt.xbx (ported_career_hud.ts writeGameFonts) and PANEL_MESSAGE's script
@@ -269,15 +290,23 @@ export class MessageStyles {
     private readonly used = new Map<number, { style: PortedStyle; lines: string[] }>();
     private readonly names: Map<number, string> | null;
     readonly fonts = new Set<string>(); // (the THPS3 fonts the styles used draw with - fontName)
+    // (round CAREERSKATER2) the scripts' names: PANEL_MESSAGE and thps3_style_<name> for a level's own text; the data
+    // overlay's skater layer (the pipeline's career_tricks.ts) names its own copies `<prefix>_panel_message` /
+    // `<prefix>_style_<name>` - a level's scripts of the overlay's names would take the overlay's away at its unload.
+    readonly panelMessage: string;
+    private readonly prefix: string;
     // (`names`: the career's name table - the names the rewritten messages add are put in it)
     constructor(
         globals: ReadonlyMap<number, qb.QbValue>,
         text: (n: number) => string,
         names: Map<number, string> | null = null,
+        prefix = "thps3",
     ) {
         this.globals = globals;
         this.text = text;
         this.names = names;
+        this.prefix = prefix;
+        this.panelMessage = prefix === "thps3" ? PANEL_MESSAGE : `${prefix}_panel_message`;
     }
 
     // The checksum of `text`, a name the rewritten messages write (put in the career's name table).
@@ -301,20 +330,25 @@ export class MessageStyles {
         const dims: [number, number] =
             dimsValue instanceof qb.Vector ? [dimsValue.values[0] ?? 0, dimsValue.values[1] ?? 0] : [320, 112];
         const colours = this.field(value, "colors");
-        const first = Array.isArray(colours) ? colours[0] : undefined;
-        let rgba = [128, 128, 128, 128];
-        if (first instanceof qb.Struct) {
-            const colour = first.entries.find(([k, v]) => k === null && v instanceof qb.Vector)?.[1] as
-                | qb.Vector
-                | undefined;
-            const alpha = numberOf(first.get("alpha"));
-            if (colour !== undefined) rgba = [...colour.values.slice(0, 3).map(Math.round), 128];
-            if (alpha !== null) rgba[3] = Math.round(alpha);
-        }
-        const script = `thps3_style_${this.text(name).toLowerCase()}`;
+        const rgbaOf = (entry: qb.QbValue | undefined): number[] => {
+            let rgba = [128, 128, 128, 128];
+            if (entry instanceof qb.Struct) {
+                const colour = entry.entries.find(([k, v]) => k === null && v instanceof qb.Vector)?.[1] as
+                    | qb.Vector
+                    | undefined;
+                const alpha = numberOf(entry.get("alpha"));
+                if (colour !== undefined) rgba = [...colour.values.slice(0, 3).map(Math.round), 128];
+                if (alpha !== null) rgba[3] = Math.round(alpha);
+            }
+            return rgba;
+        };
+        const list = Array.isArray(colours) && colours.length ? colours : [undefined];
+        const rgba = rgbaOf(list[0]);
+        const table = Array.from({ length: 16 }, (_, n) => rgbaOf(list[n % list.length]));
+        const script = `${this.prefix}_style_${this.text(name).toLowerCase()}`;
         const font = fontName(typeof fontFile === "string" ? fontFile : "small.fnt");
         this.fonts.add(font);
-        const style: PortedStyle = { script, font, rgba, dims };
+        const style: PortedStyle = { script, font, rgba, dims, table };
         const keys = this.field(value, "key_points");
         this.used.set(name, { style, lines: styleLines(script, Array.isArray(keys) ? keys : []) });
         return style;
@@ -340,7 +374,7 @@ export class MessageStyles {
         const lines = [...this.used.values()]
             .sort((a, b) => (a.style.script < b.style.script ? -1 : a.style.script > b.style.script ? 1 : 0))
             .flatMap((u) => u.lines);
-        return lines.length ? `${PANEL_MESSAGE_NS}${lines.join("\n")}\n` : "";
+        return lines.length ? `${panelMessageNs(this.panelMessage)}${lines.join("\n")}\n` : "";
     }
 }
 
@@ -350,8 +384,12 @@ export class MessageStyles {
 // "Congratulations! n You Won" of the competitions); the font is loaded first - LoadFont of a loaded font does nothing,
 // and the overlay has THPS3's fonts wherever THPS3's levels are (fontName). Its place, scale and alpha are the
 // style's script's (styleLines), run on it as create_panel_message runs a style. No shadow: THPS3's messages had none.
-export const PANEL_MESSAGE_NS = `script ${PANEL_MESSAGE} {
-    LoadFont <font_file>
+export const panelMessageNs = (script: string): string => `script ${script} {
+    if GotParam color_tab {
+        LoadFont <font_file> color_tab=<color_tab>
+    } else {
+        LoadFont <font_file>
+    }
     kill_panel_message_if_it_exists id=<id>
     create_panel_message_layer_if_needed
     SetScreenElementLock id=panel_message_layer off

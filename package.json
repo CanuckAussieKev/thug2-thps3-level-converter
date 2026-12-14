@@ -13,6 +13,10 @@
     "node": ">=24"
   },
   "exports": {
+    "./thps3_levels/thps3_career_scripts.ts": {
+      "types": "./thps3_levels/thps3_career_scripts.ts",
+      "default": "./thps3_levels/thps3_career_scripts.js"
+    },
     "./thps3_levels/thps3_skin.ts": {
       "types": "./thps3_levels/thps3_skin.ts",
       "default": "./thps3_levels/thps3_skin.js"

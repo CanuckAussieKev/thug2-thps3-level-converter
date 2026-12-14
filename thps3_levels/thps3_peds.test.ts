@@ -301,3 +301,29 @@ test("convertCasPart: a part without a dictionary of its own takes the skater's 
     assert.deepEqual(part.missing, []);
     assert.ok(part.tex.length > 16);
 });
+
+test("withinStripScratch: a strip whose breaks would overrun THUG2's scratch halved until each piece fits", () => {
+    const tris: number[][] = [];
+    for (let i = 0; i < 40; i++) tris.push([3 * i, 3 * i + 1, 3 * i + 2]);
+    const strip = peds.joinTriangles(tris);
+    const all = () => true;
+    assert.deepEqual(
+        peds.withinStripScratch(strip, () => false, 50),
+        [strip],
+    );
+    const pieces = peds.withinStripScratch(strip, all, 50);
+    assert.ok(pieces.length > 1);
+    for (const p of pieces) {
+        let breaks = 0;
+        for (let i = 0; i + 2 < p.length; i++) if (new Set(p.slice(i, i + 3)).size === 3) breaks++;
+        assert.ok(p.length + 2 * breaks <= 50, `${p.length} + 2 * ${breaks}`);
+    }
+    // (every triangle kept, once)
+    const drawn = pieces.flatMap((p) => {
+        const out: string[] = [];
+        for (let i = 0; i + 2 < p.length; i++)
+            if (new Set(p.slice(i, i + 3)).size === 3) out.push([...p.slice(i, i + 3)].sort((a, b) => a - b).join());
+        return out;
+    });
+    assert.equal(new Set(drawn).size, 40);
+});

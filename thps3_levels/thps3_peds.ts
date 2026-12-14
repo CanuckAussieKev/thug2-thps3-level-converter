@@ -516,15 +516,6 @@ function buildSkin(
                   m,
                   outwardStrip(levels.trisToStrip(tris), g.positions, g.normals),
               ]);
-        const strips: [number, number[]][] = oneSector
-            ? outward.map(([m, strip]) => {
-                  const once = withoutDuplicates(strip);
-                  duplicates += once.duplicates;
-                  return [m, once.strip];
-              })
-            : outward;
-        const meshes: thug2Scene.Mesh[] = oneSector ? oneMeshes : [];
-        const all: number[][] = oneSector ? oneAll : [];
         // (the removal masks by triangle - its vertices, either winding - and material)
         const removal = g.removal;
         // (a triangle can be there twice - both its sides, or a duplicate: one entry with both copies' masks, a break
@@ -539,6 +530,21 @@ function buildSkin(
                 maskOf.set(key, { mask: was === undefined ? mask : was.mask | mask, placed: false });
             });
         }
+        // (a triangle's mask: a break where it's drawn)
+        const masked3 = (m: number, t: readonly number[]): boolean =>
+            maskOf.has(`${m}:${[...t].sort((x, y) => x - y).join(",")}`);
+        const strips: [number, number[]][] = oneSector
+            ? outward.flatMap(([m, strip]) => {
+                  const once = withoutDuplicates(strip);
+                  duplicates += once.duplicates;
+                  return withinStripScratch(once.strip, (t) => masked3(m, t)).map((piece): [number, number[]] => [
+                      m,
+                      piece,
+                  ]);
+              })
+            : outward;
+        const meshes: thug2Scene.Mesh[] = oneSector ? oneMeshes : [];
+        const all: number[][] = oneSector ? oneAll : [];
         for (const [material, strip] of strips) {
             if (strip.length < 3) continue;
             const used = [...new Set(strip)].sort((a, b) => a - b);
@@ -666,6 +672,37 @@ function stripTriangles(strip: readonly number[]): [number, number, number][] {
         tris.push(i % 2 ? [a, c, b] : [a, b, c]);
     }
     return tris;
+}
+
+// THUG2's strip breaks rebuild a mesh's strip in a scratch of 3,072 indices, each break adding two (SceneRef::
+// break_strips, the reference build's 0x007CAA40 - 0x1800 bytes): a CAS part's mesh must fit with every break it
+// may get.
+export const STRIP_SCRATCH = 3072;
+
+// (round T3CAS2) A strip as pieces that each fit STRIP_SCRATCH with a break at every masked triangle (`masked`: the
+// triangle as drawn): halved by its triangles until they do; unchanged when it fits.
+export function withinStripScratch(
+    strip: readonly number[],
+    masked: (t: readonly number[]) => boolean,
+    limit = STRIP_SCRATCH,
+): number[][] {
+    // (a mesh no break reaches isn't rebuilt: any length)
+    const cost = (s: readonly number[]): number => {
+        let breaks = 0;
+        for (let i = 0; i + 2 < s.length; i++) {
+            const w = [s[i]!, s[i + 1]!, s[i + 2]!];
+            if (w[0] !== w[1] && w[1] !== w[2] && w[0] !== w[2] && masked(w)) breaks++;
+        }
+        return breaks ? s.length + 2 * breaks : 0;
+    };
+    if (cost(strip) <= limit) return [[...strip]];
+    const tris = stripTriangles(strip);
+    if (tris.length < 2) return [[...strip]];
+    const half = tris.length >> 1;
+    return [
+        ...withinStripScratch(joinTriangles(tris.slice(0, half)), masked, limit),
+        ...withinStripScratch(joinTriangles(tris.slice(half)), masked, limit),
+    ];
 }
 
 // (round T3CAS2) A strip with its exact duplicate triangles (the same three vertices wound the same way as drawn) left

@@ -24,13 +24,16 @@ test("the prefix= texts a script passes (prefix and any *_prefix key), other str
     assert.deepEqual([...passedPrefixes([body], names)].sort(), ["Quake_Check", "TRG_Foo"]);
 });
 
-test("THUG2's rule: the part before a '_' (not TRG) or before the closing digits; a text ending '_' without it", () => {
+test("THUG2's rule: the part before a '_' (not TRG) or before the closing digits; a text ending '_' as written", () => {
     assert.equal(thug2Finds("Quake_Checker", "Quake"), true);
     assert.equal(thug2Finds("Quake_Checker", "Quake_Check"), false); // (THPS3 finds it - the earthquake's checker)
     assert.equal(thug2Finds("TRG_Car_Traffic_01", "TRG"), false);
     assert.equal(thug2Finds("Car_Traffic_01", "Car_Traffic_"), true);
     assert.equal(thug2Finds("CarOverpass01", "CarOverpass"), true);
     assert.equal(thug2Finds("CarOverpass01b", "CarOverpass"), false);
+    // (round CASSETTE2: THPS3's front end hides its TV pictures by "ss_go_TV_" - THUG2 has "ss_go_TV", not it)
+    assert.equal(thug2Finds("ss_go_TV_can", "ss_go_TV_"), false);
+    assert.equal(thug2Finds("ss_go_TV_can", "ss_go_TV"), true);
 });
 
 test("the string prefixes: the texts THPS3 finds a node by and THUG2 doesn't, and the level's global of them", () => {

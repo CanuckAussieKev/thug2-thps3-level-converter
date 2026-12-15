@@ -938,7 +938,7 @@ export const PHYSICS_ENGINE: readonly string[] = [
     "break_vert_keeps_up_speed", // 0x0049D3F0: pushing off vert leaves the upward speed unscaled
     "vert_wall_no_lowering", // 0x004A25A0: a vert wall followed without the lower search, at the hit's height
     "vert_wall_any_normal", // 0x004A25A0: a vert wall followed onto any face found
-    "air_step_up_when_rising", // 0x004A0640 / 0x004A25A0: the air step-up only while rising, onto the hit point; never landed on after it
+    "air_step_up_when_rising", // 0x004A0640 / 0x004A25A0: the air step-up only while rising, onto the hit point; never landed on after it; its down feeler, when it hits while not rising, left as the landing feeler (0x004A076D skips the restore)
     "no_air_side_collision", // 0x004A25A0: no side feelers in the air (0x004A1520 only from the ground update)
     "ceiling_onto_hit", // 0x004A0F20: slid along a ceiling into something, onto the hit point itself
     "bonk_backs_off_wall", // 0x004A08A0: a bonk turns the facing along the wall and puts the skater back off it
@@ -972,6 +972,8 @@ export const PHYSICS_ENGINE: readonly string[] = [
     "cheat_frame_time", // 0x004A8A21-0x004A8AAE: the skater's frame times Matrix_speed in the air (CheatMatrix / CHEAT_MATRIX), times Sim_speed with CHEAT_SIM
     "script_after_tricks", // 0x004A8620: the skater's script (0x00427940) after the trick checks (0x0049B160 / 0x0049ACA0 / 0x0049AF40 / 0x0049B7E0), before the bash and the state's step
     "wait_since_start", // 0x00413830 (Wait): a timed wait (n frames as n x 16.666666 ms) is set against the clock (0x00428000) and ends once that much has passed (0x00427940 case 2)
+    "ground_step_runs_on", // 0x004A2130: no state test after the move loop - the turn 0x0049C130, along the facing 0x0049E5E0, the side collisions 0x004A1520, the lean 0x004A1160, the turn round 0x0049D740 and the jump 0x0049F330 run on the frame the ground ends too
+    "renderware_collision", // 0x0051D690: RenderWare's line-triangle test - a face met up to 1e-5 of its size past its edges (det x -1e-5 .. det x 1.00001, det > 1e-8) - and its normal (v1 - v0) x (v2 - v0) made unit by the table inverse square root 0x00558BB0 (the table 0x00558D00), unit only to about 6e-5; the skater's up taken from it as it is
 ];
 
 function statNames(g: Globals): CareerStats["names"] {

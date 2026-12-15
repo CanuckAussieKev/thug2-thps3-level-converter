@@ -27,6 +27,7 @@ import {
     legacyName,
     levelCollides,
     levelName,
+    netRailsScript,
     PAUSE_REWRITES,
     PED_WALK,
     planWaypointSpawns,
@@ -358,17 +359,60 @@ test("TP-18: added rails as our rail nodes, Links by name, a missing cluster lef
         cluster,
         links,
     });
-    const report = appendRails(converted, names, [rail("A", "Banner", ["B"]), rail("B", "Wire", [])]);
+    const netOnly: string[] = [];
+    const report = appendRails(converted, names, [rail("A", "Banner", ["B"]), rail("B", "Wire", [])], netOnly);
     assert.match(report, /2 rails THUGPRO added \(1 without their cluster/);
+    // (round PHYS6: THPS3 had none of them - network games only, made there by the setup script)
+    assert.deepEqual(netOnly, ["A", "B"]);
     const [a, b] = [converted[1]!, converted[2]!];
     assert.deepEqual(a.get("Links"), [2]);
     assert.deepEqual(a.get("Cluster"), n("Banner"));
     assert.ok(a.hasFlag("TrickObject"));
     assert.equal(b.get("Cluster"), undefined);
-    assert.ok(!b.hasFlag("TrickObject") && b.hasFlag("CreatedAtStart"));
+    assert.ok(!b.hasFlag("TrickObject") && !b.hasFlag("CreatedAtStart") && !a.hasFlag("CreatedAtStart"));
     assert.deepEqual(b.get("Pos"), vec(1, 2, 3));
     assert.throws(() => appendRails(converted, names, [rail("C", null, ["Nowhere"])]));
     assert.equal(appendRails(converted, names, []), "");
+});
+
+test("TP-18: a cluster THUGPRO added goes with its rails, THPS3's own stays (round PHYS7)", () => {
+    const names = new Map<number, string>();
+    const geometry = (name: string) =>
+        new Struct([
+            [n("Name"), n(name)],
+            [n("Class"), n("LevelGeometry")],
+            [null, n("CreatedAtStart")],
+        ]);
+    const converted = [geometry("Banner"), geometry("foun_wire")];
+    const rail = (name: string, cluster: string) => ({
+        name,
+        pos: [1, 2, 3],
+        angles: [0, 0, 0],
+        terrain: "TERRAIN_GRINDCABLE",
+        flags: ["CreatedAtStart", "TrickObject"],
+        cluster,
+        links: [],
+    });
+    const netOnly: string[] = [];
+    const added = new Set([qb.checksum("foun_wire")]);
+    const rails = [rail("W0", "foun_wire"), rail("W1", "foun_wire"), rail("B0", "Banner")];
+    const report = appendRails(converted, names, rails, netOnly, added);
+    assert.deepEqual(netOnly, ["W0", "W1", "B0", "foun_wire"]);
+    assert.ok(!converted[1]!.hasFlag("CreatedAtStart")); // (THUGPRO's mesh: network games only)
+    assert.equal(converted[1]!.get("Class")?.toString(), n("LevelGeometry").toString());
+    assert.ok(converted[0]!.hasFlag("CreatedAtStart")); // (THPS3's banner)
+    assert.match(report, /1 cluster THUGPRO added with them \(foun_wire\)/);
+});
+
+test("TP-18: the network-game rails made by the setup script (round PHYS6)", () => {
+    const [text, setup] = netRailsScript("foun", ["A", "B"], "script foun_setup {\n    SpawnScript X \n}\n");
+    assert.equal(
+        text,
+        "script foun_TP18_NetRails {\n    if InNetGame {\n        Create name=A \n        Create name=B \n    } \n}\n",
+    );
+    assert.equal(setup, "script foun_setup {\n    SpawnScript X \n    foun_TP18_NetRails \n}\n");
+    assert.deepEqual(netRailsScript("foun", ["A"], null)[1], "script foun_setup {\n    foun_TP18_NetRails \n}\n");
+    assert.deepEqual(netRailsScript("foun", [], null), ["", null]);
 });
 
 test("TP-19: collision edits - an object's collision dropped, faces taken out by their corners and turning", () => {

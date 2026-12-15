@@ -3344,7 +3344,21 @@ export function applyNodeEdits(
 // Class, TerrainType, flags, Cluster, Links). A Cluster naming no node of the level (Foundry's wires: THUGPRO's own
 // foun_wire mesh, not ours) is left out with the TrickObject flag (a trick object's cluster has to exist). Returns a
 // report line or "".
-export function appendRails(converted: Struct[], names: Names, rails: readonly CompatRail[]): string {
+// (round PHYS6) The rails are THUGPRO's network-game edit: THPS3 had none of them, so as per the original they are
+// there in network games only - not CreatedAtStart (a rail node without it isn't grindable: GrindRailHub's
+// append_vertex), made by the level's setup script in a network game (netRailsScript: Create name=<rail> - the rail
+// on). Their names are put in `netOnly` when given.
+// (round PHYS7) A rail's cluster THUGPRO added too (`added`: the nodes TPN-THPS3-2 appended - Foundry's foun_wire, the
+// wires' own mesh, TPN-THPS3-1) goes with its rails, as per the original - THPS3 had no such object: not CreatedAtStart
+// (an uncreated LevelGeometry node's sector is hidden and has no collision), made with them in a network game (its
+// name in `netOnly` too). A cluster that is THPS3's own (Rio's QSilverBanner_01) stays as it is.
+export function appendRails(
+    converted: Struct[],
+    names: Names,
+    rails: readonly CompatRail[],
+    netOnly: string[] = [],
+    added: ReadonlySet<number> = new Set(),
+): string {
     if (!rails.length) return "";
     const index = new Map<number, number>();
     const at = (node: Struct, i: number): void => {
@@ -3361,7 +3375,10 @@ export function appendRails(converted: Struct[], names: Names, rails: readonly C
         const cluster = r.cluster !== null ? compatName(r.cluster, names) : null;
         const keep = cluster !== null && index.has(cluster.value);
         if (cluster !== null && !keep) unclustered += 1;
-        const flags = r.flags.filter((f) => keep || cluster === null || f !== "TrickObject");
+        const flags = r.flags.filter(
+            (f) => (keep || cluster === null || f !== "TrickObject") && f !== "CreatedAtStart",
+        );
+        if (r.flags.includes("CreatedAtStart")) netOnly.push(r.name);
         const links = r.links.map((l) => {
             const i = index.get(compatName(l, names).value);
             if (i === undefined) throw new FormatError(`TP-18: rail ${r.name} links to ${l}, not in the level`);
@@ -3382,8 +3399,39 @@ export function appendRails(converted: Struct[], names: Names, rails: readonly C
             ]),
         );
     }
+    // (round PHYS7: the clusters THUGPRO added, in network games only with their rails)
+    const createdAtStart = compatName("CreatedAtStart", names).value;
+    const clusters: string[] = [];
+    for (const r of rails) {
+        if (r.cluster === null || !r.flags.includes("CreatedAtStart")) continue;
+        const c = compatName(r.cluster, names).value;
+        const i = index.get(c);
+        if (!added.has(c) || i === undefined || i >= start || clusters.includes(r.cluster)) continue;
+        const node = converted[i]!;
+        const kept = node.entries.filter(([k, v]) => !(k === null && v instanceof Name && v.value === createdAtStart));
+        if (kept.length === node.entries.length) continue; // (not made at the start: nothing to move)
+        converted[i] = new Struct(kept);
+        clusters.push(r.cluster);
+    }
+    netOnly.push(...clusters);
     const note = unclustered ? ` (${unclustered} without their cluster: not in the level)` : "";
-    return `TP-18: ${rails.length} rails THUGPRO added${note}`;
+    const meshes = clusters.length
+        ? `; ${clusters.length} cluster${clusters.length > 1 ? "s" : ""} THUGPRO added with them (${clusters.join(", ")})`
+        : "";
+    return `TP-18: ${rails.length} rails THUGPRO added${note}, in network games only (${netOnly.length} made there${meshes})`;
+}
+
+// (round PHYS6) TP-18's rails made in a network game: the script the level's setup script runs (`<level>_TP18_NetRails`)
+// and the setup script with its call added (one made when the level had none). [script text, setup text].
+export function netRailsScript(level: string, rails: readonly string[], setup: string | null): [string, string | null] {
+    if (!rails.length) return ["", setup];
+    const script = `${level}_TP18_NetRails`;
+    const body = rails.map((r) => `        Create name=${r} \n`).join("");
+    const text = `script ${script} {\n    if InNetGame {\n${body}    } \n}\n`;
+    const call = `    ${script} \n`;
+    if (setup === null) return [text, `script ${level}_setup {\n${call}}\n`];
+    const end = setup.lastIndexOf("}");
+    return [text, setup.slice(0, end) + call + setup.slice(end)];
 }
 
 const startsWithAny = (text: string | undefined, prefixes: readonly string[]): boolean => {
@@ -3799,7 +3847,14 @@ export function convertNodeArray(
     // TPN-THPS3: THUGPRO's new nodes appended (their Links by name) and its `set` fields written into ours - before the
     // scripts are brought along (their trigger scripts count) and before TP-18's rails (Foundry's wires find their
     // foun_wire cluster)
+    const beforeNew = converted.length;
     const newReport = tpNew.nodes.length || tpNew.sets.length ? thugproNew.applyNodes(converted, names, tpNew) : [];
+    // (round PHYS7: the nodes THUGPRO added, by name - TP-18's rails take a cluster among them with them)
+    const addedNodes = new Set<number>();
+    for (const node of converted.slice(beforeNew)) {
+        const nm = node.get("Name");
+        if (nm instanceof Name) addedNodes.add(nm.value);
+    }
     // TP-76: the kill zones as THUGPRO's (thug2-thugpro-compat/thugpro_kills.ts; its install set by cmdConvert)
     // (TP-12's spawns, added below, count as our restarts)
     const laterRestarts = Object.keys(ctfCompat.spawns?.changed ?? {}).map((s) =>
@@ -3909,7 +3964,10 @@ export function convertNodeArray(
             ? ctfNodes(array, names, teams, ctfCompat)
             : [[] as Struct[], "", "capture the flag: not made (PC-THPS3-8 off)"];
     converted.push(...ctf);
-    const railReport = appendRails(converted, names, ctfCompat.edits?.rails ?? []); // (TP-18)
+    const netRails: string[] = [];
+    const railReport = appendRails(converted, names, ctfCompat.edits?.rails ?? [], netRails, addedNodes); // (TP-18)
+    let netRailsText = "";
+    [netRailsText, setup] = netRailsScript(name, netRails, setup); // (TP-18: network games only - round PHYS6)
     const spawnReport = applySpawns(converted, names, ctfCompat.spawns); // (TP-12)
     const triggers = nodes.killTriggerNames(converted, kills);
     if (port !== null) {
@@ -3982,10 +4040,13 @@ export function convertNodeArray(
         text +=
             globalsText +
             (setup ?? "") +
+            netRailsText +
             PED_SCRIPTS +
             CREATE_ONCE_SCRIPT +
             ANIMAL_SCRIPTS +
             loadAnimsNs(made.animals, own);
+    } else if (setup !== null) {
+        text += setup + netRailsText; // (a static level: its setup only TP-18's network-game rails)
     }
     let report =
         `nodes: ${converted.length} of ${array.length} kept ${valueText(stats)}; ${triggers.size} kill zones, ` +

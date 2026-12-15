@@ -255,6 +255,11 @@ test("THPS3's own career", { skip: !fs.existsSync(thps3) && "THPS3 not installed
         statPoints: STAT_POINTS,
         deck: "TRG_Goal_Deck_1",
     });
+    // (round PHYS17: the skater's exception list in tricks.qb's order - Ollied before GroundGone, the order the exception
+    // step runs them in)
+    const order = career.readExceptionOrder(scriptNames("C:/Games/THPS3"));
+    assert.equal(order.length, 20);
+    assert.ok(order.indexOf("Ollied") < order.indexOf("GroundGone"));
     // (the custom skater's stats: THPS3's nine, all 5, no points to spend; the stats screen's rows in its order)
     const stats = career.readCareerStats(scriptNames("C:/Games/THPS3"));
     assert.deepEqual(stats.start, {

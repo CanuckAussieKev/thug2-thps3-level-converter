@@ -2322,6 +2322,9 @@ export function portScripts(
         {
             // (round CAREERGLOBALS: a global of THUG2's name is THPS3's own copy)
             scopeGlobals: "thps3",
+            // (round T4GOALS5: THPS3's exception commands are its objects' members, THPS3.exe 0x0048D9C0 - core
+            // OBJECT_EXCEPTION_RENAMES)
+            objectExceptions: true,
             provided,
             proximInside: true,
             undrawn,
@@ -2448,6 +2451,7 @@ export function portScripts(
                 names,
                 {
                     scopeGlobals: "thps3", // (round CAREERGLOBALS)
+                    objectExceptions: true, // (round T4GOALS5: core OBJECT_EXCEPTION_RENAMES)
                     // (round WATERKILL: not the kill zones' trigger scripts - THPS3's own in the career, killZoneRoots)
                     provided: [...provided]
                         .filter((s) => !killZoneSet.has(s))

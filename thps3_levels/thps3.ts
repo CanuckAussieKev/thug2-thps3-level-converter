@@ -104,7 +104,8 @@ export function cstring(raw: Buffer): string {
 //     u8 flags (MAT_*), u8 terrain type (the first pass only), 4 x RGBA (colour, then three unused), u32 blend (the
 //     PS2's alpha blend register: (A - B) * C + D, two bits each from the bottom: 0 source colour, 1 destination
 //     colour, 2 zero / fixed alpha), u32 fixed alpha (0x80 = 1), u8 has texture, u16 0, the texture chunk (as the
-//     material's), u8 uv flags (UV_*), 8f uv wibble (u / v velocity, frequency, amplitude, phase), 4f, then the
+//     material's), u8 uv flags (UV_*), 8f uv wibble (u / v velocity, amplitude, phase, frequency - THPS3.exe
+//     0x004FEC00; thps3_levels.ts thug2UvWibble), 4f, then the
 //     vertex colour wibble (u8, u8 has one, u32, u32 key count, keys {RGBA, u32 time}).
 //   Further passes have no flags / terrain and no texture in THPS3's files (23 two-pass materials): not used.
 

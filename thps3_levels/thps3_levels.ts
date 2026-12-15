@@ -318,6 +318,29 @@ export function address(mode: number): number {
     return mode === 3 || mode === 4 ? 1 : 0;
 }
 
+// (round T3LOOK) A THPS3 uv wibble in THUG2's terms. THPS3's eight floats (thps3.ts readNeversoftMaterial) are u / v
+// velocity, amplitude, phase, frequency - its wibble (THPS3.exe 0x004FEC00, the material's pass +0x30..+0x4C): an axis'
+// offset = velocity x t + amplitude x sin((phase + t) x 360 x frequency degrees), t in seconds (the game clock's
+// milliseconds x 0.001): a frequency in cycles a second, a phase in seconds. THUG2's (UvOscillator, surface_material.h:
+// velocity, frequency, amplitude, phase; render_pc wibble_offset) = velocity x t + amplitude x sin(frequency x t + phase)
+// in radians. Read as THUG2's, THPS3's amplitudes were taken as frequencies and its frequencies as phases: every
+// swaying wibble (Airport's palms, Los Angeles' water, the skate shop's TV interference...) stood still, its amplitude
+// read as 0.
+export function thug2UvWibble(w: readonly number[]): number[] {
+    const [uVel, vVel, uAmp, vAmp, uPhase, vPhase, uFreq, vFreq] = w as [
+        number,
+        number,
+        number,
+        number,
+        number,
+        number,
+        number,
+        number,
+    ];
+    const turn = 2 * Math.PI;
+    return [uVel, vVel, turn * uFreq, turn * vFreq, uAmp, vAmp, turn * uFreq * uPhase, turn * vFreq * vPhase];
+}
+
 const DEFAULT_NS: thps3.NsMaterial = {
     id: 0,
     passCount: 0,
@@ -379,11 +402,18 @@ export function toThug2Material(
     // shimmer. Not a wibble here (THUG2's renderer passes over the wibble of an env pass
     // anyway - 0x004D1F00 - unless env mapping is off).
     // (Python's any(): NaN is true, 0.0 and -0.0 false)
+    // (round T3LOOK) A uv wibble only on a world's material: THPS3 moves the uvs only when it instances a world sector -
+    // 0x00401090, for each mesh of each sector (0x004010F0), gives the sector pipeline's node
+    // nodeD3D8WorldSectorAllInOne.csl the instance callback 0x004011C0 when the mesh's material has a wibble (flags
+    // 0x20 / 0x40), and that callback alone runs the wibble (0x004FED60 -> 0x004FEC00); no atomic pipeline does (the
+    // skins, the levels' objects). The 28 Create-a-Skater part materials with the flag (skater_f's clothes and hair,
+    // skater_m's pant_cargoshorts - Tony Hawk's shorts) hold "1 1 1 1 25 0 1 1" (as 51 parts' materials without
+    // the flag do): drawn with them, the texture slid over the shorts all the time.
     if (ns.uvFlags & thps3.UV_ENVIRONMENT) {
         p.flags |= thug2Scene.PASS_ENVIRONMENT;
-    } else if (ns.uvFlags & thps3.UV_WIBBLE && ns.uvWibble?.some((x) => x !== 0)) {
+    } else if (!atomic && ns.uvFlags & thps3.UV_WIBBLE && ns.uvWibble?.some((x) => x !== 0)) {
         p.flags |= thug2Scene.PASS_UV_WIBBLE;
-        p.uvWibble = ns.uvWibble;
+        p.uvWibble = thug2UvWibble(ns.uvWibble!);
     }
     const transparent = mode !== 0 || (ns.flags & (thps3.MAT_TRANSPARENT | thps3.MAT_DECAL)) !== 0;
     return {

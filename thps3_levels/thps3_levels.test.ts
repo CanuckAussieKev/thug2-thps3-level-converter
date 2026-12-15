@@ -623,6 +623,22 @@ test("an environment-mapped pass (uv flag 0x80) as THUG2's env pass, not a uv sc
     assert.equal(scroll.flags & thug2Scene.PASS_ENVIRONMENT, 0);
     assert.equal(scroll.flags & thug2Scene.PASS_UV_WIBBLE, thug2Scene.PASS_UV_WIBBLE);
     assert.deepEqual(scroll.uvWibble, [0, -0.5, 0, 0, 0, 0, 0, 0]);
+    // (round T3LOOK) a sway: THPS3's (velocity, amplitude, phase, frequency) as THUG2's (velocity, frequency in radians a
+    // second, amplitude, phase in radians) - Airport's palm leaves, 0.03 / 0.01 of the texture at 0.1 cycles a second
+    const palm = toThug2Material(7, material(0x01, [0, 0, 0.03, 0.01, 0.5, 0, 0.1, 0.1]), textures).passes[0]!;
+    const w = palm.uvWibble!;
+    assert.deepEqual([w[0], w[1], w[4], w[5], w[7]], [0, 0, 0.03, 0.01, 0]);
+    assert.ok(Math.abs(w[2]! - 0.2 * Math.PI) < 1e-12 && Math.abs(w[3]! - 0.2 * Math.PI) < 1e-12);
+    assert.ok(Math.abs(w[6]! - 0.1 * Math.PI) < 1e-12);
+    // (and the same offsets as THPS3's formula over time)
+    for (const t of [0, 0.7, 3.25]) {
+        const thps3U = 0.03 * Math.sin(((0.5 + t) * 360 * 0.1 * Math.PI) / 180);
+        assert.ok(Math.abs(w[4]! * Math.sin(w[2]! * t + w[6]!) - thps3U) < 1e-12);
+    }
+    // (an atomic's material - a skin, a level's object: THPS3 never wibbles one - none)
+    const shorts = toThug2Material(8, material(0x01, [1, 1, 1, 1, 25, 0, 1, 1]), textures, true).passes[0]!;
+    assert.equal(shorts.flags & thug2Scene.PASS_UV_WIBBLE, 0);
+    assert.equal(shorts.uvWibble, undefined);
 });
 
 test("an atomic's material (a skin, a vehicle, a game object): MAT_TRANSPARENT / MAT_DECAL are the world sectors' - its blend alone", () => {

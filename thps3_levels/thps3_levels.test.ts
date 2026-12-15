@@ -986,3 +986,32 @@ test("round PHYS9: a sector's RenderWare collision tree read as THPS3 reads it, 
     assert.deepEqual([d.readUInt16LE(leaves + 8), d.readUInt16LE(leaves + 10)], [0, 1]);
     assert.equal(d.length, leaves + 12);
 });
+
+// (round T3CHEATS4) A level's lock in THPS3's level select: its master_level_list entry's unlock_flag - the career's
+// open flag for a career level (careerFlagRenames), its own name for a secret level -, special_flag and secret_level.
+test("sourceLock: the unlock flag, renamed for a career level, special flag and secret level kept", () => {
+    const names = new Map(
+        ["LEVEL_UNLOCKED_SHIP", "SPECIAL_HAS_SEEN_SHIP", "LEVEL_UNLOCKED_WAREHOUSE"].map((n) => [qb.checksum(n), n]),
+    );
+    const entry = (...entries: [string | null, QbValue][]): Struct =>
+        new Struct(entries.map(([k, v]) => [k === null ? null : new Name(qb.checksum(k)), v]));
+    const ship = entry(
+        ["unlock_flag", new Name(qb.checksum("LEVEL_UNLOCKED_SHIP"))],
+        ["special_flag", new Name(qb.checksum("SPECIAL_HAS_SEEN_SHIP"))],
+    );
+    assert.deepEqual(levels.sourceLock(ship, names, { LEVEL_UNLOCKED_SHIP: "ported_career_open_shp" }), {
+        career: "thps3",
+        flag: "ported_career_open_shp",
+        special_flag: "SPECIAL_HAS_SEEN_SHIP",
+    });
+    const ware = entry(
+        ["unlock_flag", new Name(qb.checksum("LEVEL_UNLOCKED_WAREHOUSE"))],
+        [null, new Name(qb.checksum("secret_level"))],
+    );
+    assert.deepEqual(levels.sourceLock(ware, names, {}), {
+        career: "thps3",
+        flag: "LEVEL_UNLOCKED_WAREHOUSE",
+        secret: true,
+    });
+    assert.equal(levels.sourceLock(entry(["level_name", "Foundry"]), names, {}), null);
+});

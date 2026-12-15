@@ -143,6 +143,40 @@ export function careerFlagRenames(
     return out;
 }
 
+// (round T3CHEATS4) A level's lock in THPS3's own level select, for the manifest's `source_lock` (the front end's level
+// select with respect_locks=1 - thug2-content-pipeline level_select.ts, the engine's new_frontend_data.cpp): THPS3's
+// levelmenu.qb add_level_menu_item outside a career lists a master_level_list entry with an unlock_flag open when its
+// flag is set for the current skater or any other (CheckForAnyPro_Unlock: GetGlobalFlag ... AnyPro); while it isn't, a
+// secret_level is not listed, a special_flag level is listed (locked) only once its special_flag is set, any other is
+// listed locked (static). The flag is the career's - THPS3's scripts set it in the career (UnlockNormalLvl,
+// UnlockSecretLvl, the cheats), so the lock is the ported career's flag of that name (`renames`: a career level's
+// unlock flag is its open flag there - careerFlagRenames). Null: no unlock_flag - always open.
+export interface SourceLock {
+    career: string;
+    flag: string;
+    special_flag?: string;
+    secret?: true;
+}
+export function sourceLock(
+    entry: Struct | null,
+    names: ReadonlyMap<number, string>,
+    renames: Readonly<Record<string, string>>,
+): SourceLock | null {
+    const flag = entry?.get("unlock_flag");
+    if (!(flag instanceof Name)) return null;
+    const flagName = names.get(flag.value);
+    if (flagName === undefined) exitWith(`levels.qb: master_level_list's unlock_flag #${flag.value} has no name`);
+    const lock: SourceLock = { career: "thps3", flag: renames[flagName] ?? flagName };
+    const special = entry?.get("special_flag");
+    if (special instanceof Name) {
+        const specialName = names.get(special.value);
+        if (specialName === undefined) exitWith(`levels.qb: a special_flag #${special.value} has no name`);
+        lock.special_flag = renames[specialName] ?? specialName;
+    }
+    if (entry?.hasFlag("secret_level")) lock.secret = true;
+    return lock;
+}
+
 export function legacyName(base: string): string {
     return `thps3_${base.toLowerCase()}`;
 }
@@ -4457,6 +4491,12 @@ export function cmdConvert(args: Args): void {
     const career = thps3Career.readCareer(globalQbs);
     const pickupRule = thps3Career.readPickupRule(globalQbs);
     const careerStats = thps3Career.readCareerStats(globalQbs);
+    // (the career's renames of THPS3's level unlock flags: its scripts' and the level select's locks - sourceLock)
+    const flagRenames = careerFlagRenames(career, (loadScript) => {
+        const row = table.get(loadScript.replace(/^load_/i, "").toLowerCase());
+        if (row === undefined) return null;
+        return levelName(row[0], master.get(qb.checksum(`Load_${row[0]}`)) ?? null, thug2Names, args.legacyNames);
+    });
     if (port !== null) {
         // (THPS3's own scripts, not TP-41's free-skate edits: those make THPS3's free skate THUGPRO's - goal-done
         // branches taken, e.g. Subway's ALF_SUB_Status `GetGoal Goal=GOAL_SCRIPTED1` decided true, which killed the
@@ -4475,11 +4515,7 @@ export function cmdConvert(args: Args): void {
                 ),
             ].map(([, data]) => data),
         );
-        port.careerRenames = careerFlagRenames(career, (loadScript) => {
-            const row = table.get(loadScript.replace(/^load_/i, "").toLowerCase());
-            if (row === undefined) return null;
-            return levelName(row[0], master.get(qb.checksum(`Load_${row[0]}`)) ?? null, thug2Names, args.legacyNames);
-        });
+        port.careerRenames = flagRenames;
         port.careerSecrets = career.secrets;
     }
     const careerLevels = new Map<string, thps3Career.PortedLevel>();
@@ -4888,6 +4924,8 @@ export function cmdConvert(args: Args): void {
         };
         if (hasSetup) entry.setup_script = `${name}_setup`;
         if (goals !== null) entry.goals_script = goals.goalsScript; // (TP-73)
+        const lock = sourceLock(entryStruct, levelsQ.names, flagRenames);
+        if (lock !== null) entry.source_lock = lock;
         manifest.levels.push(entry);
         // (levels.json has no `load` for these: the load script is Load_<level>, ported_levels.loadOf)
         if (careerLevel !== undefined) {

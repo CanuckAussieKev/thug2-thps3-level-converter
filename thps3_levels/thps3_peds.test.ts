@@ -327,3 +327,17 @@ test("withinStripScratch: a strip whose breaks would overrun THUG2's scratch hal
     });
     assert.equal(new Set(drawn).size, 40);
 });
+
+test("readAnimScripts: a set made of other sets loads theirs; a model's script running one set is of that set", {
+    skip: !fs.existsSync(model) && "THPS3 not installed",
+}, () => {
+    const a = peds.readAnimScripts(path.join(THPS3, "Data", "Scripts"));
+    // (animload_PedPro_Cab { animload_skater_m }, animload_Crowd_C { animload_Crowd_a })
+    assert.equal(a.calls.get("pedpro_cab"), "skater_m");
+    assert.equal(a.calls.get("crowd_c"), "crowd_a");
+    // (animload_skater_m runs skater_m_fliptricks ... skater_m_misc: their rows, in that order)
+    const rows = a.loads.get("skater_m")!.map(([desc]) => desc.toLowerCase());
+    for (const clip of ["standidle", "boardidle", "manual_range", "pushcycle"]) assert.ok(rows.includes(clip), clip);
+    assert.ok(rows.indexOf("boardidle") > rows.indexOf("manual_range"));
+    for (const set of Object.keys(peds.SETS)) assert.ok(a.loads.get(set)?.length, set);
+});

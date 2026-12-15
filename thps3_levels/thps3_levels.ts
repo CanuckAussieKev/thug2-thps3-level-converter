@@ -2089,7 +2089,8 @@ export class PortedNodes {
         // - as the career's goal peds since round T3PEDS). Before, every ped ran THUG2's ped AI (PED_WALK / PED_STAND)
         // in place of its own script: the skate shop's rasta stood still where THPS3's JKU_SkateShop_Ped01 walked him
         // round the shop. THUG2's stand-ins stay for the people THPS3 gave no script and those that aren't THPS3's own
-        // (the crowds; a model not found - they can't play THPS3's animations).
+        // (a model not found - they can't play THPS3's animations; the crowds and the pros are THPS3's own since round
+        // T3PEDS, D-95f).
         const trigger = node.get("TriggerScript");
         const name = node.get("Name");
         if (script === null && own !== null && trigger instanceof Name && name instanceof Name) {
@@ -2115,11 +2116,7 @@ export class PortedNodes {
             );
         }
         if (trigger instanceof Name)
-            this.count(
-                own === null
-                    ? "peds with a THPS3 script of their own run as THUG2's stand-ins (not THPS3's own people)"
-                    : "peds with a THPS3 script of their own run as THUG2's stand-ins (crowds)",
-            );
+            this.count("peds with a THPS3 script of their own run as THUG2's stand-ins (not THPS3's own people)");
         const entries: qb.Entry[] = [
             ...this.base(node, "Pedestrian"),
             [key(n, "Type"), key(n, rig.type)],
@@ -2184,13 +2181,20 @@ export class PortedNodes {
     }
 
     animating(node: Struct): Struct {
-        // THPS3's AnimatingObjects (skinned, animated by its own scripts): the crowds as THUG2's standing peds (a mix
-        // of men and women, watching), the resting birds as THUG2's pigeons / seagulls (flying off when the skater
+        // THPS3's AnimatingObjects (skinned, animated by its own scripts): the crowds as THPS3's own people (below), the
+        // resting birds as THUG2's pigeons / seagulls (flying off when the skater
         // comes near and back again: ANIMAL_SCRIPTS), the sharks as THUG2's swimming their waypoints. THPS3's flying
         // birds (made by the resting ones' scripts) are left out.
+        // (round T3PEDS, port decision D-95f) An AnimatingObject whose model is one of THPS3's people (its animload_
+        // script is a people's set - Thps3Peds.isPerson: the crowds' Crowd_A..D / Crowd_Judge_A / B, animload_crowd_a)
+        // is made as THPS3's own person: its own model on its set's skeleton, running its own TriggerScript
+        // (pedestrian()). Before, the crowds were THUG2's standing peds - a man or a woman by the name's checksum.
         const n = this.names;
         const kind = nodes.typeOf(node, n);
+        const own = node.get("model") ?? node.get("Model");
+        if (typeof own === "string" && this.port?.peds?.isPerson(own)) return this.pedestrian(node);
         if (kind.startsWith("crowd")) {
+            // (--thug2-peds: THPS3's own people not brought)
             const model =
                 !kind.startsWith("crowd_judge") && qb.checksum(n.get(nameOf(node)) ?? "") & 1 ? "pedfem" : "crowd";
             return this.pedestrian(node, model, PED_STAND, "crowds as standing peds");
@@ -2605,8 +2609,12 @@ export function portScripts(
         for (const n of array) {
             if (!(n instanceof Struct) || !(n.get("Name") instanceof Name) || !nodeNames.has(nameOf(n))) continue;
             const s = n.get("TriggerScript");
-            if (OBJECT_CLASSES.has(nodes.classOf(n, names)) && s instanceof Name) objectScripts.set(nameOf(n), s.value);
-            if (nodes.classOf(n, names) !== "pedestrian" || !(s instanceof Name)) continue;
+            // (round T3PEDS: THPS3's people - its Pedestrian / Pedestrian_Pro nodes and the AnimatingObjects made its own
+            // people, PortedNodes.animating: the crowds)
+            const cls = nodes.classOf(n, names);
+            const person = cls === "pedestrian" || cls === "pedestrian_pro" || made.ownScriptPeds.has(nameOf(n));
+            if ((person || OBJECT_CLASSES.has(cls)) && s instanceof Name) objectScripts.set(nameOf(n), s.value);
+            if (!person || !(s instanceof Name)) continue;
             pedScripts.set(nameOf(n), s.value);
             const model = n.get("model") ?? n.get("Model");
             const own = typeof model === "string" && port.peds ? port.peds.resolve(model) : null;

@@ -1686,51 +1686,6 @@ export const STAND_IN_SCRIPTS: readonly string[] = [PED_WALK, PED_STAND];
 // THPS3's goal models (career pickups): left out.
 export const GOAL_MODELS = ["letter_", "stat_point", "deck_icon", "secret_tape"];
 
-// THPS3's animated animals as THUG2's (Data\models\animals; THUG2's AU / SE2 place them the same way): type ->
-// [THUG2 skeleton, trigger script]. The scripts are THUG2 AU's pigeons' (AU_Pigeon: fly up when the skater comes
-// within 15 feet, down again once he's 20 away) and SE2's sharks' (SE2_Shark: swim the linked path), without their
-// sounds.
-export const ANIMAL_BIRD = "thps3_animal_bird";
-export const ANIMAL_SHARK = "thps3_animal_shark";
-export const ANIMALS: ReadonlyMap<string, [string, string]> = new Map([
-    ["bird_a_resting", ["Anl_Pigeon", ANIMAL_BIRD]],
-    ["bird_b_resting", ["Anl_Seagull", ANIMAL_BIRD]],
-    ["shark_a", ["Anl_Shark", ANIMAL_SHARK]],
-]);
-const BIRD = ANIMAL_BIRD;
-export const ANIMAL_SCRIPTS = `script ${BIRD} {
-    Obj_ShadowOff
-    Obj_ClearExceptions
-    Obj_SetException Ex=ObjectInRadius Scr=${BIRD}_fly
-    Obj_SetInnerRadius 15
-    Obj_CycleAnim Anim=Idle
-}
-script ${BIRD}_fly {
-    Obj_ClearExceptions
-    Obj_PlayAnim Anim=Fly Cycle
-    Obj_MoveToRelPos (0.0, 250.0, 0.0) Speed=12 Acceleration=2
-    Obj_WaitMove
-    Obj_SetOuterRadius 20
-    Obj_SetException Ex=ObjectOutOfRadius Scr=${BIRD}_return
-}
-script ${BIRD}_return {
-    Obj_ClearExceptions
-    Obj_PlayAnim Anim=Fly Cycle
-    Obj_MoveToRelPos (0.0, -250.0, 0.0) Speed=8 Acceleration=2
-    Obj_WaitMove
-    GoTo ${BIRD}
-}
-script ${ANIMAL_SHARK} {
-    Obj_ShadowOff
-    Obj_StickToGround Off
-    Obj_SetPathVelocity 6 mph
-    Obj_SetPathTurnDist 10
-    Obj_PathHeading On
-    Obj_FollowPathLinked Orient
-    Obj_PlayAnim Anim=Swim Cycle
-}
-`;
-
 // [node name, script, context] of a made node's trigger script.
 type Trigger = [number, number, scriptPort.Context];
 
@@ -1755,8 +1710,8 @@ export class PortedNodes {
     // (round T3LA) THPS3's vehicles made LevelObjects: solid - since round T3CARS only those kept LevelObjects
     // (levelObjectVehicles)
     readonly vehicles = new Set<number>();
-    readonly animals = new Set<string>(); // THUG2 animal skeletons used (their animations loaded: loadAnimsNs)
-    readonly ownSets = new Map<string, Set<string>>(); // THPS3's people: animation set -> its models the level has
+    // THPS3's own people and animals: animation set -> its models the level has
+    readonly ownSets = new Map<string, Set<string>>();
     readonly ownProfiles = new Set<number>();
     // (round CASSETTE3, port decision D-95e) THPS3's own people running their own THPS3 TriggerScript (pedestrian()):
     // node name -> [its script, its animation set]; and the animations those scripts play, per set (portScripts:
@@ -2181,50 +2136,28 @@ export class PortedNodes {
     }
 
     animating(node: Struct): Struct {
-        // THPS3's AnimatingObjects (skinned, animated by its own scripts): the crowds as THPS3's own people (below), the
-        // resting birds as THUG2's pigeons / seagulls (flying off when the skater
-        // comes near and back again: ANIMAL_SCRIPTS), the sharks as THUG2's swimming their waypoints. THPS3's flying
-        // birds (made by the resting ones' scripts) are left out.
-        // (round T3PEDS, port decision D-95f) An AnimatingObject whose model is one of THPS3's people (its animload_
-        // script is a people's set - Thps3Peds.isPerson: the crowds' Crowd_A..D / Crowd_Judge_A / B, animload_crowd_a)
-        // is made as THPS3's own person: its own model on its set's skeleton, running its own TriggerScript
-        // (pedestrian()). Before, the crowds were THUG2's standing peds - a man or a woman by the name's checksum.
+        // THPS3's AnimatingObjects (skinned, animated by its own scripts): its crowds and its animals, each made as THPS3's
+        // own (pedestrian()): its own model on its set's skeleton, running its own TriggerScript.
+        // (round T3PEDS, port decision D-95f) An AnimatingObject whose model is one of THPS3's own sets brought (its
+        // animload_ script is or runs one - Thps3Peds.isOwn: the crowds' Crowd_A..D / Crowd_Judge_A / B,
+        // animload_crowd_a) is made so. Before, the crowds were THUG2's standing peds - a man or a woman by the name's
+        // checksum.
+        // (round T3ANIMALS, port decision D-105) The animals likewise (animload_Bird_A: the resting birds, the flying
+        // birds the resting ones' scripts make, the geese, the parrot, the sharks). Before, the resting birds were THUG2's
+        // pigeons / seagulls and the sharks THUG2's sharks running scripts of THUG2's levels (AU_Pigeon, SE2_Shark), and
+        // the flying birds were left out.
         const n = this.names;
         const kind = nodes.typeOf(node, n);
         const own = node.get("model") ?? node.get("Model");
-        if (typeof own === "string" && this.port?.peds?.isPerson(own)) return this.pedestrian(node);
+        if (typeof own === "string" && this.port?.peds?.isOwn(own)) return this.pedestrian(node);
         if (kind.startsWith("crowd")) {
             // (--thug2-peds: THPS3's own people not brought)
             const model =
                 !kind.startsWith("crowd_judge") && qb.checksum(n.get(nameOf(node)) ?? "") & 1 ? "pedfem" : "crowd";
             return this.pedestrian(node, model, PED_STAND, "crowds as standing peds");
         }
-        const animal = ANIMALS.get(kind);
-        if (animal === undefined)
-            return this.leftOut(`animated objects left out (${kind.startsWith("bird") ? kind : "other"})`);
-        const [skeleton, script] = animal;
-        this.animals.add(skeleton);
-        const links = script === ANIMAL_SHARK ? this.linksToWaypoints(node) : null;
-        if (script === ANIMAL_SHARK && !links) return this.leftOut("animated objects left out (shark without a path)");
-        const entries: qb.Entry[] = [
-            ...this.base(node, "Pedestrian"),
-            [key(n, "Type"), key(n, skeleton)],
-            ...this.flags(node),
-            ...(script === ANIMAL_SHARK ? [[null, key(n, "NoPedLogic")] as qb.Entry] : []),
-            [key(n, "PedAI_Type"), key(n, "Stand")],
-            [key(n, "SkeletonName"), key(n, skeleton)],
-            [key(n, "AnimName"), key(n, `animload_${skeleton}`)],
-            [key(n, "model"), `animals\\${skeleton.toLowerCase()}\\${skeleton.toLowerCase()}.skin`],
-            [key(n, "SuspendDistance"), 0],
-            [key(n, "lod_dist1"), 400],
-            [key(n, "lod_dist2"), 401],
-            [key(n, "TriggerScript"), key(n, script)],
-            ...(links ? [[key(n, "Links"), links] as qb.Entry] : []),
-        ];
-        this.count(`animals (${skeleton})`);
-        const s = new Struct(entries);
-        this.ids.add(s);
-        return s;
+        // (--thug2-peds, or a model whose set isn't brought - thps3_peds failures)
+        return this.leftOut(`animated objects left out (THPS3's own models not brought: ${kind})`);
     }
 
     proxim(node: Struct): Struct {
@@ -2254,11 +2187,11 @@ export class PortedNodes {
     }
 }
 
-export function loadAnimsNs(animals: Iterable<string>, own: readonly [string, string][] = []): string {
+export function loadAnimsNs(own: readonly [string, string][] = []): string {
     // THUG2's load_level runs the level's load_level_anims (every THUG2 level has one): the peds' animations
-    // (THPS6_human, Ped_Female), the animals' and THPS3's own people's (own: [script name, its NeverScript] -
+    // (THPS6_human, Ped_Female) and THPS3's own people's and animals' (own: [script name, its NeverScript] -
     // thps3_peds.setScript: their skeletons and animations).
-    const all = ["THPS6_human", "ped_female", ...[...animals].sort(compareStr)].map((a) => `animload_${a}`);
+    const all = ["THPS6_human", "ped_female"].map((a) => `animload_${a}`);
     all.push(...own.map(([name]) => name));
     const scripts = own.map(([, text]) => text).join("");
     return `${scripts}script load_level_anims {\n${all.map((a) => `    ${a} \n`).join("")}}\n`;
@@ -2341,7 +2274,7 @@ export function portScripts(
     // (the kill scripts and LoadTerrain are the node array text's own - nodes.nodeArrayNs)
     const provided = new Set<number>([
         ...kills.keys(),
-        ...["LoadTerrain", PED_WALK, PED_STAND, ANIMAL_BIRD, ANIMAL_SHARK, CREATE_ONCE].map(qb.checksum),
+        ...["LoadTerrain", PED_WALK, PED_STAND, CREATE_ONCE].map(qb.checksum),
         ...extra.provided, // (TPN-THPS3: THUGPRO's new scripts, added to the file after)
         qb.checksum(careerScripts.PLAY_CAM), // (free skate's PlaySkaterCamAnim - careerScripts.playCamNs, in the level text)
         qb.checksum(careerScripts.PANEL_MESSAGE), // (round T3COMP: free skate's messages - with its styles, in the level text)
@@ -4298,14 +4231,7 @@ export function convertNodeArray(
             : [];
         // (round T3CARS: THPS3's vehicles' skeleton - thps3_vehicles.ts)
         if (made.madeVehicles) own.push(thps3Vehicles.skeletonScript());
-        text +=
-            globalsText +
-            (setup ?? "") +
-            netRailsText +
-            PED_SCRIPTS +
-            CREATE_ONCE_SCRIPT +
-            ANIMAL_SCRIPTS +
-            loadAnimsNs(made.animals, own);
+        text += globalsText + (setup ?? "") + netRailsText + PED_SCRIPTS + CREATE_ONCE_SCRIPT + loadAnimsNs(own);
     } else if (setup !== null) {
         text += setup + netRailsText; // (a static level: its setup only TP-18's network-game rails)
     }

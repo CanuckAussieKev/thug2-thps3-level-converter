@@ -335,6 +335,13 @@ test("readAnimScripts: a set made of other sets loads theirs; a model's script r
     // (animload_PedPro_Cab { animload_skater_m }, animload_Crowd_C { animload_Crowd_a })
     assert.equal(a.calls.get("pedpro_cab"), "skater_m");
     assert.equal(a.calls.get("crowd_c"), "crowd_a");
+    // (round T3ANIMALS: the animals' models run animload_Bird_A - the sharks too: Shark_swim is its clip)
+    for (const animal of ["bird_a_resting", "bird_b", "bird_b_resting", "shark_a"])
+        assert.equal(a.calls.get(animal), "bird_a", animal);
+    assert.deepEqual(
+        a.loads.get("bird_a")!.map(([desc]) => desc.toLowerCase()),
+        ["flap", "shark_swim"],
+    );
     // (animload_skater_m runs skater_m_fliptricks ... skater_m_misc: their rows, in that order)
     const rows = a.loads.get("skater_m")!.map(([desc]) => desc.toLowerCase());
     for (const clip of ["standidle", "boardidle", "manual_range", "pushcycle"]) assert.ok(rows.includes(clip), clip);

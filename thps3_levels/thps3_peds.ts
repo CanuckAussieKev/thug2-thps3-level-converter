@@ -29,7 +29,12 @@
 // - The crowds and the pros (round T3PEDS, port decision D-95f): sets of their own - the crowds' Crowd_A..D /
 //   Crowd_Judge_A / B on animload_crowd_a's 11 bones, the pros' PedPro_*.SKN on the skater's 29 (animload_skater_m:
 //   the skater's clips, its sets' rows gathered - readAnimScripts), each with its own skeleton as the men's and women's.
-//   Not yet: the animals (birds, sharks - THUG2's, thps3_levels.ts ANIMALS).
+// - The animals (round T3ANIMALS, port decision D-105): THPS3's birds and sharks are its own skinned models of one set,
+//   animload_Bird_A (Flap, Shark_swim; 3 bones) - Bird_A / Bird_A_Resting / Bird_B / Bird_B_Resting / Shark_A all run
+//   it -, brought as the people's sets are: their own models on the set's skeleton, running their own scripts
+//   (Canada's, Suburbia's and Skater Island's resting birds that fly off and back, its flying birds, geese and parrot,
+//   its sharks). Before, the resting birds and the sharks were THUG2's pigeons / seagulls / sharks running THUG2's
+//   scripts, and the 85 flying birds were left out.
 // - Positions (for tests): a ped stands at (x, y, -z) of its node's Position in the level's .qb (measured in Foundry,
 //   Rio, Suburbia and Airport) - the automation channel's teleport / camera near a ped take (x, y, -z).
 
@@ -75,6 +80,9 @@ export const SETS: Readonly<Record<string, SetInfo>> = {
     pedfem_a: { female: true, base: "Pedfem_a", idle: "Idle1" },
     crowd_a: { female: false, base: "Crowd_A", idle: "CrowdIdle" },
     skater_m: { female: false, base: "skater_m", idle: "StandIdle" },
+    // (round T3ANIMALS, D-105) the animals' set - animload_Bird_A, which Bird_A_Resting, Bird_B, Bird_B_Resting and
+    // Shark_A run too: its clips Flap and Shark_swim; its idle the first it loads (THPS3's birds' scripts play Flap)
+    bird_a: { female: false, base: "Bird_A", idle: "Flap" },
 };
 
 // An animation THUG2's ped AI may play: THPS3's of the same role - [pattern, the man's, the woman's]; the first that
@@ -987,9 +995,10 @@ export class Thps3Peds {
         };
     }
 
-    // (round T3PEDS) Whether a model is one of THPS3's people: its animload_ script is (or runs) one of the people's
-    // sets brought (SETS) - the crowds' Crowd_C runs animload_crowd_a; a bird's runs its own animload_bird_a.
-    isPerson(model: string): boolean {
+    // (round T3PEDS) Whether a model is one of THPS3's own skinned characters brought: its animload_ script is (or runs)
+    // one of the sets brought (SETS) - the crowds' Crowd_C runs animload_crowd_a; (round T3ANIMALS) a shark's
+    // animload_Shark_A runs animload_Bird_A.
+    isOwn(model: string): boolean {
         const key = model.toLowerCase();
         return SETS[this.anims.calls.get(key) ?? key] !== undefined;
     }

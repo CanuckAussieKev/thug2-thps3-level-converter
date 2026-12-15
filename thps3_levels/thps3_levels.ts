@@ -3683,6 +3683,30 @@ export function careerStartNodes(
     return out;
 }
 
+// (round CAREERFE) The names a game's script files give by text (a string) or by name (their checksum tables), by checksum.
+export function scriptTextNames(files: readonly Buffer[]): Map<number, string> {
+    const out = new Map<number, string>();
+    for (const data of files)
+        for (const [, t, p] of qb.tokens(data)) {
+            const text =
+                t === 0x2b
+                    ? p.subarray(4, p.length - 1).toString("latin1")
+                    : t === 0x1b || t === 0x1c
+                      ? qb.rstripNul(p).toString("latin1")
+                      : undefined;
+            // (a name is plain ASCII - a text's other characters are words on screen)
+            if (text === undefined || !/^[\x21-\x7e]+$/.test(text)) continue;
+            if (!out.has(qb.checksum(text))) out.set(qb.checksum(text), text);
+        }
+    return out;
+}
+// (round CAREERFE) The level's cameras (its .bsp's) its game's scripts name, by those names.
+export function scriptCameraNames(bsp: Buffer, bspFile: string, named: ReadonlyMap<number, string>): string[] {
+    return thps3Cameras
+        .readCameras(bsp, bspFile)
+        .flatMap((cam) => (cam.frames.length && named.has(cam.checksum) ? [named.get(cam.checksum)!] : []));
+}
+
 // The cameras of `names` the level's .bsp has (as the career's: its length in 60ths of a second), by name.
 function levelCameraFiles(
     names: Iterable<string>,
@@ -4454,6 +4478,9 @@ export function cmdConvert(args: Args): void {
     const scriptEdits = freeSkateEdits(profile);
     const edit = (data: Buffer): Buffer => editScripts(data, scriptEdits);
     const globalQbs = scriptNames(args.thps3, edit);
+    // (round CAREERFE) the names the game's scripts give anything by text or by name - a level's cameras among them are
+    // ported (scriptCameraNames)
+    const namedInScripts = scriptTextNames(sortedGlobQb(scriptsDir).map(read));
     let port: Port | null = null;
     if (!args.noScripts) {
         // (round NODROP: every script THPS3 defines, in any of its files - a script it defines nowhere is no drop)
@@ -4683,8 +4710,14 @@ export function cmdConvert(args: Args): void {
         if (port !== null) text += `\n${careerScripts.playCamNs()}\n`;
         // (round LEFTOUT34B: the cameras free skate's scripts play - written beside the level, loaded by the level's
         // LoadCameras; the career's LoadCameras, which replaces it, loads them too)
-        const levelCameras = port?.levelCameras.size
-            ? levelCameraFiles(port.levelCameras, read(files.get("bsp")!), files.get("bsp")!)
+        // (round CAREERFE: and every camera of the level's .bsp the game's scripts name - THPS3's front end played its skate
+        // shop's (mainmenu.qb's Cam_MainMenu01..., frontendcamanims.qb's Cam_CASHead01_Anim...) from its global scripts,
+        // which no level script reaches)
+        const scriptCameras =
+            port === null ? [] : scriptCameraNames(read(files.get("bsp")!), files.get("bsp")!, namedInScripts);
+        const cameraNames = new Set([...(port?.levelCameras ?? []), ...scriptCameras]);
+        const levelCameras = cameraNames.size
+            ? levelCameraFiles(cameraNames, read(files.get("bsp")!), files.get("bsp")!)
             : [];
         for (const cam of levelCameras)
             fs.writeFileSync(

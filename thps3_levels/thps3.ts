@@ -36,6 +36,7 @@ export const TEXTURE_DICTIONARY = 0x16;
 export const GEOMETRY_LIST = 0x1a;
 export const BINMESH = 0x50e;
 export const NEVERSOFT = 0x0294af01; // material, texture, sector, atomic, clump data
+export const COLLISION_PLUGIN = 0x11d; // RenderWare's collision tree of a sector (round PHYS9)
 export const NEVERSOFT_GEOMETRY = 0x0294af02;
 export const NEVERSOFT_WORLD = 0x0294af04;
 
@@ -247,6 +248,56 @@ export interface Sector {
     binmesh: BinMesh | null;
     faceFlags?: number[];
     nsFlags?: number;
+    collTree?: CollTree;
+}
+
+// (round PHYS9) RenderWare's collision tree of a world sector - its collision plugin's data (0x11D in the sector's
+// extension), as THPS3.exe's stream reader 0x0051CF80 reads it: u32 the leaves, u32 the triangles, the tree
+// (0x0051EC00: leaves - 1 branch nodes of u32 axis << 16 | left kind << 8 | right kind, u32 left << 16 | right, f the
+// left child's highest value on the axis, f the right child's lowest; then a u32 count << 16 | start per leaf), and a
+// u32 per triangle: the sector's triangle at that place of the leaves' list. A kind is 1 for a leaf, 2 for a node; the
+// axis a byte offset (0 x, 4 y, 8 z). THPS3's line tests walk it (0x0051ED40) to find the triangles they try.
+export interface CollTreeNode {
+    axis: number;
+    leftKind: number;
+    rightKind: number;
+    left: number;
+    right: number;
+    leftValue: number;
+    rightValue: number;
+}
+export interface CollTree {
+    nodes: CollTreeNode[];
+    leaves: { start: number; count: number }[];
+    triangles: number[];
+}
+
+export function readCollTree(data: Buffer, offset: number, size: number, name: string): CollTree {
+    const r = new Reader(data.subarray(offset, offset + size), 0, name);
+    const [leafCount, triangleCount] = r.read("2I") as [number, number];
+    const nodes: CollTreeNode[] = [];
+    for (let i = 0; i + 1 < leafCount; i++) {
+        const [kinds, children] = r.read("2I") as [number, number];
+        const [leftValue, rightValue] = r.read("2f") as [number, number];
+        nodes.push({
+            axis: kinds >>> 16,
+            leftKind: (kinds >>> 8) & 0xff,
+            rightKind: kinds & 0xff,
+            left: children >>> 16,
+            right: children & 0xffff,
+            leftValue,
+            rightValue,
+        });
+    }
+    const leaves: { start: number; count: number }[] = [];
+    for (let i = 0; i < leafCount; i++) {
+        const w = r.u32();
+        leaves.push({ start: w & 0xffff, count: w >>> 16 });
+    }
+    const triangles: number[] = [];
+    for (let i = 0; i < triangleCount; i++) triangles.push(r.u32() & 0xffff);
+    r.expectEnd();
+    return { nodes, leaves, triangles };
 }
 
 export interface World {
@@ -335,6 +386,8 @@ export function readSector(data: Buffer, offset: number, size: number, flags: nu
         for (const [kind2, o2, n2] of children(data, o, o + n, name)) {
             if (kind2 === BINMESH) {
                 sec.binmesh = readBinmesh(data, o2, n2, name);
+            } else if (kind2 === COLLISION_PLUGIN) {
+                sec.collTree = readCollTree(data, o2, n2, name);
             } else if (kind2 === NEVERSOFT) {
                 const e = new Reader(data.subarray(o2, o2 + n2), 0, name);
                 if (e.u32() !== 6) throw new FormatError(`${name}: sector extension not version 6`);

@@ -964,6 +964,82 @@ export function collisionObjects(
     return { objects: out };
 }
 
+// (round PHYS9) The collision trees of THPS3's world sectors (thps3.ts CollTree) for the engine's THPS3 career
+// physics, beside the level's collision: <level>.rwtree.xbx. THPS3's line tests didn't try every triangle of a sector
+// the line's box meets: they walked its tree (THPS3.exe 0x0051ED40) and tried the triangles of the leaves the line
+// reaches, in that order - a line lying exactly on a split value goes one side only, and the faces of the other are
+// never tried. The file: u32 version (1), u32 objects; per object u32 its checksum, u32 its faces in the collision (the
+// tree is the object's only while that holds), u32 nodes, u32 leaves, u32 faces in the leaves; the nodes (u16 axis
+// offset, u8 left kind, u8 right kind, u16 left, u16 right, f left value, f right value - thps3.ts), the leaves (u16
+// start, u16 count), the faces (u16: the collision object's face at that place). A triangle is the object's face with
+// the same three vertex indices (the converted collision keeps the sector's vertices and their order; an edit that
+// took a face out takes it out of its leaf).
+export const COLLISION_TREES_SUFFIX = ".rwtree.xbx";
+
+export function collisionTrees(
+    sectors: readonly thps3.Sector[],
+    col: thug2Col.ColFile,
+): { data: Buffer; objects: number; unmatched: number } {
+    const byChecksum = new Map(col.objects.map((o) => [o.checksum, o]));
+    const parts: Buffer[] = [];
+    let objects = 0;
+    let unmatched = 0;
+    for (const sec of sectors) {
+        const tree = sec.collTree;
+        const object = byChecksum.get(sec.checksum);
+        if (tree === undefined || object === undefined || !object.faces.length) continue;
+        // (a face by its corners; several alike: the first not yet taken)
+        const faceAt = new Map<string, number[]>();
+        object.faces.forEach(([, , a, b, c], i) => {
+            const key = `${a},${b},${c}`;
+            faceAt.set(key, [...(faceAt.get(key) ?? []), i]);
+        });
+        const faces: number[] = [];
+        const leaves: { start: number; count: number }[] = [];
+        for (const leaf of tree.leaves) {
+            const start = faces.length;
+            for (let k = 0; k < leaf.count; k++) {
+                const triangle = sec.triangles[tree.triangles[leaf.start + k]!];
+                const list =
+                    triangle === undefined ? undefined : faceAt.get(`${triangle[1]},${triangle[2]},${triangle[3]}`);
+                const face = list?.shift();
+                if (face === undefined) unmatched += 1;
+                else faces.push(face);
+            }
+            leaves.push({ start, count: faces.length - start });
+        }
+        const head = Buffer.alloc(20);
+        head.writeUInt32LE(sec.checksum >>> 0, 0);
+        head.writeUInt32LE(object.faces.length, 4);
+        head.writeUInt32LE(tree.nodes.length, 8);
+        head.writeUInt32LE(leaves.length, 12);
+        head.writeUInt32LE(faces.length, 16);
+        const nodes = Buffer.alloc(16 * tree.nodes.length);
+        tree.nodes.forEach((n, i) => {
+            nodes.writeUInt16LE(n.axis, 16 * i);
+            nodes.writeUInt8(n.leftKind, 16 * i + 2);
+            nodes.writeUInt8(n.rightKind, 16 * i + 3);
+            nodes.writeUInt16LE(n.left, 16 * i + 4);
+            nodes.writeUInt16LE(n.right, 16 * i + 6);
+            nodes.writeFloatLE(n.leftValue, 16 * i + 8);
+            nodes.writeFloatLE(n.rightValue, 16 * i + 12);
+        });
+        const leafData = Buffer.alloc(4 * leaves.length);
+        leaves.forEach((l, i) => {
+            leafData.writeUInt16LE(l.start, 4 * i);
+            leafData.writeUInt16LE(l.count, 4 * i + 2);
+        });
+        const faceData = Buffer.alloc(2 * faces.length);
+        for (const [i, f] of faces.entries()) faceData.writeUInt16LE(f, 2 * i);
+        parts.push(head, nodes, leafData, faceData);
+        objects += 1;
+    }
+    const top = Buffer.alloc(8);
+    top.writeUInt32LE(1, 0);
+    top.writeUInt32LE(objects, 4);
+    return { data: Buffer.concat([top, ...parts]), objects, unmatched };
+}
+
 export interface ConvertWorldOptions {
     withCol?: boolean;
     keepTriggers?: (checksum: number) => boolean;
@@ -1066,6 +1142,15 @@ export function convertWorld(
     const biased = overlayBias.biasOverlays(scene);
     if (biased) report.push(`  ${biased} layer materials given a z bias over the surfaces under them`);
     common.writeLevel(outDir, name, scene, textures, col);
+    if (col !== null) {
+        // (round PHYS9) THPS3's own collision trees beside the collision: what its line tests walk (collisionTrees)
+        const trees = collisionTrees(world.sectors, col);
+        if (trees.objects) {
+            fs.writeFileSync(path.join(outDir, `${name}${COLLISION_TREES_SUFFIX}`), trees.data);
+            const lost = trees.unmatched ? `, ${trees.unmatched} of their triangles not in the collision` : "";
+            report.push(`  RenderWare's collision trees: ${trees.objects} objects${lost}`);
+        }
+    }
     common.reportLevel(report, name, scene, textures, col, [...new Set(warnings)].sort(compareStr));
     if (newLine !== null) report.push(newLine);
     if (options.colEdits?.size) {

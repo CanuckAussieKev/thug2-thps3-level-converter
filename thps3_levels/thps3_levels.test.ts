@@ -10,7 +10,7 @@ import * as thug2Scene from "thug2-level-converter-core/level_port/thug2_scene.t
 import { zfightGates } from "thug2-level-converter-core/level_port/zfight_gate.ts";
 import { pack } from "thug2-level-converter-core/lib/struct.ts";
 import { renameScene } from "./migrate_layouts.ts";
-import type * as thps3 from "./thps3.ts";
+import * as thps3 from "./thps3.ts";
 import * as levels from "./thps3_levels.ts";
 import {
     appendRails,
@@ -924,4 +924,65 @@ test("a skin's texture is keyed as THUG2 finds a skin's texture by name (round T
     const m = { texture: { name: "CS_NH_shirt.png" } } as unknown as thps3.RwMaterial;
     const out = levels.toThug2Material(1, m, known, true, levels.skinTextureChecksum);
     assert.equal(out.passes[0]!.texture, key);
+});
+
+test("round PHYS9: a sector's RenderWare collision tree read as THPS3 reads it, and written with the collision's faces", () => {
+    // two leaves split on x at 1 / 0.5: leaf 0 the triangle 1, leaf 1 the triangle 0 and 2 (2 not in the collision)
+    const plugin = Buffer.alloc(8 + 16 + 8 + 12);
+    plugin.writeUInt32LE(2, 0);
+    plugin.writeUInt32LE(3, 4);
+    plugin.writeUInt32LE((0 << 16) | (1 << 8) | 1, 8);
+    plugin.writeUInt32LE((0 << 16) | 1, 12);
+    plugin.writeFloatLE(1, 16);
+    plugin.writeFloatLE(0.5, 20);
+    plugin.writeUInt32LE((1 << 16) | 0, 24);
+    plugin.writeUInt32LE((2 << 16) | 1, 28);
+    for (const [i, t] of [1, 0, 2].entries()) plugin.writeUInt32LE(t, 32 + 4 * i);
+    const tree = thps3.readCollTree(plugin, 0, plugin.length, "test");
+    assert.deepEqual(tree.nodes, [
+        { axis: 0, leftKind: 1, rightKind: 1, left: 0, right: 1, leftValue: 1, rightValue: 0.5 },
+    ]);
+    assert.deepEqual(tree.leaves, [
+        { start: 0, count: 1 },
+        { start: 1, count: 2 },
+    ]);
+    assert.deepEqual(tree.triangles, [1, 0, 2]);
+    const sector = {
+        checksum: 0x1234,
+        triangles: [
+            [0, 0, 1, 2],
+            [0, 1, 2, 3],
+            [0, 2, 3, 4],
+        ],
+        collTree: tree,
+    } as unknown as thps3.Sector;
+    // (the collision's faces in another order, the third left out)
+    const col = {
+        objects: [
+            {
+                checksum: 0x1234,
+                faces: [
+                    [0, 0, 1, 2, 3],
+                    [0, 0, 0, 1, 2],
+                ],
+            },
+        ],
+        pad: 0,
+    } as unknown as Parameters<typeof levels.collisionTrees>[1];
+    const out = levels.collisionTrees([sector], col);
+    assert.equal(out.objects, 1);
+    assert.equal(out.unmatched, 1);
+    const d = out.data;
+    assert.deepEqual([d.readUInt32LE(0), d.readUInt32LE(4)], [1, 1]);
+    assert.deepEqual(
+        [0, 1, 2, 3, 4].map((k) => d.readUInt32LE(8 + 4 * k)),
+        [0x1234, 2, 1, 2, 2],
+    );
+    const leaves = 28 + 16;
+    assert.deepEqual(
+        [0, 1, 2, 3].map((k) => d.readUInt16LE(leaves + 2 * k)),
+        [0, 1, 1, 1],
+    );
+    assert.deepEqual([d.readUInt16LE(leaves + 8), d.readUInt16LE(leaves + 10)], [0, 1]);
+    assert.equal(d.length, leaves + 12);
 });

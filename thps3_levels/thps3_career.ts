@@ -978,6 +978,7 @@ export const PHYSICS_ENGINE: readonly string[] = [
     "uber_frig_straight_back", // 0x004A7120 (0x004A76CF-0x004A76EE): no ground under the skater at the frame's end - back at the frame's start exactly, the velocity negated (0x004A7750), no offset per try, no nudge; never on a rail outside the park editor (0x004A76BB)
     "ground_backwards_undoes_turn", // 0x0049E5E0 (0x0049E6A8-0x0049E70F), from the ground step 0x004A2130: rolling backwards (the unit velocity against the facing) after the turn 0x0049C130, both matrices back to the display matrix the update began with (saved at 0x004A8816) - the frame's turn undone - then the velocity along that facing
     "wait_anim_after_advance", // 0x004A8894-0x004A891F: the skater's WaitAnim checked in its update right after the script (0x00427940), against the animation's time already moved (0x00482050 vs the wait at +0x62C) - the script goes on the frame after it is reached
+    "turn_angle_acos_unclamped", // 0x0040FFB0 (_CIacos at 0x004100F9 unclamped): the turn about an axis NaN when its unit vectors' dot product came out past 1 by rounding - the side collisions' turn along a wall (0x004A1A00 at 0x004A1DEC), the turn down a slope (0x0049DA80 at 0x0049DB4D) and the turn to face along a vert ramp (0x0049C4C0 at 0x0049C895) then take their whole rate for the frame, the way positive
 ];
 
 function statNames(g: Globals): CareerStats["names"] {

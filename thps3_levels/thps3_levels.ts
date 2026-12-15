@@ -61,6 +61,7 @@ import * as compat from "thug2-thugpro-compat/profile.ts";
 import * as thugproGoals from "thug2-thugpro-compat/thugpro_goals.ts";
 import * as thugproKills from "thug2-thugpro-compat/thugpro_kills.ts";
 import * as collfix from "./collfix.ts";
+import { installPath } from "./install_path.ts";
 import { rewriteSources } from "./source_rewrites.ts";
 import * as thps3 from "./thps3.ts";
 import { rewriteBouncyGo } from "./thps3_bouncy.ts";
@@ -148,7 +149,7 @@ export function legacyName(base: string): string {
 // The checksums of THUG2's own level scripts and structures (its Levels.qb's scripts and globals: Load_AP,
 // Level_AP...), from the THUG2 install's Data\pre\qb_scripts.prx.
 export function thug2LevelNames(thug2: string): Set<number> {
-    const archive = path.join(thug2, "Data", "pre", "qb_scripts.prx");
+    const archive = installPath(thug2, "Data", "pre", "qb_scripts.prx");
     const data = fs.existsSync(archive) ? prx.find(archive, "scripts\\game\\levels.qb") : null;
     if (data === null) exitWith(`${archive}: no scripts\\game\\levels.qb (THUG2's own level names are needed)`);
     const q = new qb.QbFile(data, "Levels.qb", true);
@@ -179,7 +180,7 @@ export function levelName(base: string, entry: Struct | null, thug2Names: Readon
 // Every LEVELS row's name ({folder in lower case: name}), from THPS3's levels.qb and THUG2's Levels.qb.
 export function levelNames(thps3Dir: string, thug2: string, legacy = false): Map<string, string> {
     const levelsQ = new qb.QbFile(
-        read(path.join(resolveInstall(thps3Dir, "thps3"), "Data", "Scripts", "levels.qb")),
+        read(installPath(resolveInstall(thps3Dir, "thps3"), "Data", "Scripts", "levels.qb")),
         "levels.qb",
     );
     const master = masterLevels(levelsQ);
@@ -1094,7 +1095,7 @@ export function scriptNames(thps3Dir: string, edit: (data: Buffer) => Buffer = (
     // The game's global scripts (Data\Scripts\*.qb): the level scripts that kill the skater are among them. `edit`:
     // TP-41's editScripts.
     const out: QbFile[] = [];
-    for (const file of sortedGlobQb(path.join(resolveInstall(thps3Dir, "thps3"), "Data", "Scripts"))) {
+    for (const file of sortedGlobQb(installPath(resolveInstall(thps3Dir, "thps3"), "Data", "Scripts"))) {
         try {
             out.push(new qb.QbFile(edit(read(file)), file));
         } catch (e) {
@@ -1390,7 +1391,7 @@ export class Port {
         this.thug2 = thug2;
         this.sources = sources;
         this.levelsQ = levelsQ;
-        this.modelsDir = path.join(resolveInstall(thps3Dir, "thps3"), "Data", "Models");
+        this.modelsDir = installPath(resolveInstall(thps3Dir, "thps3"), "Data", "Models");
         this.assets = new pedsCars.Thug2Assets(thug2.root);
         this.peds = ownPeds
             ? new Thps3Peds(resolveInstall(thps3Dir, "thps3"), { thug2: thug2.root, thug2Anims: thug2.anims })
@@ -4289,12 +4290,12 @@ function title(text: string): string {
 }
 
 export function cmdConvert(args: Args): void {
-    const levelsDir = path.join(resolveInstall(args.thps3, "thps3"), "Data", "Levels");
+    const levelsDir = installPath(resolveInstall(args.thps3, "thps3"), "Data", "Levels");
     const out = args.out || path.join(args.thug2, STAGING);
     args.ns = requireNs(args.ns); // (--ns, NEVERSCRIPT, ... or `npx thug2-neverscript fetch` - lib/neverscript.ts)
     const table = new Map(LEVELS.map((row) => [row[0].toLowerCase(), row]));
     const wanted = args.levels.length ? args.levels : LEVELS.filter((row) => row[5]).map((row) => row[0]);
-    const scriptsDir = path.join(resolveInstall(args.thps3, "thps3"), "Data", "Scripts");
+    const scriptsDir = installPath(resolveInstall(args.thps3, "thps3"), "Data", "Scripts");
     const levelsQ = new qb.QbFile(read(path.join(scriptsDir, "levels.qb")), "levels.qb");
     const lightsQ = new qb.QbFile(read(path.join(scriptsDir, "lights.qb")), "lights.qb");
     // the compatibility profile (thug2-level-converter-core/compat: thugpro - TP-10 / TP-11 - or none)
@@ -4308,7 +4309,7 @@ export function cmdConvert(args: Args): void {
     let port: Port | null = null;
     if (!args.noScripts) {
         // (round NODROP: every script THPS3 defines, in any of its files - a script it defines nowhere is no drop)
-        scriptPort.knowGameScriptsIn(path.join(resolveInstall(args.thps3, "thps3"), "Data"), "thps3");
+        scriptPort.knowGameScriptsIn(installPath(resolveInstall(args.thps3, "thps3"), "Data"), "thps3");
         port = new Port(
             new scriptPort.Thug2(args.thug2),
             sortedGlobQb(scriptsDir).map(
@@ -4358,7 +4359,7 @@ export function cmdConvert(args: Args): void {
         port.careerQbs = scriptNames(args.thps3, careerScripts.careerEdit);
         port.careerTrickNames = careerScripts.thug2TrickNames(
             [
-                ...prx.entries(path.join(port.thug2.root, "Data", "pre", "qb_scripts.prx"), (n) =>
+                ...prx.entries(installPath(port.thug2.root, "Data", "pre", "qb_scripts.prx"), (n) =>
                     n.toLowerCase().endsWith(".qb"),
                 ),
             ].map(([, data]) => data),
@@ -5010,7 +5011,7 @@ function sortedGlobAll(dir: string): string[] {
 }
 
 export function cmdSelfcheck(args: Args): number {
-    const pre = path.join(args.thug2, "Data", "pre");
+    const pre = installPath(args.thug2, "Data", "pre");
     let [checked, failures] = common.thug2RoundTrips(pre, [
         "LAscn.prx",
         "LAcol.prx",
@@ -5018,10 +5019,10 @@ export function cmdSelfcheck(args: Args): number {
         "TestLevelcol.prx",
         ...args.extra,
     ]);
-    const levelsDir = path.join(resolveInstall(args.thps3, "thps3"), "Data", "Levels");
+    const levelsDir = installPath(resolveInstall(args.thps3, "thps3"), "Data", "Levels");
     const paths = [
         ...sortedGlobAll(levelsDir),
-        ...sortedGlobQb(path.join(resolveInstall(args.thps3, "thps3"), "Data", "Scripts")),
+        ...sortedGlobQb(installPath(resolveInstall(args.thps3, "thps3"), "Data", "Scripts")),
     ];
     for (const file of paths) {
         const low = file.toLowerCase();

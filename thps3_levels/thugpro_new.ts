@@ -30,6 +30,7 @@ import { findPath } from "thug2-level-converter-core/lib/install.ts";
 import { hex8 } from "thug2-level-converter-core/lib/text.ts";
 import type * as compat from "thug2-thugpro-compat/profile.ts";
 import { nameOf, nodeArray } from "thug2-thugpro-compat/thugpro_nodes.ts";
+import { installPath } from "./install_path.ts";
 
 export const DEFAULT_THUGPRO = path.join(process.env.LOCALAPPDATA ?? "", "THUG Pro");
 export const REGISTER_ID = "TPN-THPS3";
@@ -228,7 +229,7 @@ class Archives {
 export function loadNew(entries: readonly NewEntry[], thugpro: string): LevelNew {
     const out = emptyNew();
     if (!entries.length) return out;
-    if (!fs.existsSync(path.join(thugpro, "data", "pre")) && findPath(thugpro, "data", "pre") === null) {
+    if (!fs.existsSync(installPath(thugpro, "data", "pre")) && findPath(thugpro, "data", "pre") === null) {
         out.warnings.push(`THUGPRO not found at ${thugpro}: its ${entries.length} new items left out`);
         return out;
     }

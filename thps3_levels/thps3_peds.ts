@@ -44,6 +44,7 @@ import * as tex from "thug2-level-converter-core/level_port/tex.ts";
 import * as thug2Col from "thug2-level-converter-core/level_port/thug2_col.ts";
 import * as thug2Scene from "thug2-level-converter-core/level_port/thug2_scene.ts";
 import { decodeLatin1, hex8 } from "thug2-level-converter-core/lib/text.ts";
+import { installPath } from "./install_path.ts";
 import * as thps3 from "./thps3.ts";
 import * as levels from "./thps3_levels.ts";
 import * as skin from "./thps3_skin.ts";
@@ -176,7 +177,7 @@ export function thug2AnimNames(thug2: string): Map<number, string> {
             }
         }
     };
-    walk(path.join(thug2, "Data", "anims"));
+    walk(installPath(thug2, "Data", "anims"));
     return out;
 }
 
@@ -860,10 +861,10 @@ export class Thps3Peds {
     private readonly skeletons = new Set<string>(); // the sets whose skeleton is written
 
     constructor(thps3Dir: string, options: Thps3PedsOptions) {
-        this.modelsDir = path.join(thps3Dir, "Data", "Models");
-        this.animsDir = path.join(thps3Dir, "Data", "Anims");
-        this.anims = readAnimScripts(path.join(thps3Dir, "Data", "Scripts"));
-        const globals = new Thug2Globals(path.join(options.thug2, "Data", "pre", "qb_scripts.prx"));
+        this.modelsDir = installPath(thps3Dir, "Data", "Models");
+        this.animsDir = installPath(thps3Dir, "Data", "Anims");
+        this.anims = readAnimScripts(installPath(thps3Dir, "Data", "Scripts"));
+        const globals = new Thug2Globals(installPath(options.thug2, "Data", "pre", "qb_scripts.prx"));
         this.pedAi = pedAiAnims(globals, options.thug2Anims).walker;
         this.thug2Names = thug2AnimNames(options.thug2);
     }

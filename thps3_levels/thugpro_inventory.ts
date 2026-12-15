@@ -36,6 +36,7 @@ import { findPath, resolveInstall } from "thug2-level-converter-core/lib/install
 import { hex8 } from "thug2-level-converter-core/lib/text.ts";
 import * as compat from "thug2-thugpro-compat/profile.ts";
 import { maxDiff, nameOf, nodeArray, position } from "thug2-thugpro-compat/thugpro_nodes.ts";
+import { installPath } from "./install_path.ts";
 import { findFolder, LEVELS, levelFiles, STAGING, scriptNames } from "./thps3_levels.ts";
 import { isSpawn, sameFace, USUAL_CLASSES } from "./thugpro_compare.ts";
 import * as thugproNew from "./thugpro_new.ts";
@@ -111,7 +112,7 @@ export function inventory(
     limit = 8,
 ): LevelInventory | null {
     const row = LEVELS.find(([b]) => b.toLowerCase() === level);
-    const folder = row ? findFolder(path.join(resolveInstall(thps3Dir, "thps3"), "Data", "Levels"), row[0]) : null;
+    const folder = row ? findFolder(installPath(resolveInstall(thps3Dir, "thps3"), "Data", "Levels"), row[0]) : null;
     const scriptsPrx = findPath(thugpro, "data", "pre", `${level}_scripts.prx`);
     if (!row || !folder || !scriptsPrx) return null;
     const ownQ = new qb.QbFile(fs.readFileSync(levelFiles(folder, row[0]).get("qb")!), level);

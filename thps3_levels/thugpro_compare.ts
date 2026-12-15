@@ -46,6 +46,7 @@ import {
     sequence,
     TOLERANCE,
 } from "thug2-thugpro-compat/thugpro_nodes.ts";
+import { installPath } from "./install_path.ts";
 import * as startStateMod from "./start_state.ts";
 import * as thps3 from "./thps3.ts";
 import { findFolder, flagTeams, LEVELS, levelFiles, STAGING, scriptNames } from "./thps3_levels.ts";
@@ -770,7 +771,7 @@ export function extractThugpro(
     const notes: Record<string, string[]> = {};
     const globalNames = new Map<number, string>();
     for (const q of scriptNames(thps3Dir)) for (const [k, v] of q.names) globalNames.set(k, v);
-    const scriptsDir = path.join(resolveInstall(thps3Dir, "thps3"), "Data", "Scripts");
+    const scriptsDir = installPath(resolveInstall(thps3Dir, "thps3"), "Data", "Scripts");
     const globalUses = nameUses(
         fs
             .readdirSync(scriptsDir)
@@ -781,7 +782,7 @@ export function extractThugpro(
         const key = base.toLowerCase();
         if (THUG2_OWN.has(key) || NO_COUNTERPART.has(key)) continue;
         const scripts = findPath(thugpro, "data", "pre", `${key}_scripts.prx`);
-        const folder = findFolder(path.join(resolveInstall(thps3Dir, "thps3"), "Data", "Levels"), base);
+        const folder = findFolder(installPath(resolveInstall(thps3Dir, "thps3"), "Data", "Levels"), base);
         if (!scripts || !folder) continue;
         const data = prx.find(scripts, `levels\\${key}\\${key}.qb`);
         if (data === null) continue;

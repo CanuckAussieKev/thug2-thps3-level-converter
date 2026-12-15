@@ -23,6 +23,7 @@ import * as qb from "thug2-level-converter-core/level_port/qb.ts";
 import * as streamPack from "thug2-level-converter-core/level_port/stream_pack.ts";
 import { resolveInstall } from "thug2-level-converter-core/lib/install.ts";
 import * as binkAudio from "./bink_audio.ts";
+import { installPath } from "./install_path.ts";
 import { decodeMp3 } from "./mp3.ts";
 
 export const PREFIX = "thps3_";
@@ -91,7 +92,7 @@ function findCaseless(folder: string, name: string): string | null {
 
 // THPS3's songs converted into <out>\streams\music\ and the career's playlist; report lines added to `report`.
 export function writeMusic(thps3Dir: string, out: string, report: string[]): Song[] {
-    const data = path.join(resolveInstall(thps3Dir, "thps3"), "Data");
+    const data = installPath(resolveInstall(thps3Dir, "thps3"), "Data");
     const scripts = findCaseless(data, "Scripts");
     const sfx = scripts === null ? null : findCaseless(scripts, "skater_sfx.qb");
     const music = findCaseless(data, "music");
@@ -136,7 +137,7 @@ export function writeStreams(
     thug2Has: ReadonlySet<number>,
     report: string[],
 ): void {
-    const streamsDir = findCaseless(path.join(resolveInstall(thps3Dir, "thps3"), "Data"), "Streams");
+    const streamsDir = findCaseless(installPath(resolveInstall(thps3Dir, "thps3"), "Data"), "Streams");
     const files = new Map<number, string>();
     const walk = (dir: string): void => {
         for (const e of fs.readdirSync(dir, { withFileTypes: true })) {

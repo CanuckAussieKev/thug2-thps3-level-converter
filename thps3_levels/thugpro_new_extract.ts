@@ -28,6 +28,7 @@ import * as thug2Scene from "thug2-level-converter-core/level_port/thug2_scene.t
 import { findPath, resolveInstall } from "thug2-level-converter-core/lib/install.ts";
 import { hex8 } from "thug2-level-converter-core/lib/text.ts";
 import { nameOf, nodeArray } from "thug2-thugpro-compat/thugpro_nodes.ts";
+import { installPath } from "./install_path.ts";
 import * as thps3 from "./thps3.ts";
 import {
     ANIMAL_BIRD,
@@ -77,7 +78,7 @@ let thug2Files: Set<string> | null = null;
 function thug2Has(thug2: string, file: string): boolean {
     if (thug2Files === null) {
         thug2Files = new Set();
-        const pre = path.join(thug2, "Data", "pre");
+        const pre = installPath(thug2, "Data", "pre");
         for (const a of fs.existsSync(pre) ? fs.readdirSync(pre) : []) {
             if (!a.toLowerCase().endsWith(".prx")) continue;
             try {
@@ -93,7 +94,7 @@ function thug2Has(thug2: string, file: string): boolean {
                 else thug2Files!.add(`${rel}${e.name}`.toLowerCase());
             }
         };
-        walk(path.join(thug2, "Data", "models"), "models\\");
+        walk(installPath(thug2, "Data", "models"), "models\\");
     }
     return thug2Files.has(file.toLowerCase());
 }
@@ -104,7 +105,7 @@ let thug2CallSet: Set<number> | null = null;
 export function thug2Calls(thug2: string): Set<number> {
     if (thug2CallSet === null) {
         thug2CallSet = new Set();
-        const pre = path.join(thug2, "Data", "pre");
+        const pre = installPath(thug2, "Data", "pre");
         for (const a of fs.existsSync(pre) ? fs.readdirSync(pre).sort() : []) {
             if (!/(^qb_scripts|_scripts)\.prx$/i.test(a)) continue;
             for (const [, d] of prx.entries(path.join(pre, a), (n) => n.toLowerCase().endsWith(".qb"))) {
@@ -155,7 +156,7 @@ export function extractNew(input: ExtractInput): { entries: NewEntry[]; leftOut:
     const scriptsArchive = archiveName("_scripts.prx");
     const scnArchive = archiveName("scn.prx");
     const colArchive = archiveName("col.prx");
-    const folder = findFolder(path.join(resolveInstall(input.thps3Dir, "thps3"), "Data", "Levels"), base);
+    const folder = findFolder(installPath(resolveInstall(input.thps3Dir, "thps3"), "Data", "Levels"), base);
     if (scriptsArchive === null || folder === null) return { entries, leftOut };
     const pre = (a: string): string => findPath(thugpro, "data", "pre", a)!;
 
@@ -271,14 +272,14 @@ export function extractNew(input: ExtractInput): { entries: NewEntry[]; leftOut:
     }
     const [skyBase] = loadScriptInfo(
         new qb.QbFile(
-            fs.readFileSync(path.join(resolveInstall(input.thps3Dir, "thps3"), "Data", "Scripts", "levels.qb")),
+            fs.readFileSync(installPath(resolveInstall(input.thps3Dir, "thps3"), "Data", "Scripts", "levels.qb")),
             "levels.qb",
         ),
         base,
     );
     let skyVerts = -1;
     if (skyBase) {
-        const skyFolder = findFolder(path.join(resolveInstall(input.thps3Dir, "thps3"), "Data", "Levels"), skyBase);
+        const skyFolder = findFolder(installPath(resolveInstall(input.thps3Dir, "thps3"), "Data", "Levels"), skyBase);
         const skyBsp = skyFolder ? levelFiles(skyFolder, skyBase).get("bsp") : undefined;
         if (skyBsp !== undefined)
             skyVerts = thps3

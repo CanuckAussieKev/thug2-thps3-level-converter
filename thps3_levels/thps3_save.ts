@@ -28,6 +28,7 @@ import {
     type SaveConstants,
     type SaveImport,
 } from "thug2-level-converter-core/level_port/career_save.ts";
+import * as qb from "thug2-level-converter-core/level_port/qb.ts";
 import { exitWith, isMain, print, runMain } from "thug2-level-converter-core/lib/cli.ts";
 import { type Career, deckFlag, goalIds, NO_GOALS, type PortedLevel, statPointFlag } from "./thps3_career.ts";
 import { SECRET_FLAG_BASE, secretFlag } from "./thps3_career_scripts.ts";
@@ -51,6 +52,17 @@ const MEDALS: readonly [string, number][] = [
 ];
 const STAT_POINTS = 5; // GOAL_STAT_POINT1..5
 const DECK_BIT = "GOAL_DECK"; // (round T3LOAD2) the LevelFlags bit SetFlag flag=GOAL_DECK sets (0x00420BF0)
+
+// (round T3CHEATS2) A career level's THPS3 level-flag constants the career keeps as its own flags, each with its flag: the
+// stat points (GOAL_STAT_POINT1..5) and the deck (GOAL_DECK). The save import's level_flag_bits and the career copy's
+// SetFlag / UnSetFlag / GetFlag of them (thps3_career_scripts.ts careerRewrites) are this one rule.
+export function levelFlagConstants(thug2Level: string, statPoints: boolean, deck: boolean): [string, string][] {
+    const out: [string, string][] = [];
+    if (statPoints)
+        for (let n = 1; n <= STAT_POINTS; n++) out.push([`GOAL_STAT_POINT${n}`, statPointFlag(thug2Level, n)]);
+    if (deck) out.push([DECK_BIT, deckFlag(thug2Level)]);
+    return out;
+}
 
 export function saveImport(
     constants: SaveConstants,
@@ -77,12 +89,13 @@ export function saveImport(
                 goalBits.push({ level, bit: constants.int(constant!), goal });
             }
         }
-        if (p.goals?.statPoints?.length)
-            for (let n = 1; n <= STAT_POINTS; n++)
-                levelBits.push({ level, bit: constants.int(`GOAL_STAT_POINT${n}`), flag: statPointFlag(p.level, n) });
-        // (round T3LOAD2) the level's deck got (its deck icon's flag)
-        if (p.goals?.deck !== undefined)
-            levelBits.push({ level, bit: constants.int(DECK_BIT), flag: deckFlag(p.level) });
+        // (the level's stat points, and - round T3LOAD2 - its deck got: levelFlagConstants)
+        for (const [constant, flag] of levelFlagConstants(
+            p.level,
+            (p.goals?.statPoints?.length ?? 0) > 0,
+            p.goals?.deck !== undefined,
+        ))
+            levelBits.push({ level, bit: constants.int(constant), flag });
     }
     // (a level's own unlock flag too: the level list sets it through a variable - flag=<flag>)
     // (round T3CAS5: and the secrets given - THPS3.exe's UnlockNextSecret sets global flag SECRET_UNLOCKED_01 + i, which
@@ -115,7 +128,10 @@ export function saveImport(
 // every pro and the custom skater - its own Career (0x004BC950 -> 0x004BB370: GoalFlags, LevelFlags - goals won, medals,
 // stat points picked up -, its global flags) and its own stats (`info`: each pro starting from its own, `start`); the
 // global flags from FIRST_SHARED_GLOBAL_FLAG on are read from the first skater's Career (0x00420FE0) - shared by every
-// skater (`shared_flags`: the save import's global flags with those bits - the secret levels, skaters, cheats, movies).
+// skater (`shared_flags`: the save import's global flags with those bits - the secret levels, skaters, cheats, movies -
+// and (round T3CHEATS2) the flags of those bits the scripts only switch, which no save imports - the pause menu's
+// cheats switched on, CHEAT_ON_1-12 (185-196): THPS3 keeps every global flag from 100 on in the first skater's Career,
+// whatever sets it, so a cheat switched on is on for every skater).
 export interface PerSkater {
     progress: boolean;
     stats: boolean;
@@ -124,16 +140,82 @@ export interface PerSkater {
     start: Record<string, Record<string, number>>;
     source: string;
 }
-export function perSkater(spec: SaveImport, start: Record<string, Record<string, number>>): PerSkater {
+export function perSkater(
+    spec: SaveImport,
+    start: Record<string, Record<string, number>>,
+    switched: readonly { bit: number; flag: string }[] = [],
+): PerSkater {
     const from = spec.shared_flags_from ?? Number.MAX_SAFE_INTEGER;
     return {
         progress: true,
         stats: true,
         points_to_all: false,
-        shared_flags: [...new Set(spec.global_flags.filter((f) => f.bit >= from).map((f) => f.flag))].sort(),
+        shared_flags: [
+            ...new Set([...spec.global_flags, ...switched].filter((f) => f.bit >= from).map((f) => f.flag)),
+        ].sort(),
         start,
         source: "THPS3.exe 0x004BC950 (a skater), 0x004BB370 (its Career), 0x00420FE0 (shared global flags); scripts/skater_profile.qb master_skater_list",
     };
+}
+
+// (round T3CHEATS2) The global flags THPS3's scripts reach only through a parameter - a flag command given a local
+// (`SetGlobalFlag flag=<cheat>`: cheats.qb ToggleCheatMenuLine, Cheat_menu_refresh_line, levelmenu.qb
+// add_level_menu_item) and a constant passed under that local's name anywhere in the scripts or their globals
+// (`Params={cheat=CHEAT_ON_1}`, `maybe=CHEAT_SNOWBOARD` through its alias CHEAT_SNOWBOARD = CHEAT_ON_1, a level list's
+// `unlock_flag=LEVEL_UNLOCKED_CANADA`): each such constant with its number. SaveConstants sees only flag= constants.
+export function flagsByParameter(
+    files: readonly qb.QbFile[],
+    constants: Pick<SaveConstants, "ints" | "names">,
+): {
+    bit: number;
+    flag: string;
+}[] {
+    const FLAG_COMMANDS = new Set(["SetGlobalFlag", "GetGlobalFlag", "UnSetGlobalFlag"].map(qb.checksum));
+    const FLAG = qb.checksum("flag");
+    const locals = new Set<number>();
+    for (const f of files)
+        for (const lines of f.scripts.values())
+            for (const line of lines) {
+                const at = line.findIndex(([t, p]) => t === 0x16 && FLAG_COMMANDS.has(p.readUInt32LE(0)));
+                if (at < 0) continue;
+                for (let i = at + 1; i + 2 < line.length; i++) {
+                    const [a, b, c] = [line[i]!, line[i + 1]!, line[i + 2]!];
+                    // (THPS3's <name>: the token 0x2D, then the name)
+                    const d = line[i + 3];
+                    if (a[0] === 0x16 && a[1].readUInt32LE(0) === FLAG && b[0] === 0x07 && c[0] === 0x2d)
+                        if (c[1].length >= 4) locals.add(c[1].readUInt32LE(0));
+                        else if (d?.[0] === 0x16) locals.add(d[1].readUInt32LE(0));
+                }
+            }
+    const aliases = new Map<number, number>();
+    for (const f of files) for (const [k, v] of f.globals) if (v instanceof qb.Name) aliases.set(k.value, v.value);
+    const out = new Map<string, number>();
+    const take = (value: number): void => {
+        let v = value;
+        for (let hops = 0; hops < 4 && aliases.has(v); hops++) v = aliases.get(v)!;
+        const name = constants.names.get(v);
+        const bit = name === undefined ? undefined : constants.ints.get(name);
+        if (name !== undefined && bit !== undefined) out.set(name, bit);
+    };
+    const walk = (v: qb.QbValue): void => {
+        if (v instanceof qb.Struct) {
+            for (const [k, e] of v.entries) {
+                if (k !== null && locals.has(k.value) && e instanceof qb.Name) take(e.value);
+                walk(e);
+            }
+        } else if (Array.isArray(v)) for (const e of v) walk(e);
+    };
+    for (const f of files) {
+        for (const [, v] of f.globals) walk(v);
+        for (const lines of f.scripts.values())
+            for (const line of lines)
+                for (let i = 0; i + 2 < line.length; i++) {
+                    const [a, b, c] = [line[i]!, line[i + 1]!, line[i + 2]!];
+                    if (a[0] === 0x16 && locals.has(a[1].readUInt32LE(0)) && b[0] === 0x07 && c[0] === 0x16)
+                        take(c[1].readUInt32LE(0));
+                }
+    }
+    return [...out].map(([flag, bit]) => ({ bit, flag })).sort((a, b) => a.bit - b.bit || a.flag.localeCompare(b.flag));
 }
 
 // (round T3LOAD) THPS3's saved created skaters - its Load Skater's and Create-a-Skater's Save changes' files: where they

@@ -33,6 +33,26 @@ test("GetGoal becomes HasWonGoal, or never true without the goal", () => {
     assert.equal(getGoal([word("GetGoal"), word("Goal"), eq(), word("GOAL_TAPE")]), null);
 });
 
+test("ResetLevelGoals' writes: UnSetGoal unbeats the career's goal, the kept level bits are the career's flags (T3CHEATS2)", () => {
+    const flags = new Map([[qb.checksum("GOAL_DECK"), "can_deck"]]);
+    const rw = cs.careerRewrites("can", new Set(["can_classic_goal_Skate"]), new Map(), null, [], flags);
+    const unset = rw.get(qb.checksum("UnSetGoal"))!;
+    const out = unset([word("UnSetGoal"), word("goal"), eq(), word("GOAL_SKATE")])!;
+    assert.deepEqual(
+        out.map((t) => t.name()),
+        [qb.checksum(cs.UNSET_GOAL), qb.checksum("name"), undefined, qb.checksum("can_classic_goal_Skate")].map(
+            (v) => v ?? null,
+        ),
+    );
+    assert.equal(unset([word("UnSetGoal"), word("goal"), eq(), word("GOAL_TAPE")]), null);
+    const flag = rw.get(qb.checksum("UnSetFlag"))!;
+    const deck = flag([word("UnSetFlag"), word("flag"), eq(), word("GOAL_DECK")])!;
+    assert.equal(deck[0]!.name(), qb.checksum("PortedCareer_UnSetFlag"));
+    assert.equal(deck[3]!.name(), qb.checksum("can_deck"));
+    const own = [word("UnSetFlag"), word("flag"), eq(), word("LEVEL_FLAG_X")];
+    assert.equal(flag(own), own);
+});
+
 // (compiled statements: names 0x16 + checksum, `=` 0x07, end of line 0x01)
 const code = (...lines: string[][]): Buffer =>
     Buffer.concat(

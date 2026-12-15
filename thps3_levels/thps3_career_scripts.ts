@@ -137,11 +137,13 @@ export function secretRewrites(): Map<number, (toks: scriptPort.Tok[]) => script
     out.set(c("UnlockNextSecret"), (toks) => [scriptPort.nameTok(c(UNLOCK_NEXT_SECRET), toks[0]!.i), ...toks.slice(1)]);
     return out;
 }
+// (round T3CHEATS2: UnSetGoal's - careerRewrites)
+export const UNSET_GOAL = "PortedCareer_UnSetGoal";
 // (the engine's commands the rewrites name)
-export const CAREER_COMMANDS: readonly string[] = [...FLAG_COMMANDS.values(), GOAL_COUNT];
+export const CAREER_COMMANDS: readonly string[] = [...FLAG_COMMANDS.values(), GOAL_COUNT, UNSET_GOAL];
 // (THPS3's commands those rewrites replace that THUG2 hasn't: the translator checks a statement by its own name, so
 // they're given as provided - what runs is the rewrite's)
-export const REWRITTEN_COMMANDS: readonly string[] = ["UnlockNextSecret", ...GOAL_COUNT_COMMANDS.keys()];
+export const REWRITTEN_COMMANDS: readonly string[] = ["UnlockNextSecret", "UnSetGoal", ...GOAL_COUNT_COMMANDS.keys()];
 
 export const CAREER_PROVIDED: readonly number[] = [
     ...GOT_SCRIPTS.keys(),
@@ -525,14 +527,61 @@ export function styleLines(script: string, keys: readonly qb.QbValue[]): string[
 
 // The translator's rewrites for the career copy (scriptPort TranslatorOptions.rewrites): GetGoal, StartGapTrick and
 // THPS3's messages (messageRewrite - `styles`: THPS3's message styles, MessageStyles).
+// (round T3CHEATS2) THPS3's Reset Level Goals: the script its pause menu's line runs (game.qb RefreshGameMenu: `AddLine
+// ... text="Reset Level Goals" target="ResetLevelGoals" kill_menu`) - brought into each career level's copy (its
+// CareerLevelIs branches decided for the level - careerEdit) and named in the career's json (reset_goals_script).
+export const RESET_GOALS_SCRIPT = "ResetLevelGoals";
+export const RESET_GOALS_SOURCE = "game.qb";
+// THPS3's level-flag commands and the career's of the same meaning
+const LEVEL_FLAG_COMMANDS: readonly [string, string][] = [
+    ["SetFlag", "PortedCareer_SetFlag"],
+    ["UnSetFlag", "PortedCareer_UnSetFlag"],
+    ["GetFlag", "PortedCareer_GetFlag"],
+];
+
 export function careerRewrites(
     level: string,
     goals: ReadonlySet<string>,
     base: ReadonlyMap<number, (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null> = new Map(),
     styles: MessageStyles | null = null,
     trickNames: readonly string[] = [],
+    levelFlags: ReadonlyMap<number, string> = new Map(),
 ): Map<number, (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null> {
     const out = new Map([...base, ...secretRewrites()]);
+    // (round T3CHEATS2) UnSetGoal Goal=GOAL_<x> (THPS3's goal bit cleared - game.qb ResetLevelGoals) ->
+    // PortedCareer_UnSetGoal name=<level>_classic_goal_<kind>: the goal unbeaten (the engine's ported_career.h); none
+    // when the career has no such goal here (THPS3 cleared a bit no goal used)
+    out.set(c("UnSetGoal"), (toks) => {
+        const at = toks.findIndex((t, k) => t.name() === c("Goal") && toks[k + 1]?.t === 0x07);
+        const value = at < 0 ? undefined : toks[at + 2];
+        const kind = value?.t === 0x16 ? GOAL_KINDS.get(value.name()!) : undefined;
+        const id = kind === undefined ? null : `${level}_classic_goal_${kind}`;
+        if (id === null || !goals.has(id)) return null;
+        const i = toks[0]!.i;
+        return [
+            scriptPort.nameTok(c(UNSET_GOAL), i),
+            scriptPort.nameTok(c("name"), i),
+            new scriptPort.Tok(0x07, Buffer.alloc(0), i),
+            scriptPort.nameTok(c(id), i),
+        ];
+    });
+    // (round T3CHEATS2) SetFlag / UnSetFlag / GetFlag flag=<a level bit the career keeps> - the level's stat points and
+    // deck (`levelFlags`: the save import's level_flag_bits rule, thps3_save.ts levelFlagConstants) - are the career's
+    // flag of that bit (PortedCareer_SetFlag...: its save), as the pick-ups set it; any other flag stays THUG2's
+    for (const [command, ported] of LEVEL_FLAG_COMMANDS)
+        out.set(c(command), (toks) => {
+            const at = toks.findIndex((t, k) => t.name() === c("flag") && toks[k + 1]?.t === 0x07);
+            const value = at < 0 ? undefined : toks[at + 2];
+            const flag = value?.t === 0x16 ? levelFlags.get(value.name()!) : undefined;
+            if (flag === undefined) return toks;
+            const i = toks[0]!.i;
+            return [
+                scriptPort.nameTok(c(ported), i),
+                scriptPort.nameTok(c("flag"), i),
+                new scriptPort.Tok(0x07, Buffer.alloc(0), i),
+                scriptPort.nameTok(c(flag), i),
+            ];
+        });
     if (styles !== null) for (const m of MESSAGE_COMMANDS) out.set(c(m), messageRewrite(styles));
     out.set(c("GetGoal"), (toks) => {
         // GetGoal Goal=GOAL_<x> -> GoalManager_HasWonGoal name=<level>_classic_goal_<kind>; null (false) when the

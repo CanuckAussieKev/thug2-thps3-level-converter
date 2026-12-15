@@ -2339,6 +2339,9 @@ export function portScripts(
                         ]),
                         styles,
                         port.careerTrickNames,
+                        // (round T3CHEATS2: the level bits the career keeps as its flags - every career level's stat
+                        // point and deck bits: a bit of a pick-up the level lacks reads clear, as THPS3's)
+                        new Map(thps3Save.levelFlagConstants(level, true, true).map(([k, f]) => [qb.checksum(k), f])),
                     ),
                     shownPrefixes: shown,
                     // (the cut scenes' and messages' commands - careerScripts.CAREER_KEPT; the peds' own scripts:
@@ -2381,6 +2384,17 @@ export function portScripts(
             ...killRoots,
             ...goalScriptRoots.filter(([s]) => careerTr.canBring(s)),
         ]);
+        // (round T3CHEATS2: THPS3's Reset Level Goals - careerScripts.RESET_GOALS_SCRIPT, from its game.qb - in every
+        // career level's copy, its CareerLevelIs branches decided for this level; the pause menu's item runs it)
+        const resetTr = translator(careerNames, null, "career reset goals", [careerScripts.RESET_GOALS_SOURCE]);
+        const resetRoot = qb.checksum(careerScripts.RESET_GOALS_SCRIPT);
+        if (port.thug2.scripts.has(resetRoot))
+            throw new FormatError(`${careerScripts.RESET_GOALS_SCRIPT}: THUG2 has a script of that name`);
+        if (!resetTr.canBring(resetRoot))
+            throw new FormatError(`${base}: ${careerScripts.RESET_GOALS_SCRIPT} not found in THPS3's scripts`);
+        for (const [k, code] of resetTr.run([[resetRoot, scriptPort.NONE]]))
+            if (!careerOut.has(k)) careerOut.set(k, code);
+        for (const g of resetTr.usedGlobals) careerTr.usedGlobals.add(g);
         const lostGoalScripts = goalScriptRoots.filter(([s]) => !careerTr.canBring(s)).length;
         if (lostGoalScripts) throw new FormatError(`${base}: ${lostGoalScripts} goal parameter script(s) not found`);
         // (round CAREER3c: THPS3's peds whose own scripts reach a goal's Got_ script keep them in the career -
@@ -4946,7 +4960,13 @@ ${thps3Career.loadCamerasScript(name, usedCameras)}`,
             saveConstants,
         );
         // (round PERSKATER) what THPS3 kept per skater: each skater its own career and stats (thps3_save.ts perSkater)
-        json.per_skater = thps3Save.perSkater(saveImport, thps3Career.readSkaterStarts(globalQbs));
+        json.per_skater = thps3Save.perSkater(
+            saveImport,
+            thps3Career.readSkaterStarts(globalQbs),
+            thps3Save.flagsByParameter(globalQbs, saveConstants), // (round T3CHEATS2: CHEAT_ON_n, shared from 100 on)
+        );
+        // (round T3CHEATS2) the script THPS3's Reset Level Goals runs - in each career level's copy (convertLevel)
+        json.reset_goals_script = careerScripts.RESET_GOALS_SCRIPT;
         // (round CAREERPHYSICS) THPS3's physics.qb beside the career (its `physics`)
         const physics = sortedGlobQb(scriptsDir).find((p) => path.win32.basename(p).toLowerCase() === "physics.qb");
         if (physics === undefined) exitWith(`${scriptsDir}: physics.qb not found`);

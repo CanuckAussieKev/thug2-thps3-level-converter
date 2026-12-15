@@ -26,8 +26,15 @@
 // - Animations: THUG2's ped AI drives them, so each set's script loads, under the set's reference, every animation the
 //   ped AI may play (thug1_peds.pedAiAnims) from THPS3's file of the same role (ROLES; else the set's idle) - an
 //   animation the set hasn't crashes the game (0x00482BA0) - and `default`. Files: anims\THPS3\<set>\<THPS3's name>.
-// - Not yet: THPS3's pros (PedPro_*: built from the skater's CAS parts on the skater's 29-bone rig) and the crowds /
-//   animals (the user's decision: later) - THUG2's stand-ins as before (the pros THUG2 has: its own PedPro_ models).
+// - The crowds and the pros (round T3PEDS, port decision D-95f): sets of their own - the crowds' Crowd_A..D /
+//   Crowd_Judge_A / B on animload_crowd_a's 11 bones, the pros' PedPro_*.SKN on the skater's 29 (animload_skater_m:
+//   the skater's clips, its sets' rows gathered - readAnimScripts), each with its own skeleton as the men's and women's.
+// - The animals (round T3ANIMALS, port decision D-105): THPS3's birds and sharks are its own skinned models of one set,
+//   animload_Bird_A (Flap, Shark_swim; 3 bones) - Bird_A / Bird_A_Resting / Bird_B / Bird_B_Resting / Shark_A all run
+//   it -, brought as the people's sets are: their own models on the set's skeleton, running their own scripts
+//   (Canada's, Suburbia's and Skater Island's resting birds that fly off and back, its flying birds, geese and parrot,
+//   its sharks). Before, the resting birds and the sharks were THUG2's pigeons / seagulls / sharks running THUG2's
+//   scripts, and the 85 flying birds were left out.
 // - Positions (for tests): a ped stands at (x, y, -z) of its node's Position in the level's .qb (measured in Foundry,
 //   Rio, Suburbia and Airport) - the automation channel's teleport / camera near a ped take (x, y, -z).
 
@@ -63,10 +70,19 @@ export interface SetInfo {
     idle: string; // its idle animation (THPS3's name)
 }
 
-// THPS3's people's animation sets brought (its animload_<set> scripts: the men's, the women's).
+// THPS3's people's animation sets brought (its animload_<set> scripts): the men's, the women's, (round T3PEDS, port
+// decision D-95f) the crowds' (animload_crowd_a: Crowd_A..D, Crowd_Judge_A / B - 11 bones) and the skater's, which
+// THPS3's pros run (animload_PedPro_<name> { animload_skater_m }: PedPro_*.SKN on the skater's 29 bones, playing the
+// skater's clips - the competitions' podium and spectating pros, Skater Island's skating pros). Their idles: the clip the set's
+// people's scripts start in (Crowd_A_CrowdIdle; skater_m_StandIdle - comp_scripts.qb's pros).
 export const SETS: Readonly<Record<string, SetInfo>> = {
     pedestrian_a: { female: false, base: "Pedestrian_A", idle: "Idle" },
     pedfem_a: { female: true, base: "Pedfem_a", idle: "Idle1" },
+    crowd_a: { female: false, base: "Crowd_A", idle: "CrowdIdle" },
+    skater_m: { female: false, base: "skater_m", idle: "StandIdle" },
+    // (round T3ANIMALS, D-105) the animals' set - animload_Bird_A, which Bird_A_Resting, Bird_B, Bird_B_Resting and
+    // Shark_A run too: its clips Flap and Shark_swim; its idle the first it loads (THPS3's birds' scripts play Flap)
+    bird_a: { female: false, base: "Bird_A", idle: "Flap" },
 };
 
 // An animation THUG2's ped AI may play: THPS3's of the same role - [pattern, the man's, the woman's]; the first that
@@ -124,6 +140,7 @@ interface AnimScripts {
 export function readAnimScripts(scriptsDir: string): AnimScripts {
     const calls = new Map<string, string>();
     const loads = new Map<string, [string, string][]>();
+    const groups = new Map<string, string[]>(); // a set made only of other sets -> them, in order
     const nameKey = checksum("name");
     const descKey = checksum("descChecksum");
     for (const file of fs.readdirSync(scriptsDir).sort()) {
@@ -140,11 +157,12 @@ export function readAnimScripts(scriptsDir: string): AnimScripts {
             if (!/^animload_/i.test(text)) continue;
             const own = text.slice("animload_".length).toLowerCase();
             const list: [string, string][] = [];
+            const called: string[] = [];
             for (const line of lines) {
                 const first = line[0];
                 if (first?.[0] === 0x16 && line.length === 1) {
-                    const called = q.names.get(first[1].readUInt32LE(0)) ?? "";
-                    if (/^animload_/i.test(called)) calls.set(own, called.slice("animload_".length).toLowerCase());
+                    const text = q.names.get(first[1].readUInt32LE(0)) ?? "";
+                    if (/^animload_/i.test(text)) called.push(text.slice("animload_".length).toLowerCase());
                 }
                 let desc = "";
                 let name = "";
@@ -159,7 +177,21 @@ export function readAnimScripts(scriptsDir: string): AnimScripts {
                 if (desc && name) list.push([desc, name]);
             }
             if (list.length) loads.set(own, list);
+            // (a model's script running one set: the model is of that set - animload_PedPro_Cab { animload_skater_m })
+            if (called.length === 1) calls.set(own, called[0]!);
+            if (!list.length && called.length > 1) groups.set(own, called);
         }
+    }
+    // (round T3PEDS) a set made of other sets - animload_skater_m runs skater_m_basics, _fliptricks, ... _misc, which hold
+    // the LoadAnim rows - loads theirs, in the order it runs them (the first row of a name is the one found - animFile)
+    const flatten = (set: string, seen: Set<string>): [string, string][] => {
+        if (seen.has(set)) return [];
+        seen.add(set);
+        return loads.get(set) ?? (groups.get(set) ?? []).flatMap((s) => flatten(s, seen));
+    };
+    for (const set of groups.keys()) {
+        const rows = flatten(set, new Set());
+        if (rows.length) loads.set(set, rows);
     }
     return { calls, loads };
 }
@@ -859,6 +891,8 @@ export class Thps3Peds {
     readonly animFiles = new Map<string, [string, string, string]>(); // our file (lower) -> [set, THPS3's file, our file]
     private readonly readCache = new Map<string, skin.Skn>();
     private readonly skeletons = new Set<string>(); // the sets whose skeleton is written
+    private readonly readable = new Map<string, boolean>(); // THPS3's clip file (lower) -> whether it reads
+    readonly unreadable = new Map<string, string>(); // THPS3's clip files that don't read -> why
 
     constructor(thps3Dir: string, options: Thps3PedsOptions) {
         this.modelsDir = installPath(thps3Dir, "Data", "Models");
@@ -910,7 +944,23 @@ export class Thps3Peds {
         const found = list.find(([desc]) => desc.toLowerCase() === anim.toLowerCase());
         if (found === undefined) return null;
         const rel = found[1].replaceAll("/", "\\").replace(/^anims\\/i, "");
-        return fs.existsSync(path.join(this.animsDir, rel)) ? rel : null;
+        if (!fs.existsSync(path.join(this.animsDir, rel))) return null;
+        // (round T3PEDS) a clip whose file can't be read is one the set has no file for: THPS3's skater set holds one,
+        // skater_m_KickFlip.ska, whose keys don't say which bone they move (the pipeline's retarget/thps3_skater.ts
+        // skips it too)
+        let readable = this.readable.get(rel.toLowerCase());
+        if (readable === undefined) {
+            try {
+                this.readAnim(set, rel);
+                readable = true;
+            } catch (e) {
+                if (!(e instanceof FormatError)) throw e;
+                this.unreadable.set(rel, e.message);
+                readable = false;
+            }
+            this.readable.set(rel.toLowerCase(), readable);
+        }
+        return readable ? rel : null;
     }
 
     private readAnim(set: string, rel: string): skin.Ska {
@@ -943,6 +993,14 @@ export class Thps3Peds {
             skeleton,
             anims: `animload_${Thps3Peds.ours(set)}`,
         };
+    }
+
+    // (round T3PEDS) Whether a model is one of THPS3's own skinned characters brought: its animload_ script is (or runs)
+    // one of the sets brought (SETS) - the crowds' Crowd_C runs animload_crowd_a; (round T3ANIMALS) a shark's
+    // animload_Shark_A runs animload_Bird_A.
+    isOwn(model: string): boolean {
+        const key = model.toLowerCase();
+        return SETS[this.anims.calls.get(key) ?? key] !== undefined;
     }
 
     // THPS3's model (a ped node's model=) as our person: profile and rig, or null (the reason in failures).
@@ -1147,6 +1205,7 @@ export class Thps3Peds {
                     `pose within ${worst.toFixed(3)}`,
             );
         }
+        for (const why of this.unreadable.values()) lines.push(`unreadable THPS3 clip (not loaded): ${why}`);
         return [lines, failures];
     }
 

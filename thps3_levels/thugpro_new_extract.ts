@@ -30,16 +30,7 @@ import { hex8 } from "thug2-level-converter-core/lib/text.ts";
 import { nameOf, nodeArray } from "thug2-thugpro-compat/thugpro_nodes.ts";
 import { installPath } from "./install_path.ts";
 import * as thps3 from "./thps3.ts";
-import {
-    ANIMAL_BIRD,
-    ANIMAL_SHARK,
-    CTF_COLOURS,
-    findFolder,
-    levelFiles,
-    loadScriptInfo,
-    PED_STAND,
-    PED_WALK,
-} from "./thps3_levels.ts";
+import { CTF_COLOURS, findFolder, levelFiles, loadScriptInfo, PED_STAND, PED_WALK } from "./thps3_levels.ts";
 import {
     colBytes,
     itemCrc,
@@ -60,12 +51,10 @@ export interface LeftOut {
 
 const lower = (s: string): string => s.toLowerCase();
 
-// The script names our converter makes itself (thps3_levels: the made peds / cars / animals, CTF and team flags, the
+// The script names our converter makes itself (thps3_levels: the made peds / cars, CTF and team flags, the
 // level's load_level_anims and <level>_setup).
 function ourScriptNames(level: string): Set<number> {
-    const out = new Set(
-        [PED_WALK, PED_STAND, ANIMAL_BIRD, ANIMAL_SHARK, "load_level_anims", `${level}_setup`].map(qb.checksum),
-    );
+    const out = new Set([PED_WALK, PED_STAND, "load_level_anims", `${level}_setup`].map(qb.checksum));
     for (const c of CTF_COLOURS) {
         out.add(qb.checksum(`TRG_CTF_${c}Script`));
         out.add(qb.checksum(`TRG_Flag_${c}Script`));

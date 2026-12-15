@@ -2452,6 +2452,9 @@ export function portScripts(
                 {
                     scopeGlobals: "thps3", // (round CAREERGLOBALS)
                     objectExceptions: true, // (round T4GOALS5: core OBJECT_EXCEPTION_RENAMES)
+                    // (round PUSHPED, D-108: THPS3's skater states - Ped_FallForSkater's SkaterPushPed - are the career's
+                    // skater layer's, by name - core skaterGotoRewrite's comment)
+                    skaterLayer: true,
                     // (round WATERKILL: not the kill zones' trigger scripts - THPS3's own in the career, killZoneRoots)
                     provided: [...provided]
                         .filter((s) => !killZoneSet.has(s))

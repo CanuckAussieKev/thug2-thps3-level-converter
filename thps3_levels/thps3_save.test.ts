@@ -150,11 +150,14 @@ test("THPS3: the player's own save", { skip: own === undefined ? "THPS3_SAVE_TES
 
 // (round T3LOAD) THPS3's saved created skaters: beside OptionsAndPros, the custom skater, version 1, its Career's words
 test("casFiles: THPS3's saved skaters' folder and format facts", () => {
-    const spec = casFiles("C:/THPS3/Data/Settings/Cas");
+    const spec = casFiles("C:/THPS3/Data/Settings/Cas", { int: (n: string) => (n === "GOAL_DECK" ? 9 : 0) });
     assert.equal(spec.path, "C:/THPS3/Data/Settings/Cas");
     assert.equal(spec.pattern, "*.cas");
     assert.equal(spec.skater, "custom");
     assert.equal(spec.version, 1);
     assert.deepEqual([spec.goal_words, spec.level_flag_words, spec.global_words], [32, 32, 8]);
     assert.deepEqual(CAS_FOLDER.slice(0, 2), SAVE_FILE.slice(0, 2));
+    // (round T3LOAD2) DeckFlags: deck 0 at first, a level's bit with its GOAL_DECK level flag
+    assert.deepEqual(spec.deck_flags, { start: 1, level_flag: 9 });
+    assert.equal(spec.select_load, false, "THPS3's skater select had no Load Skater");
 });

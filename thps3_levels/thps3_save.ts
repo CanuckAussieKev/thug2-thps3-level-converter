@@ -13,6 +13,7 @@
 //     (thps3_career_scripts.ts GOAL_KINDS); a competition's GOAL_GOLD / SILVER / BRONZE bits -> its goal won with that
 //     place (THPS3 sets the bits of the medal got: the best one first);
 //   - a stat point: LevelFlags bit GOAL_STAT_POINT<n> -> the career's flag statPointFlag(level, n);
+//   - (round T3LOAD2) a level's deck: LevelFlags bit GOAL_DECK (SetFlag 0x00420BF0) -> the career's flag deckFlag(level);
 //   - a global flag: every integer constant the scripts pass to SetGlobalFlag / GetGlobalFlag as `flag=` - by its name,
 //     except a ported level's unlock flag (LEVEL_UNLOCKED_<x>), which is the level's ported_career_open_<level>. A flag
 //     the scripts also clear (UnSetGlobalFlag) is state, not progress - a notice waiting to be shown (JUST_UNLOCKED_LEVEL,
@@ -28,7 +29,7 @@ import {
     type SaveImport,
 } from "thug2-level-converter-core/level_port/career_save.ts";
 import { exitWith, isMain, print, runMain } from "thug2-level-converter-core/lib/cli.ts";
-import { type Career, goalIds, NO_GOALS, type PortedLevel, statPointFlag } from "./thps3_career.ts";
+import { type Career, deckFlag, goalIds, NO_GOALS, type PortedLevel, statPointFlag } from "./thps3_career.ts";
 import { SECRET_FLAG_BASE, secretFlag } from "./thps3_career_scripts.ts";
 
 export const SAVE_FILE = ["Data", "Settings", "OptionsAndPros", "main.opt"];
@@ -49,6 +50,7 @@ const MEDALS: readonly [string, number][] = [
     ["GOAL_BRONZE", 3],
 ];
 const STAT_POINTS = 5; // GOAL_STAT_POINT1..5
+const DECK_BIT = "GOAL_DECK"; // (round T3LOAD2) the LevelFlags bit SetFlag flag=GOAL_DECK sets (0x00420BF0)
 
 export function saveImport(
     constants: SaveConstants,
@@ -78,6 +80,9 @@ export function saveImport(
         if (p.goals?.statPoints?.length)
             for (let n = 1; n <= STAT_POINTS; n++)
                 levelBits.push({ level, bit: constants.int(`GOAL_STAT_POINT${n}`), flag: statPointFlag(p.level, n) });
+        // (round T3LOAD2) the level's deck got (its deck icon's flag)
+        if (p.goals?.deck !== undefined)
+            levelBits.push({ level, bit: constants.int(DECK_BIT), flag: deckFlag(p.level) });
     }
     // (a level's own unlock flag too: the level list sets it through a variable - flag=<flag>)
     // (round T3CAS5: and the secrets given - THPS3.exe's UnlockNextSecret sets global flag SECRET_UNLOCKED_01 + i, which
@@ -147,9 +152,16 @@ export interface CasFiles {
     goal_words: number;
     level_flag_words: number;
     global_words: number;
+    // (round T3LOAD2) a skater's DeckFlags: bit <level> a deck of its deck set got - `start` every skater's at first
+    // (0x004460C0), the bit of a level whose LevelFlags bit `level_flag` is set (0x00420BF0 SetFlag flag=GOAL_DECK ->
+    // 0x00446190: the current level's bit)
+    deck_flags: { start: number; level_flag: number };
+    // (round T3LOAD2) THPS3's skater select has no Load Skater (promenu.qb pro_menu_create: back, the skaters, choose) -
+    // Load Skater is the career menu's and Create-a-Skater's
+    select_load: boolean;
     source: string;
 }
-export function casFiles(folder: string): CasFiles {
+export function casFiles(folder: string, constants: Pick<SaveConstants, "int">): CasFiles {
     return {
         path: folder,
         pattern: "*.cas",
@@ -158,7 +170,9 @@ export function casFiles(folder: string): CasFiles {
         goal_words: 32,
         level_flag_words: 32,
         global_words: 8,
-        source: "THPS3.exe 0x004147E0 (the path), 0x00414D50 (the file), 0x004BE7B0 / 0x004BC950 (the skaters written), 0x004BE840 (loading one), 0x004BB570 (its Career's words)",
+        deck_flags: { start: 1, level_flag: constants.int(DECK_BIT) },
+        select_load: false,
+        source: "THPS3.exe 0x004147E0 (the path), 0x00414D50 (the file), 0x004BE7B0 / 0x004BC950 (the skaters written), 0x004BE840 (loading one), 0x004BB570 (its Career's words), 0x004460C0 / 0x00446190 / 0x00420BF0 (DeckFlags)",
     };
 }
 

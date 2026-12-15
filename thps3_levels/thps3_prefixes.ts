@@ -37,9 +37,12 @@ export function passedPrefixes(
 }
 
 // Whether THUG2's rule finds `name` by `prefix` (any case): the part before a '_' (not "TRG"), or before the closing
-// digits (node_prefixes.cpp add_node_array; a text ending '_' is looked up without it - collect_nodes_by_prefix).
+// digits (node_prefixes.cpp add_node_array). The text is looked up as written, a closing '_' kept (round CASSETTE2): the
+// node commands hash prefix= as it is (THUG2 0x005A4EF0 -> collect_nodes_by_prefix by checksum, 0x0045BF90); only
+// the text lookup 0x0045BFB0, which no command uses, drops it - THPS3's front end's `invisible prefix = "ss_go_TV_"`
+// (mainmenu.qb InitTVScreensVisibility) found no TV picture, so every picture stayed shown.
 export function thug2Finds(name: string, prefix: string): boolean {
-    const p = prefix.endsWith("_") ? prefix.slice(0, -1) : prefix;
+    const p = prefix;
     if (name.length <= p.length || name.slice(0, p.length).toLowerCase() !== p.toLowerCase()) return false;
     if (name[p.length] === "_" && p.toLowerCase() !== "trg") return true;
     return /^\d+$/.test(name.slice(p.length)) && !/\d$/.test(p);

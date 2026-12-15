@@ -982,6 +982,8 @@ export const PHYSICS_ENGINE: readonly string[] = [
     "bash_sets_speed", // 0x004B4800 (from the skater update at 0x004A888F while +0x5FB9 is set, -> 0x00482BD0): the bash sets the animation's speed every frame it is on - 1 + presses x BashSpeedupFactor, at most BashMaxPercentSpeedup % - when 0.05 or more off; the skater's reset turns it on (0x004ACFE0 at 0x004AD1F3)
     "turn_angle_in_place", // 0x0040FFB0 (from 0x004A1A00 at 0x004A1DEC, 0x0049DA80 at 0x0049DB4D, 0x0049C4C0 at 0x0049C895): the turn about an axis normalises the axis and flattens / normalises both directions in place - the skater's up and forward rows passed to it come back so
     "gravity_after_spin", // 0x004A25A0: the air step takes its gravity (0x0049F670 with the hang stat, from 0x004A25DD) after the spin 0x0049C4C0, the lean 0x0049CB60 and keeping upright 0x0049CE20 - a spin that fills the special meter (0x0049C4C0 at 0x0049CB43 -> the score 0x00436300) gives the special's stats to that frame's fall
+    "static_world_only", // 0x0049FC80 (-> 0x004129B0 -> 0x00412910 -> RenderWare's world intersection 0x0051D190): the skater's collision meets the world's sectors only - its moving objects are clumps, never collided with (vehicles: their own box test 0x00484C00 -> 0x0048AB90) - so nothing moving is solid to it (user_foundry 1380: Foundry's bucket's underside, solid in the port, turned the fall into the cooling vat round)
+    "exceptions_at_object_step", // 0x0048F930 -> 0x0048F8C0: an event only marks the object's exception record; the object's exception step (0x0048F820, the skater's update at 0x004A8B22 after the rail and lip test) runs it, a ClearExceptions before drops it (user_foundry 1912: the Ollied of a jump let go on the frame the skater reached a lip, dropped by LipTrick's ClearExceptions)
 ];
 
 function statNames(g: Globals): CareerStats["names"] {
@@ -1008,6 +1010,16 @@ function statNames(g: Globals): CareerStats["names"] {
     }
     if (out.length !== THPS3_STATS.length) throw new FormatError(`casmenu.qb: ${out.length} stat rows, 9 expected`);
     return out;
+}
+
+// (round PHYS17) The skater's exception list: THPS3.exe makes the skater's exception records once, in the order of the
+// global `Exceptions` (tricks.qb; 0x004ABA60 -> 0x0048FB70), and its exception step (0x0048F820) runs the reached ones
+// in that order - the career's physics `exceptions`, the engine's exceptions_at_object_step order. Empty without it.
+export function readExceptionOrder(qbs: readonly qb.QbFile[]): string[] {
+    const g = new Globals(qbs);
+    const list = g.value("Exceptions");
+    if (!Array.isArray(list)) return [];
+    return list.flatMap((v) => (v instanceof qb.Name ? [g.name(v.value)] : []));
 }
 
 // The career's starting stats: the custom skater's (skater_profile.qb master_skater_list, name=custom - the skater the
@@ -1244,6 +1256,7 @@ export function careerJson(
     career: Career,
     ported: ReadonlyMap<string, PortedLevel>,
     stats?: CareerStats,
+    exceptions: readonly string[] = [],
 ): Record<string, unknown> {
     const listed = career.levels.filter((l) => ported.has(l.loadScript.toLowerCase()));
     const of = (l: CareerLevel): PortedLevel => ported.get(l.loadScript.toLowerCase())!;
@@ -1319,7 +1332,13 @@ export function careerJson(
         // (the career's own stats and stat points, put on the skater while it runs - readCareerStats)
         ...(stats !== undefined ? { stats } : {}),
         // (round CAREERPHYSICS: THPS3's skater physics - its physics.qb, staged beside the career as PHYSICS_FILE)
-        physics: { qb: PHYSICS_FILE, source: "THPS3 Data\\Scripts\\physics.qb", engine: PHYSICS_ENGINE },
+        // (round PHYS17: and its skater's exception list - readExceptionOrder)
+        physics: {
+            qb: PHYSICS_FILE,
+            source: "THPS3 Data\\Scripts\\physics.qb",
+            engine: PHYSICS_ENGINE,
+            ...(exceptions.length ? { exceptions } : {}),
+        },
         levels,
         left_out: leftOut,
     };

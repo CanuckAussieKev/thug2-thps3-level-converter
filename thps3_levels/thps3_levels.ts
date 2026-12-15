@@ -5081,7 +5081,12 @@ ${thps3Career.loadCamerasScript(name, usedCameras)}`,
     }
     if (careerLevels.size) {
         fs.mkdirSync(path.join(out, "careers"), { recursive: true });
-        const json = thps3Career.careerJson(career, careerLevels, careerStats);
+        const json = thps3Career.careerJson(
+            career,
+            careerLevels,
+            careerStats,
+            thps3Career.readExceptionOrder(globalQbs),
+        );
         // (round SAVEIMPORT) THPS3's own save imported into the career: where it is, how its bits map (thps3_save.ts)
         const saveConstants = new careerSave.SaveConstants(globalQbs);
         const saveImport = thps3Save.saveImport(

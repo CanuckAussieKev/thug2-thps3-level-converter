@@ -131,6 +131,37 @@ export function perSkater(spec: SaveImport, start: Record<string, Record<string,
     };
 }
 
+// (round T3LOAD) THPS3's saved created skaters - its Load Skater's and Create-a-Skater's Save changes' files: where they
+// are (the path builder 0x004147E0 for the type 0xFFC529F4: Data\Settings\Cas\<name>.cas; the files menu lists
+// /Cas/*.cas, 0x0044D930), written as main.opt is (0x00414D50: the name typed as a C string, then one structure - the
+// save import's names) holding every skater that isn't a pro (0x004BE7B0: the custom skater) under its name, each as a
+// skater of main.opt (0x004BC950: version_number 1, Appearance, info, Career, DeckFlags). Loading one (0x004BE840) makes
+// the custom skater the current one and needs version_number 1; its Career's words: GoalFlags and LevelFlags 16 levels
+// x 2 words, GlobalFlags 8 words (0x004BB370 / 0x004BB570).
+export const CAS_FOLDER = ["Data", "Settings", "Cas"];
+export interface CasFiles {
+    path: string;
+    pattern: string;
+    skater: string;
+    version: number;
+    goal_words: number;
+    level_flag_words: number;
+    global_words: number;
+    source: string;
+}
+export function casFiles(folder: string): CasFiles {
+    return {
+        path: folder,
+        pattern: "*.cas",
+        skater: "custom",
+        version: 1,
+        goal_words: 32,
+        level_flag_words: 32,
+        global_words: 8,
+        source: "THPS3.exe 0x004147E0 (the path), 0x00414D50 (the file), 0x004BE7B0 / 0x004BC950 (the skaters written), 0x004BE840 (loading one), 0x004BB570 (its Career's words)",
+    };
+}
+
 // node thps3_save.ts <save (main.opt)> <careers/thps3.json>: what the save would import into the career.
 function main(): undefined {
     const [save, json] = process.argv.slice(2);

@@ -4847,6 +4847,8 @@ ${thps3Career.loadCamerasScript(name, usedCameras)}`,
             path.resolve(resolveInstall(args.thps3, "thps3"), ...thps3Save.SAVE_FILE),
         );
         json.save_import = saveImport;
+        // (round T3LOAD) THPS3's saved created skaters (Load Skater, Save changes - thps3_save.ts casFiles)
+        json.cas_files = thps3Save.casFiles(path.resolve(resolveInstall(args.thps3, "thps3"), ...thps3Save.CAS_FOLDER));
         // (round PERSKATER) what THPS3 kept per skater: each skater its own career and stats (thps3_save.ts perSkater)
         json.per_skater = thps3Save.perSkater(saveImport, thps3Career.readSkaterStarts(globalQbs));
         // (round CAREERPHYSICS) THPS3's physics.qb beside the career (its `physics`)

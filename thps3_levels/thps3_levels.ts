@@ -69,6 +69,7 @@ import * as thps3Cameras from "./thps3_cameras.ts";
 import * as thps3Career from "./thps3_career.ts";
 import * as careerScripts from "./thps3_career_scripts.ts";
 import * as thps3Links from "./thps3_links.ts";
+import * as thps3Movies from "./thps3_movies.ts";
 import * as thps3Music from "./thps3_music.ts";
 import * as thps3Particles from "./thps3_particles.ts";
 import { Thps3Peds } from "./thps3_peds.ts";
@@ -1165,6 +1166,18 @@ export function convertWorld(
 }
 
 // --- nodes ---------------------------------------------------------------------------------------------------------
+
+// (round T3CHEATS3) Every .qb file of the staging folder's levels (levels\<level>\*.qb), read.
+function stagedLevelCode(out: string): Buffer[] {
+    const levels = path.join(out, "levels");
+    if (!fs.existsSync(levels)) return [];
+    return fs
+        .readdirSync(levels, { withFileTypes: true })
+        .filter((e) => e.isDirectory())
+        .map((e) => e.name)
+        .sort(compareStr)
+        .flatMap((level) => sortedGlobQb(path.join(levels, level)).map((f) => fs.readFileSync(f)));
+}
 
 function sortedGlobQb(dir: string): string[] {
     // sorted(glob(<dir>\*.qb)): Windows' glob matches the extension in any case, skips names starting with "."
@@ -4180,7 +4193,6 @@ export function writeLevelQb(
     // (round NODROP: a stream component on every object whose scripts play streams on it - THPS3's objects could all
     // play them; the stream commands are kept since - nodes.supportStreams)
     const [streamText, streams] = nodes.supportStreams(text, scripts, port?.thug2.bodies ?? null);
-    if (port !== null) for (const c of streamPack.streamsPlayed(scripts.values())) port.streams.add(c);
     if (streams)
         print(`  ${path.win32.basename(file)}: ${streams} object(s) given a stream component (SupportStreams)`);
     const [netText, marked] = nodes.netGameNodes(streamText, scripts, netRestarts); // (PC-THPS3-4: netRestarts)
@@ -4981,7 +4993,6 @@ ${thps3Career.loadCamerasScript(name, usedCameras)}`,
                 ])
                     scriptNamesAll.set(qb.checksum(t), t);
                 fs.writeFileSync(careerPath, scriptPort.appendScripts(read(careerPath), ownScripts, scriptNamesAll));
-                for (const c of streamPack.streamsPlayed(ownScripts.values())) port.streams.add(c); // (round NODROP)
             }
             // (round NOHIDE: the career's copies of the level's scripts - loaded after them - read as the career has
             // them, by the same rule as the level's)
@@ -5076,10 +5087,16 @@ ${thps3Career.loadCamerasScript(name, usedCameras)}`,
         );
         // (round C4MUSIC) THPS3's soundtrack: its songs into streams\music, the career's playlist (thps3_music.ts)
         json.music = thps3Music.writeMusic(args.thps3, out, report);
+        // (round T3CHEATS3, D-91) THPS3's movies: movies\bik\thps3_<name>.mpg (thps3_movies.ts)
+        thps3Movies.writeMovies(args.thps3, out, report);
         fs.writeFileSync(path.join(out, "careers", "thps3.json"), `${JSON.stringify(json, null, 2)}\n`);
         report.push(`career: careers/thps3.json (${careerLevels.size} levels)`);
     }
-    // (round NODROP) THPS3's streams the levels' scripts play: the stream pack
+    // (round NODROP) THPS3's streams the levels' scripts play: the stream pack. (round T3CHEATS3: read from every
+    // level's finished .qb files in the staging folder - their scripts, node arrays and structures, so a stream named
+    // by a random's choices or given to a parameter (the peds' node-given voices) is in it too: core streamsPlayed;
+    // the levels of an earlier convert kept in the folder count as well)
+    if (port !== null) for (const c of streamPack.streamsPlayed(stagedLevelCode(out))) port.streams.add(c);
     if (port?.streams.size)
         thps3Music.writeStreams(args.thps3, out, port.streams, streamPack.thug2Streams(args.thug2), report);
     // (round T3GLASS) THPS3's sounds the scripts load: .snd files under sounds\thps3

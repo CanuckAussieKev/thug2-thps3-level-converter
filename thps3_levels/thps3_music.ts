@@ -125,7 +125,7 @@ export function writeMusic(thps3Dir: string, out: string, report: string[]): Son
     return songs;
 }
 
-// (round NODROP) THPS3's streams the levels' scripts play (Obj_PlayStream / PlayStream <name>: their stream commands
+// (round NODROP) THPS3's streams the levels' scripts play (Obj_PlayStream / PlayStream - core streamsPlayed: names, randoms, parameters; their stream commands
 // are kept since this round - core script_port) as a stream pack: each Data\Streams\<folder>\<name>.mp3 decoded and
 // encoded as Bink audio (THUG2's stream format), into <staging>\streams\thps3\ (core stream_pack.ts), which
 // make_menu_level installs and the engine adds to its streams. A stream THUG2 has already (`thug2Has`) stays THUG2's;

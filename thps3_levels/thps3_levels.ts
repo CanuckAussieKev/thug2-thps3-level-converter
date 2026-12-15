@@ -2330,6 +2330,8 @@ export function portScripts(
         // script called without arguments gets none, as THPS3 and THUGPRO call them - no inherited parameters since
         // round TPGOALS)
         {
+            // (round CAREERGLOBALS: a global of THUG2's name is THPS3's own copy)
+            scopeGlobals: "thps3",
             provided,
             proximInside: true,
             undrawn,
@@ -2447,6 +2449,7 @@ export function portScripts(
                 allNames,
                 names,
                 {
+                    scopeGlobals: "thps3", // (round CAREERGLOBALS)
                     // (round WATERKILL: not the kill zones' trigger scripts - THPS3's own in the career, killZoneRoots)
                     provided: [...provided]
                         .filter((s) => !killZoneSet.has(s))

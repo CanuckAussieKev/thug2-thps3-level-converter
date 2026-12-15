@@ -976,6 +976,8 @@ export const PHYSICS_ENGINE: readonly string[] = [
     "renderware_collision", // 0x0051D690: RenderWare's line-triangle test - a face met up to 1e-5 of its size past its edges (det x -1e-5 .. det x 1.00001, det > 1e-8) - and its normal (v1 - v0) x (v2 - v0) made unit by the table inverse square root 0x00558BB0 (the table 0x00558D00), unit only to about 6e-5; the skater's up taken from it as it is
     "ground_kept_at_contact", // 0x004A7120 (0x004A7395-0x004A73B7): the frame's last ground feeler puts a skater more than 0.001 under the ground on its hit, no 0.001 over it
     "uber_frig_straight_back", // 0x004A7120 (0x004A76CF-0x004A76EE): no ground under the skater at the frame's end - back at the frame's start exactly, the velocity negated (0x004A7750), no offset per try, no nudge; never on a rail outside the park editor (0x004A76BB)
+    "ground_backwards_undoes_turn", // 0x0049E5E0 (0x0049E6A8-0x0049E70F), from the ground step 0x004A2130: rolling backwards (the unit velocity against the facing) after the turn 0x0049C130, both matrices back to the display matrix the update began with (saved at 0x004A8816) - the frame's turn undone - then the velocity along that facing
+    "wait_anim_after_advance", // 0x004A8894-0x004A891F: the skater's WaitAnim checked in its update right after the script (0x00427940), against the animation's time already moved (0x00482050 vs the wait at +0x62C) - the script goes on the frame after it is reached
 ];
 
 function statNames(g: Globals): CareerStats["names"] {

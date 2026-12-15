@@ -1758,6 +1758,11 @@ export class PortedNodes {
     readonly animals = new Set<string>(); // THUG2 animal skeletons used (their animations loaded: loadAnimsNs)
     readonly ownSets = new Map<string, Set<string>>(); // THPS3's people: animation set -> its models the level has
     readonly ownProfiles = new Set<number>();
+    // (round CASSETTE3, port decision D-95e) THPS3's own people running their own THPS3 TriggerScript (pedestrian()):
+    // node name -> [its script, its animation set]; and the animations those scripts play, per set (portScripts:
+    // careerScripts.pedAnims over the translated scripts - the level's set scripts load them, Thps3Peds.careerSetScript)
+    readonly ownScriptPeds = new Map<number, { script: number; set: string }>();
+    readonly ownSetAnims = new Map<string, Set<number>>();
     readonly proxims: [number, number][] = []; // [node name, THPS3 script] - their TriggerScript set by portScripts
     readonly counts = new Map<string, number>();
     private index: Map<QbValue, number> | null = null;
@@ -2078,6 +2083,43 @@ export class PortedNodes {
             this.ownProfiles.add(qb.checksum(own.profile));
             this.count("peds as THPS3's own people");
         }
+        // (round CASSETTE3, port decision D-95e - ports drop nothing) THPS3's own person keeps its own TriggerScript, as
+        // THPS3 runs it: translated as run by a ped (scriptPort.PED - portScripts, with the animations of its set, which
+        // the level's set script loads under THPS3's names), its waypoint links, no THUG2 ped logic (its script moves it
+        // - as the career's goal peds since round T3PEDS). Before, every ped ran THUG2's ped AI (PED_WALK / PED_STAND)
+        // in place of its own script: the skate shop's rasta stood still where THPS3's JKU_SkateShop_Ped01 walked him
+        // round the shop. THUG2's stand-ins stay for the people THPS3 gave no script and those that aren't THPS3's own
+        // (the crowds; a model not found - they can't play THPS3's animations).
+        const trigger = node.get("TriggerScript");
+        const name = node.get("Name");
+        if (script === null && own !== null && trigger instanceof Name && name instanceof Name) {
+            this.ownScriptPeds.set(name.value, { script: trigger.value, set: own.set });
+            this.count("peds running their own THPS3 scripts");
+            return this.made(
+                [
+                    ...this.base(node, "Pedestrian"),
+                    [key(n, "Type"), key(n, rig.type)],
+                    ...this.flags(node),
+                    [null, key(n, "NoPedLogic")],
+                    [key(n, "skeletonName"), key(n, rig.skeleton)],
+                    [key(n, "AnimName"), key(n, rig.anims)],
+                    ...(rig.reference ? [[key(n, "ReferenceChecksum"), key(n, rig.reference)] as qb.Entry] : []),
+                    [key(n, "profile"), key(n, profile)],
+                    [key(n, "SuspendDistance"), 0],
+                    [key(n, "lod_dist1"), 200],
+                    [key(n, "lod_dist2"), 201],
+                    ...(links ? [[key(n, "Links"), links] as qb.Entry] : []),
+                ],
+                node,
+                scriptPort.PED,
+            );
+        }
+        if (trigger instanceof Name)
+            this.count(
+                own === null
+                    ? "peds with a THPS3 script of their own run as THUG2's stand-ins (not THPS3's own people)"
+                    : "peds with a THPS3 script of their own run as THUG2's stand-ins (crowds)",
+            );
         const entries: qb.Entry[] = [
             ...this.base(node, "Pedestrian"),
             [key(n, "Type"), key(n, rig.type)],
@@ -2317,11 +2359,22 @@ export function portScripts(
     const restarts = scriptPort.restartScripts(array);
     const skaterGoto = (current: () => number | null): ((toks: scriptPort.Tok[]) => scriptPort.Tok[] | null) =>
         skaterGotoRewrite(holds, restarts, current);
+    // (round CASSETTE3, D-95e: THPS3's people running their own scripts - PortedNodes.ownScriptPeds - bring THPS3's
+    // people's behaviours they call (careerScripts.PED_SOURCES) and keep THPS3's animation commands that name an
+    // animation of their sets, as the career's goal peds - careerScripts.animRewrites / PED_ANIM_COMMANDS)
+    const ownPedAnims =
+        made.ownScriptPeds.size && port.peds
+            ? new Set(
+                  [...new Set([...made.ownScriptPeds.values()].map((p) => p.set))].flatMap((set) => [
+                      ...port.peds!.setAnimNames(set),
+                  ]),
+              )
+            : null;
     let freeTr: scriptPort.Translator | null = null;
     const tr = new scriptPort.Translator(
         sources,
         port.thug2,
-        (label) => allowed.has(label),
+        (label) => allowed.has(label) || (ownPedAnims !== null && careerScripts.PED_SOURCES.includes(label)),
         nodeNames,
         allNames,
         names,
@@ -2341,6 +2394,7 @@ export function portScripts(
                     ...ROTATION_REWRITES,
                     ...createOnce,
                     ...PAUSE_REWRITES,
+                    ...(ownPedAnims !== null ? careerScripts.animRewrites(ownPedAnims) : []),
                     [qb.checksum("MakeSkaterGoto"), skaterGoto(() => freeTr?.translating ?? null)],
                 ]),
                 freeStyles,
@@ -2348,7 +2402,7 @@ export function portScripts(
             ),
             shownPrefixes: shown,
             auditPart: "free skate",
-            keptIn: FREE_SKATE_KEPT,
+            keptIn: [...FREE_SKATE_KEPT, ...(ownPedAnims !== null ? careerScripts.PED_ANIM_COMMANDS : [])],
             // (round NODROP: a game object's stream commands kept - writeLevelQb's nodes.supportStreams gives the objects
             // that run them the component)
             components: { [scriptPort.OBJECT]: ["stream"] },
@@ -2388,6 +2442,13 @@ export function portScripts(
     made.counts.set("waypoint scripts on THUG2 stand-ins' paths (taken off)", spawns.standIn);
     made.counts.set("waypoint scripts nothing can run (taken off)", pathSpawns.dropSpawns(spawns) - spawns.standIn);
     const out = tr.run(roots);
+    // (round CASSETTE3) the animations the own-script peds' scripts play, per set: the level's set scripts load them
+    made.ownSetAnims.clear();
+    for (const p of made.ownScriptPeds.values()) {
+        const set = made.ownSetAnims.get(p.set) ?? new Set<number>();
+        for (const a of careerScripts.pedAnims(out, [p.script], tr.globals)) set.add(a);
+        made.ownSetAnims.set(p.set, set);
+    }
     // (round LEFTOUT34B: free skate's message styles - a THPS3 global of a THUG2 script's name is never brought, as the
     // career's below)
     for (const g of [...tr.usedGlobals]) if (port.thug2.scripts.has(g)) tr.usedGlobals.delete(g);
@@ -2514,8 +2575,10 @@ export function portScripts(
             ...port.careerGoalScripts.map((s): [number, scriptPort.Context] => [s, scriptPort.NONE]),
             ...port.careerCompRoots.map((s): [number, scriptPort.Context] => [s, scriptPort.SKATER]),
         ];
+        // (round CASSETTE3: the own-script peds' scripts are the career peds' - pedTr below -, not the skater's copy's)
+        const ownPedScripts = new Set([...made.ownScriptPeds.values()].map((p) => p.script));
         const careerOut = careerTr.run([
-            ...roots,
+            ...roots.filter(([s, context]) => !(context === scriptPort.PED && ownPedScripts.has(s))),
             ...killRoots,
             ...goalScriptRoots.filter(([s]) => careerTr.canBring(s)),
         ]);
@@ -2555,7 +2618,14 @@ export function portScripts(
         const probe = translator(new Map(names), animsOf(pedSets.values()), "career peds").run(
             [...pedScripts.values()].map(pedRoot),
         );
-        const goalPeds = careerScripts.goalPeds(new Map([...careerOut, ...probe]), pedScripts, objectScripts);
+        // (round CASSETTE3, D-95e: and every ped the level runs with its own script - PortedNodes.ownScriptPeds -, in the
+        // career's copy of its scripts too)
+        const goalPeds = [
+            ...new Set([
+                ...careerScripts.goalPeds(new Map([...careerOut, ...probe]), pedScripts, objectScripts),
+                ...[...made.ownScriptPeds.keys()].filter((p) => pedScripts.has(p)),
+            ]),
+        ];
         const pedTr = translator(
             careerNames,
             animsOf(goalPeds.flatMap((p) => (pedSets.has(p) ? [pedSets.get(p)!] : []))),
@@ -2648,9 +2718,10 @@ export function portScripts(
             // Obj_FollowPathLinked / Obj_StartAlongPath - they played GunRun on the spot. THPS4's peds running their
             // own scripts are made so - thps4_scripts.ts scriptedPed.)
             const entries: qb.Entry[] = node.entries.filter(
-                ([k]) =>
-                    k === null ||
-                    (k.value !== qb.checksum("TriggerScript") &&
+                ([k, v]) =>
+                    (k === null && !(v instanceof Name && v.value === qb.checksum("NoPedLogic"))) ||
+                    (k !== null &&
+                        k.value !== qb.checksum("TriggerScript") &&
                         k.value !== qb.checksum("Links") &&
                         k.value !== qb.checksum("PedAI_Type")),
             );
@@ -2673,7 +2744,7 @@ export function portScripts(
         }
         careerAll = careerOut;
         port.careerPedReport =
-            `career peds (their own THPS3 scripts reach a goal): ${pedLines.join(", ") || "none"}` +
+            `career peds (their own THPS3 scripts - every one the level runs, and those reaching a goal): ${pedLines.join(", ") || "none"}` +
             (pedConflicts ? `; ${pedConflicts} scripts run by the skater too (theirs kept)` : "") +
             (anims.length ? `; animations: ${anims.join(", ")}` : "");
         // (TPN-THPS3's replacements of ours: kept - THUGPRO's version stays the level's)
@@ -3683,6 +3754,30 @@ export function careerStartNodes(
     return out;
 }
 
+// (round CAREERFE) The names a game's script files give by text (a string) or by name (their checksum tables), by checksum.
+export function scriptTextNames(files: readonly Buffer[]): Map<number, string> {
+    const out = new Map<number, string>();
+    for (const data of files)
+        for (const [, t, p] of qb.tokens(data)) {
+            const text =
+                t === 0x2b
+                    ? p.subarray(4, p.length - 1).toString("latin1")
+                    : t === 0x1b || t === 0x1c
+                      ? qb.rstripNul(p).toString("latin1")
+                      : undefined;
+            // (a name is plain ASCII - a text's other characters are words on screen)
+            if (text === undefined || !/^[\x21-\x7e]+$/.test(text)) continue;
+            if (!out.has(qb.checksum(text))) out.set(qb.checksum(text), text);
+        }
+    return out;
+}
+// (round CAREERFE) The level's cameras (its .bsp's) its game's scripts name, by those names.
+export function scriptCameraNames(bsp: Buffer, bspFile: string, named: ReadonlyMap<number, string>): string[] {
+    return thps3Cameras
+        .readCameras(bsp, bspFile)
+        .flatMap((cam) => (cam.frames.length && named.has(cam.checksum) ? [named.get(cam.checksum)!] : []));
+}
+
 // The cameras of `names` the level's .bsp has (as the career's: its length in 60ths of a second), by name.
 function levelCameraFiles(
     names: Iterable<string>,
@@ -4183,7 +4278,15 @@ export function convertNodeArray(
     }
     if (port !== null && made !== null) {
         const own = port.peds
-            ? [...made.ownSets].sort((a, b) => compareStr(a[0], b[0])).map(([set]) => port.peds!.setScript(set))
+            ? [...made.ownSets]
+                  .sort((a, b) => compareStr(a[0], b[0]))
+                  .map(([set]): [string, string] => {
+                      // (round CASSETTE3: with the animations its people's own scripts play, under THPS3's names)
+                      const played = made.ownSetAnims.get(set);
+                      if (played === undefined) return port.peds!.setScript(set);
+                      const [script, text] = port.peds!.careerSetScript(set, played, names);
+                      return [script, text];
+                  })
             : [];
         // (round T3CARS: THPS3's vehicles' skeleton - thps3_vehicles.ts)
         if (made.madeVehicles) own.push(thps3Vehicles.skeletonScript());
@@ -4454,6 +4557,9 @@ export function cmdConvert(args: Args): void {
     const scriptEdits = freeSkateEdits(profile);
     const edit = (data: Buffer): Buffer => editScripts(data, scriptEdits);
     const globalQbs = scriptNames(args.thps3, edit);
+    // (round CAREERFE) the names the game's scripts give anything by text or by name - a level's cameras among them are
+    // ported (scriptCameraNames)
+    const namedInScripts = scriptTextNames(sortedGlobQb(scriptsDir).map(read));
     let port: Port | null = null;
     if (!args.noScripts) {
         // (round NODROP: every script THPS3 defines, in any of its files - a script it defines nowhere is no drop)
@@ -4683,8 +4789,14 @@ export function cmdConvert(args: Args): void {
         if (port !== null) text += `\n${careerScripts.playCamNs()}\n`;
         // (round LEFTOUT34B: the cameras free skate's scripts play - written beside the level, loaded by the level's
         // LoadCameras; the career's LoadCameras, which replaces it, loads them too)
-        const levelCameras = port?.levelCameras.size
-            ? levelCameraFiles(port.levelCameras, read(files.get("bsp")!), files.get("bsp")!)
+        // (round CAREERFE: and every camera of the level's .bsp the game's scripts name - THPS3's front end played its skate
+        // shop's (mainmenu.qb's Cam_MainMenu01..., frontendcamanims.qb's Cam_CASHead01_Anim...) from its global scripts,
+        // which no level script reaches)
+        const scriptCameras =
+            port === null ? [] : scriptCameraNames(read(files.get("bsp")!), files.get("bsp")!, namedInScripts);
+        const cameraNames = new Set([...(port?.levelCameras ?? []), ...scriptCameras]);
+        const levelCameras = cameraNames.size
+            ? levelCameraFiles(cameraNames, read(files.get("bsp")!), files.get("bsp")!)
             : [];
         for (const cam of levelCameras)
             fs.writeFileSync(

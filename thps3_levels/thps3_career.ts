@@ -979,6 +979,7 @@ export const PHYSICS_ENGINE: readonly string[] = [
     "ground_backwards_undoes_turn", // 0x0049E5E0 (0x0049E6A8-0x0049E70F), from the ground step 0x004A2130: rolling backwards (the unit velocity against the facing) after the turn 0x0049C130, both matrices back to the display matrix the update began with (saved at 0x004A8816) - the frame's turn undone - then the velocity along that facing
     "turn_angle_acos_unclamped", // 0x0040FFB0 (_CIacos at 0x004100F9 unclamped): the turn about an axis NaN when its unit vectors' dot product came out past 1 by rounding - the side collisions' turn along a wall (0x004A1A00 at 0x004A1DEC), the turn down a slope (0x0049DA80 at 0x0049DB4D) and the turn to face along a vert ramp (0x0049C4C0 at 0x0049C895) then take their whole rate for the frame, the way positive
     "play_anim_steps_at_once", // 0x005043F0 (PlayAnim 0x0048D570 -> 0x00482110) ends with the animation's frame step (0x005291B0 with 0x00502EE0 at 0x005045AE) and the skater update's end steps it again (0x004A8E10 -> 0x00503D40): a new animation is 2 frames in after its first frame - its WaitAnim / AnimFinished a frame sooner
+    "bash_sets_speed", // 0x004B4800 (from the skater update at 0x004A888F while +0x5FB9 is set, -> 0x00482BD0): the bash sets the animation's speed every frame it is on - 1 + presses x BashSpeedupFactor, at most BashMaxPercentSpeedup % - when 0.05 or more off; the skater's reset turns it on (0x004ACFE0 at 0x004AD1F3)
 ];
 
 function statNames(g: Globals): CareerStats["names"] {

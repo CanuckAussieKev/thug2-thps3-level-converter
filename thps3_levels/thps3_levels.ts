@@ -61,6 +61,7 @@ import * as compat from "thug2-thugpro-compat/profile.ts";
 import * as thugproGoals from "thug2-thugpro-compat/thugpro_goals.ts";
 import * as thugproKills from "thug2-thugpro-compat/thugpro_kills.ts";
 import * as collfix from "./collfix.ts";
+import * as gameFlowStart from "./game_flow_start.ts";
 import { installPath } from "./install_path.ts";
 import { rewriteSources } from "./source_rewrites.ts";
 import * as thps3 from "./thps3.ts";
@@ -3603,6 +3604,33 @@ export function netRailsScript(level: string, rails: readonly string[], setup: s
     return [text, setup.slice(0, end) + call + setup.slice(end)];
 }
 
+// (round ZFSHOP2) The setup script with the game flow's start state added (game_flow_start.ts: what THPS3's
+// InitializeGameFlow surely does to the level's nodes when it starts - the skate shop's TV pictures hidden but one),
+// after the level's own start scripts (THPS3 ran it after the level's load script); one made when the level had none.
+// [setup, report line or ""].
+export function withGameFlowStart(
+    level: string,
+    base: string,
+    gameQbs: readonly QbFile[],
+    converted: readonly Struct[],
+    names: Names,
+    setup: string | null,
+): [string | null, string] {
+    const kept = new Set<number>();
+    for (const n of converted) if (n.get("Name") instanceof Name) kept.add(nameOf(n));
+    const changes = gameFlowStart
+        .gameFlowStart(gameQbs, converted, names, qb.checksum(`Load_${base}`))
+        .filter((ch) => kept.has(ch.name));
+    if (!changes.length) return [setup, ""];
+    const lines = gameFlowStart.flowStatementsNs(changes, names);
+    const report =
+        `game flow's start state (${gameFlowStart.LEVEL_START_FLOW}): ${changes.length} nodes - ` +
+        [...new Set(changes.map((ch) => ch.by))].join(", ");
+    if (setup === null) return [`script ${level}_setup {\n${lines}}\n`, report];
+    const end = setup.lastIndexOf("}");
+    return [setup.slice(0, end) + lines + setup.slice(end), report];
+}
+
 const startsWithAny = (text: string | undefined, prefixes: readonly string[]): boolean => {
     const low = (text ?? "").toLowerCase();
     return low !== "" && prefixes.some((p) => low.startsWith(p));
@@ -4160,6 +4188,8 @@ export function convertNodeArray(
     const netRails: string[] = [];
     const railReport = appendRails(converted, names, ctfCompat.edits?.rails ?? [], netRails, addedNodes); // (TP-18)
     let netRailsText = "";
+    let flowReport = "";
+    [setup, flowReport] = withGameFlowStart(name, base, globalQbs, converted, names, setup); // (round ZFSHOP2)
     [netRailsText, setup] = netRailsScript(name, netRails, setup); // (TP-18: network games only - round PHYS6)
     const spawnReport = applySpawns(converted, names, ctfCompat.spawns); // (TP-12)
     const triggers = nodes.killTriggerNames(converted, kills);
@@ -4251,6 +4281,7 @@ export function convertNodeArray(
     if (editReport) report += `\n  ${editReport}`;
     if (linksReport) report += `\n  ${linksReport}`;
     if (railReport) report += `\n  ${railReport}`;
+    if (flowReport) report += `\n  ${flowReport}`;
     if (prefixReport) report += `\n  ${prefixReport}`;
     for (const line of newReport) report += `\n${line}`;
     return [text, hidden, triggers, report, scripts, setup !== null];

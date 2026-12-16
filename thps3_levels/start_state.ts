@@ -120,7 +120,13 @@ function opOf(line: qb.Statement): Op | null {
     return { command, name: null, prefix: null };
 }
 
-export function startState(level: LevelScripts, roots: readonly number[]): Map<number, NodeStart> {
+// `conditions`: commands whose value is known where the roots run, besides offline free skate's (round ZFSHOP2: the
+// game flow's InFrontEnd, OnServer - game_flow_start.ts).
+export function startState(
+    level: LevelScripts,
+    roots: readonly number[],
+    conditions: ReadonlyMap<number, boolean> = new Map(),
+): Map<number, NodeStart> {
     const state = new Map<number, NodeStart>();
     const byPrefix: [string, number][] = [];
     for (const n of level.nodes) {
@@ -167,7 +173,8 @@ export function startState(level: LevelScripts, roots: readonly number[]): Map<n
         if (i >= line.length || line[i]![0] !== 0x16) return null;
         const command = u32(line[i]![1]);
         let value: boolean | null = null;
-        if (FALSE_CONDITIONS.has(command)) value = false;
+        if (conditions.has(command)) value = conditions.get(command)!;
+        else if (FALSE_CONDITIONS.has(command)) value = false;
         else if (command === c("GotParam")) value = false;
         else if (command === c("GetFlag")) {
             const op = line.findIndex(([t, p], k) => k > i && t === 0x16 && u32(p) === c("flag"));

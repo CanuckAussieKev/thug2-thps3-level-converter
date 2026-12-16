@@ -4573,6 +4573,8 @@ export function cmdConvert(args: Args): void {
     }
     const careerLevels = new Map<string, thps3Career.PortedLevel>();
     const goalModels = new Set<string>();
+    // (the game's script files' scripts that run in each level, by its folder's name in lower case - read once)
+    let runsIn: Map<string, common.ScriptFile[]> | null = null;
     for (const folderName of wanted) {
         const row = table.get(folderName.toLowerCase());
         const folder = findFolder(levelsDir, folderName);
@@ -4926,7 +4928,9 @@ export function cmdConvert(args: Args): void {
         // (round NOHIDE: no proximity hiding - core proxim_hide.ts; it replaced CULL2's ShownSide)
         report.push(`  ${proximHide.noHideFolder(levelDir, name)}`);
         // (z-fighting: the scene's coplanar overlaps resolved, once its qb says what is drawn - zfight_resolve.ts)
-        common.resolveZFight(levelDir, name, report, gameScripts);
+        // (round ZFSHOP: only the game's scripts that run in the level - core common.levelGameScripts)
+        runsIn ??= common.levelGameScripts(gameScripts, common.levelFolderScripts(levelsDir));
+        common.resolveZFight(levelDir, name, report, runsIn.get(path.basename(folder).toLowerCase()) ?? []);
         // TPN-THPS3: THUGPRO's models (<staging>\models\..., installed into the overlay's models folder) and what of
         // THUGPRO's wasn't found or didn't match
         for (const [file, data] of tpNew.models) {

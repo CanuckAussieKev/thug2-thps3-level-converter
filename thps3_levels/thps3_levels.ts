@@ -4501,6 +4501,9 @@ export function cmdConvert(args: Args): void {
     // (round CAREERFE) the names the game's scripts give anything by text or by name - a level's cameras among them are
     // ported (scriptCameraNames)
     const namedInScripts = scriptTextNames(sortedGlobQb(scriptsDir).map(read));
+    // (round SHOPCAM4) the game's script files, which show and hide the levels' sectors too - for the z-fighting
+    // resolver (core common.resolveZFight): the skate shop's TV pictures are THPS3's cassette menu's (mainmenu.qb)
+    const gameScripts = sortedGlobQb(scriptsDir).map((p) => ({ file: path.win32.basename(p), data: edit(read(p)) }));
     let port: Port | null = null;
     if (!args.noScripts) {
         // (round NODROP: every script THPS3 defines, in any of its files - a script it defines nowhere is no drop)
@@ -4923,7 +4926,7 @@ export function cmdConvert(args: Args): void {
         // (round NOHIDE: no proximity hiding - core proxim_hide.ts; it replaced CULL2's ShownSide)
         report.push(`  ${proximHide.noHideFolder(levelDir, name)}`);
         // (z-fighting: the scene's coplanar overlaps resolved, once its qb says what is drawn - zfight_resolve.ts)
-        common.resolveZFight(levelDir, name, report);
+        common.resolveZFight(levelDir, name, report, gameScripts);
         // TPN-THPS3: THUGPRO's models (<staging>\models\..., installed into the overlay's models folder) and what of
         // THUGPRO's wasn't found or didn't match
         for (const [file, data] of tpNew.models) {

@@ -2236,7 +2236,7 @@ export function planWaypointSpawns(
     );
     let standIn = 0;
     for (const n of converted) {
-        if (!walkedByStandIn(n) || !(n.get(pathSpawns.SPAWN_SCRIPT) instanceof Name)) continue;
+        if (!walkedByStandIn(n) || pathSpawns.pathScript(n) === null) continue;
         plan.drop.add(n);
         standIn += 1;
     }
@@ -3812,8 +3812,8 @@ export function vehicleScriptRoots(array: readonly QbValue[], names: Names): num
         const node = array[i];
         if (!(node instanceof Struct)) continue;
         if (nodes.classOf(node, names) === "waypoint") {
-            const spawn = node.get(pathSpawns.SPAWN_SCRIPT);
-            if (spawn instanceof Name) out.add(spawn.value);
+            const spawn = pathSpawns.pathScript(node);
+            if (spawn !== null) out.add(spawn.value);
         }
         const links = node.get("Links");
         if (Array.isArray(links))

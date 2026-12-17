@@ -2384,10 +2384,15 @@ export function portScripts(
     made.counts.set("waypoint scripts nothing can run (taken off)", pathSpawns.dropSpawns(spawns) - spawns.standIn);
     const out = tr.run(roots);
     // (round CASSETTE3) the animations the own-script peds' scripts play, per set: the level's set scripts load them
+    // (round ANIMAUDIT: and the scripts the waypoints of their paths run on them - Cruise Ship's loungers lie down to
+    // sunbathe at one)
+    const onPath = new Map<number, number[]>();
+    for (const [object, script] of pathSpawns.pathRunners(array, names))
+        onPath.set(object, [...(onPath.get(object) ?? []), script]);
     made.ownSetAnims.clear();
-    for (const p of made.ownScriptPeds.values()) {
+    for (const [name, p] of made.ownScriptPeds) {
         const set = made.ownSetAnims.get(p.set) ?? new Set<number>();
-        for (const a of careerScripts.pedAnims(out, [p.script], tr.globals)) set.add(a);
+        for (const a of careerScripts.pedAnims(out, [p.script, ...(onPath.get(name) ?? [])], tr.globals)) set.add(a);
         made.ownSetAnims.set(p.set, set);
     }
     // (round LEFTOUT34B: free skate's message styles - a THPS3 global of a THUG2 script's name is never brought, as the
@@ -2520,10 +2525,11 @@ export function portScripts(
             ...port.careerGoalScripts.map((s): [number, scriptPort.Context] => [s, scriptPort.NONE]),
             ...port.careerCompRoots.map((s): [number, scriptPort.Context] => [s, scriptPort.SKATER]),
         ];
-        // (round CASSETTE3: the own-script peds' scripts are the career peds' - pedTr below -, not the skater's copy's)
-        const ownPedScripts = new Set([...made.ownScriptPeds.values()].map((p) => p.script));
+        // (round CASSETTE3, ANIMAUDIT: what a person runs - its own script, a waypoint's on its path - is the career
+        // peds', pedTr below, which keeps their animations; this copy leaves them out)
+        const pedRoots = roots.filter(([, context]) => context === scriptPort.PED);
         const careerOut = careerTr.run([
-            ...roots.filter(([s, context]) => !(context === scriptPort.PED && ownPedScripts.has(s))),
+            ...roots.filter(([, context]) => context !== scriptPort.PED),
             ...killRoots,
             ...goalScriptRoots.filter(([s]) => careerTr.canBring(s)),
         ]);
@@ -2580,7 +2586,10 @@ export function portScripts(
             animsOf(goalPeds.flatMap((p) => (pedSets.has(p) ? [pedSets.get(p)!] : []))),
             "career peds",
         );
-        const pedOut = pedTr.run(goalPeds.map((p) => pedRoot(pedScripts.get(p)!)));
+        const pedOut = pedTr.run([
+            ...goalPeds.map((p) => pedRoot(pedScripts.get(p)!)),
+            ...pedRoots.filter(([s]) => pedTr.canBring(s)),
+        ]);
         let pedConflicts = 0;
         for (const [k, code] of pedOut) {
             const there = careerOut.get(k);
@@ -2619,7 +2628,7 @@ export function portScripts(
         port.careerPeds = goalPeds.map((p) => ({
             name: p,
             script: pedScripts.get(p)!,
-            anims: careerScripts.pedAnims(careerOut, [pedScripts.get(p)!], pedTr.globals),
+            anims: careerScripts.pedAnims(careerOut, [pedScripts.get(p)!, ...(onPath.get(p) ?? [])], pedTr.globals),
         }));
         // Their career copies (the career's .qb's node array - PortedCareer_AddNodes, career-framework R7: a node of a
         // level node's name replaces it): the level's ped node with THPS3's TriggerScript in place of THUG2's ped AI and

@@ -2392,7 +2392,8 @@ export function portScripts(
     made.ownSetAnims.clear();
     for (const [name, p] of made.ownScriptPeds) {
         const set = made.ownSetAnims.get(p.set) ?? new Set<number>();
-        for (const a of careerScripts.pedAnims(out, [p.script, ...(onPath.get(name) ?? [])], tr.globals)) set.add(a);
+        for (const a of careerScripts.pedAnims(out, [p.script, ...(onPath.get(name) ?? [])], tr.globals, port.thug2))
+            set.add(a);
         made.ownSetAnims.set(p.set, set);
     }
     // (round LEFTOUT34B: free skate's message styles - a THPS3 global of a THUG2 script's name is never brought, as the
@@ -2628,7 +2629,12 @@ export function portScripts(
         port.careerPeds = goalPeds.map((p) => ({
             name: p,
             script: pedScripts.get(p)!,
-            anims: careerScripts.pedAnims(careerOut, [pedScripts.get(p)!, ...(onPath.get(p) ?? [])], pedTr.globals),
+            anims: careerScripts.pedAnims(
+                careerOut,
+                [pedScripts.get(p)!, ...(onPath.get(p) ?? [])],
+                pedTr.globals,
+                port.thug2,
+            ),
         }));
         // Their career copies (the career's .qb's node array - PortedCareer_AddNodes, career-framework R7: a node of a
         // level node's name replaces it): the level's ped node with THPS3's TriggerScript in place of THUG2's ped AI and

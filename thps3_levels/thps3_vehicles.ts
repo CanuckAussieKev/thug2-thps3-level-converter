@@ -20,6 +20,7 @@
 // geometry).
 
 import { FormatError } from "thug2-level-converter-core/level_port/binio.ts";
+import { PATH_SCRIPT_KEYS } from "thug2-level-converter-core/level_port/path_spawns.ts";
 import * as qb from "thug2-level-converter-core/level_port/qb.ts";
 import type * as scriptPort from "thug2-level-converter-core/level_port/script_port.ts";
 import { nameTok } from "thug2-level-converter-core/level_port/script_port.ts";
@@ -242,11 +243,11 @@ export function renameScripts(
     return [out, count];
 }
 
-// The nodes' TriggerScript / SpawnObjScript naming a renamed script given its new name; returns the new names used.
+// The nodes' TriggerScript / path script (SpawnObjScript, SwitchObjScript) naming a renamed script given its new name; returns the new names used.
 export function renameNodeScripts(converted: readonly qb.Struct[], renames: ReadonlyMap<number, string>): string[] {
     const used = new Set<string>();
     if (!renames.size) return [];
-    const keys = new Set(["TriggerScript", "SpawnObjScript"].map(qb.checksum));
+    const keys = new Set(["TriggerScript", ...PATH_SCRIPT_KEYS].map(qb.checksum));
     for (const node of converted) {
         node.entries = node.entries.map((e) => {
             const [k, v] = e;

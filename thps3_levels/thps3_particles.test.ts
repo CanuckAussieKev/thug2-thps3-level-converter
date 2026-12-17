@@ -5,8 +5,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checksum } from "thug2-level-converter-core/level_port/qb.ts";
 import { Source, Tok } from "thug2-level-converter-core/level_port/script_port.ts";
+import { rewriteSources } from "thug2-level-converter-core/level_port/source_rewrites.ts";
 import { pack } from "thug2-level-converter-core/lib/struct.ts";
-import { rewriteSources } from "./source_rewrites.ts";
 import { bspParticleSystems, NEVERSOFT_WORLD, type ParticleSystem, readParticleSystems, VERSION } from "./thps3.ts";
 import { loadParticleTexturesNs, PARTICLE_REWRITES, particleShape, particleVisibility } from "./thps3_particles.ts";
 

@@ -16,6 +16,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { FormatError } from "thug2-level-converter-core/level_port/binio.ts";
+import { rewriteBouncyObjects } from "thug2-level-converter-core/level_port/bouncy_object.ts";
 import * as careerSave from "thug2-level-converter-core/level_port/career_save.ts";
 import * as common from "thug2-level-converter-core/level_port/common.ts";
 import { recordDrop, setDropScope } from "thug2-level-converter-core/level_port/drop_audit.ts";
@@ -42,6 +43,7 @@ import {
 import * as scriptEffects from "thug2-level-converter-core/level_port/script_effects.ts";
 import * as scriptPort from "thug2-level-converter-core/level_port/script_port.ts";
 import * as careerTricks from "thug2-level-converter-core/level_port/skater_profile.ts";
+import { rewriteSources } from "thug2-level-converter-core/level_port/source_rewrites.ts";
 import * as staging from "thug2-level-converter-core/level_port/staging.ts";
 import * as streamPack from "thug2-level-converter-core/level_port/stream_pack.ts";
 import * as tex from "thug2-level-converter-core/level_port/tex.ts";
@@ -63,9 +65,7 @@ import * as thugproKills from "thug2-thugpro-compat/thugpro_kills.ts";
 import * as collfix from "./collfix.ts";
 import * as gameFlowStart from "./game_flow_start.ts";
 import { installPath } from "./install_path.ts";
-import { rewriteSources } from "./source_rewrites.ts";
 import * as thps3 from "./thps3.ts";
-import { rewriteBouncyGo } from "./thps3_bouncy.ts";
 import * as thps3Cameras from "./thps3_cameras.ts";
 import * as thps3Career from "./thps3_career.ts";
 import * as careerScripts from "./thps3_career_scripts.ts";
@@ -3893,10 +3893,10 @@ export function convertNodeArray(
                 false,
             );
         const [sources, r] = thps3Links.expandLinks([...port.sources, port.level], array, names, triggers);
-        // (THPS3's BouncyObj_Go as the rigid body's RigidBody_SetVelocities - thps3_bouncy.ts)
+        // (THPS3's BouncyObj_Go as the rigid body's RigidBody_SetVelocities - core bouncy_object.ts)
         let bouncyGo: number;
-        [port.levelSources, bouncyGo] = rewriteBouncyGo(sources);
-        if (port.careerLevelSources !== null) [port.careerLevelSources] = rewriteBouncyGo(port.careerLevelSources);
+        [port.levelSources, bouncyGo] = rewriteBouncyObjects(sources);
+        if (port.careerLevelSources !== null) [port.careerLevelSources] = rewriteBouncyObjects(port.careerLevelSources);
         // (round LEFTOUT34: THPS3's SetParticleSysVisibility as THUG2's Visible / Invisible of the particle object -
         // thps3_particles.ts)
         let particleSwitches: number;

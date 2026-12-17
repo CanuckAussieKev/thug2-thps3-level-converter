@@ -21,9 +21,9 @@ import * as path from "node:path";
 import { checksum } from "thug2-level-converter-core/level_port/qb.ts";
 import { Tok } from "thug2-level-converter-core/level_port/script_port.ts";
 import { readWav, type Wav, writeSnd } from "thug2-level-converter-core/level_port/snd.ts";
+import type { StatementRewrite } from "thug2-level-converter-core/level_port/source_rewrites.ts";
 import { findCaseless, resolveInstall } from "thug2-level-converter-core/lib/install.ts";
 import { installPath } from "./install_path.ts";
-import type { StatementRewrite } from "./source_rewrites.ts";
 
 export const SOUND_FOLDER = "thps3"; // under the overlay's sounds\
 export const LOAD_SOUND = checksum("LoadSound");

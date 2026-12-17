@@ -935,6 +935,8 @@ export function pedAnims(
     scripts: ReadonlyMap<number, Uint8Array>,
     roots: readonly number[],
     globals: ReadonlyMap<number, qb.QbValue> = new Map(),
+    // (round ANIMAUDIT: THUG2's scripts of the names the port doesn't define - the shop clerk's Ped_Idle01)
+    thug2: Pick<scriptPort.Thug2, "calledScripts"> | null = null,
 ): Set<number> {
     const anim = c("Anim");
     const out = new Set<number>();
@@ -943,6 +945,25 @@ export function pedAnims(
     const given = new Map<number, Set<number>>(); // key -> the names the scripts' `key = name` give it
     const named = new Set<number>(); // the globals the scripts name
     const todo = [...roots];
+    const bodies: scriptPort.AnimToken[][] = [];
+    const read = (flat: readonly scriptPort.AnimToken[], choices: (k: number) => readonly number[]): void => {
+        for (let i = 0; i < flat.length; i++) {
+            const { t, p } = flat[i]!;
+            if (t !== 0x16) continue;
+            const v = p.readUInt32LE(0);
+            if (scripts.has(v)) todo.push(v);
+            if (globals.has(v)) named.add(v);
+            if (flat[i + 1]?.t === 0x07 && flat[i + 2]?.t === 0x16 && flat[i - 1]?.t !== 0x2d) {
+                const values = given.get(v) ?? new Set<number>();
+                values.add(flat[i + 2]!.p.readUInt32LE(0));
+                given.set(v, values);
+            }
+            if (v !== anim || flat[i + 1]?.t !== 0x07) continue;
+            const value = scriptPort.animValue(flat, i + 2, choices);
+            for (const n of value.names) out.add(n);
+            for (const n of value.params) params.add(n);
+        }
+    };
     while (todo.length) {
         const s = todo.pop()!;
         if (seen.has(s)) continue;
@@ -951,24 +972,11 @@ export function pedAnims(
         if (code === undefined) continue;
         const toks = [...qb.tokens(code, true)];
         const flat = toks.map(([, t, p]) => ({ t, p }));
-        const choices = rawChoices(toks, true);
-        for (let i = 0; i < toks.length; i++) {
-            const [, t, p] = toks[i]!;
-            if (t !== 0x16) continue;
-            const v = p.readUInt32LE(0);
-            if (scripts.has(v)) todo.push(v);
-            if (globals.has(v)) named.add(v);
-            if (toks[i + 1]?.[1] === 0x07 && toks[i + 2]?.[1] === 0x16 && toks[i - 1]?.[1] !== 0x2d) {
-                const values = given.get(v) ?? new Set<number>();
-                values.add(toks[i + 2]![2].readUInt32LE(0));
-                given.set(v, values);
-            }
-            if (v !== anim || toks[i + 1]?.[1] !== 0x07) continue;
-            const value = scriptPort.animValue(flat, i + 2, choices);
-            for (const n of value.names) out.add(n);
-            for (const n of value.params) params.add(n);
-        }
+        bodies.push(flat);
+        read(flat, rawChoices(toks, true));
     }
+    for (const body of thug2?.calledScripts(bodies, (n) => scripts.has(n)).values() ?? [])
+        read(body, scriptPort.randomChoices(body));
     for (const key of params) for (const v of given.get(key) ?? []) out.add(v);
     for (const g of named) {
         const value = globals.get(g);

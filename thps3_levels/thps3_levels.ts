@@ -65,6 +65,7 @@ import * as thugproKills from "thug2-thugpro-compat/thugpro_kills.ts";
 import * as collfix from "./collfix.ts";
 import * as gameFlowStart from "./game_flow_start.ts";
 import { installPath } from "./install_path.ts";
+import * as soundClash from "./sound_clash.ts";
 import * as thps3 from "./thps3.ts";
 import * as thps3Cameras from "./thps3_cameras.ts";
 import * as thps3Career from "./thps3_career.ts";
@@ -4571,6 +4572,9 @@ export function cmdConvert(args: Args): void {
             args.thps3,
             !args.thug2Peds,
         );
+        // (round GLOBALSFX2: the sounds THUG2 loads at start-up - a sound of THPS3's with such a name is loaded under its own)
+        const thug2 = port.thug2;
+        port.sounds.reset(soundClash.startupNames((n) => thug2.scriptBody(n), thps3Sounds.THUG2_ENTRY));
     }
     // TP-73: THUGPRO's goal scripts, read from its install (none there: no goals_script, as before)
     const tpGoals = port !== null && goalSettings.enabled ? thugproGoals.openThugpro(args.thugpro) : null;
@@ -4764,7 +4768,7 @@ export function cmdConvert(args: Args): void {
                 );
             tpNew.collision = keptCol;
         }
-        const [nodeText, hidden, triggers, nodeReport, scripts, hasSetup] = convertNodeArray(
+        const [nodeText, hidden, triggers, nodeReport, scripts, hadSetup] = convertNodeArray(
             q,
             globalQbs,
             name,
@@ -4783,6 +4787,7 @@ export function cmdConvert(args: Args): void {
             ),
         );
         let text = nodeText;
+        let hasSetup = hadSetup; // (round GLOBALSFX2: a level without a setup script gets one for its sounds)
         // (round LEFTOUT34: the particle objects' textures, from the level's own folder - written below with the tdx)
         if (port !== null) text += thps3Particles.loadParticleTexturesNs(name, port.particleTextures.keys());
         // (the one camera animation free skate's cut scenes play - careerScripts.PLAY_CAM, as the career's)
@@ -4937,6 +4942,37 @@ export function cmdConvert(args: Args): void {
             ),
         );
         text = nodes.withLoadTerrain(text, faceTerrains);
+        // (round GLOBALSFX2) THPS3's start-up sounds the level's scripts name (the career's too, in the career only),
+        // loaded by the level's setup script - thps3_sounds.ts
+        if (port !== null) {
+            const sfx = port.sources.find((src) => src.label === "skater_sfx.qb");
+            const perm = sfx === undefined ? [] : thps3Sounds.permSounds(sfx);
+            const freeWords = [...scripts.values()].map(thps3Sounds.compiledWords);
+            const free = thps3Sounds.soundsNeeded(perm, freeWords);
+            const freeNames = new Set(free.map((x) => x.name));
+            const careerOnly = port.careerScripts.size
+                ? thps3Sounds
+                      .soundsNeeded(perm, [
+                          ...freeWords,
+                          ...[...port.careerScripts.values()].map(thps3Sounds.compiledWords),
+                      ])
+                      .filter((x) => !freeNames.has(x.name))
+                : [];
+            if (free.length || careerOnly.length) {
+                const allNames = new Map<number, string>();
+                for (const src of [...port.sources, port.level])
+                    if (src !== null) for (const [k, v] of src.names) allNames.set(k, v);
+                const loadsName = `${name}_ported_sounds`;
+                let body = thps3Sounds.loadsNs(free, allNames, port.sounds);
+                if (careerOnly.length)
+                    body += `    if GameModeEquals is_ported_career {\n${thps3Sounds.loadsNs(careerOnly, allNames, port.sounds)}    }\n`;
+                text += `script ${loadsName} {\n${body}}\n`;
+                [text, hasSetup] = thps3Sounds.hookStart(text, `${name}_setup`, loadsName, hasSetup);
+                report.push(
+                    `  global sounds: ${free.length} loaded, ${careerOnly.length} more in the career (THPS3's ${perm.length} start-up sounds)`,
+                );
+            }
+        }
         writeLevelQb(
             args.ns,
             text,
@@ -5261,6 +5297,18 @@ ${thps3Career.loadCamerasScript(name, usedCameras)}`,
         thps3Music.writeStreams(args.thps3, out, port.streams, streamPack.thug2Streams(args.thug2), report);
     // (round T3GLASS) THPS3's sounds the scripts load: .snd files under sounds\thps3
     if (port?.sounds.size) thps3Sounds.writeSounds(args.thps3, out, port.sounds, report);
+    // (round GLOBALSFX2) the scripts' names of a sound that was loaded under a name of its own: the new name
+    if (port?.sounds.renamed.size) {
+        const thug2 = port.thug2;
+        const done = soundClash.renameOutput(
+            manifest.levels.map((l) => path.join(out, "levels", String(l.level))),
+            port.sounds.renamed,
+            [...thug2.bodies.keys()].map((k): [number, readonly soundClash.Word[]] => [k, thug2.scriptBody(k) ?? []]),
+        );
+        report.push(
+            `sounds of THUG2's names (${port.sounds.renamed.size}) loaded under their own: ${done.refs} names in ${done.files} files rewritten`,
+        );
+    }
     // THPS3's own people the levels use: models, skeletons, animations, peds.json (thug2-level-converter-core/level_port/ped_models.ts)
     if (port?.peds) report.push(port.peds.write(out));
     portedLevels.writeManifest(path.join(out, portedLevels.MANIFEST), manifest);

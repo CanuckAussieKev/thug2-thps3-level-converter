@@ -416,7 +416,14 @@ test("messages: THPS3's panel / local messages as THPS3's text box in its style 
     const done = rw([word("LaunchLocalMessage"), str("You've found an axe!"), word("panel_message_unknown")])!;
     assert.equal(done.at(-1)!.name(), qb.checksum("panel_message_goal"));
     // (round GOALSWEEP: an icon - the axe "@" - shown as THPS3 drew it, in its slot)
-    const icon = rw([word("LaunchLocalMessage"), word("id"), eq(), word("A01"), str("@"), word("panel_message_PickUp")])!;
+    const icon = rw([
+        word("LaunchLocalMessage"),
+        word("id"),
+        eq(),
+        word("A01"),
+        str("@"),
+        word("panel_message_PickUp"),
+    ])!;
     assert.equal(argValue(icon, "id")!.name(), qb.checksum("A01"));
     assert.equal(argValue(icon, "text")!.p.toString("latin1").replace(/\0+$/, ""), "@");
     rw([word("LaunchLocalMessage"), str("Press X"), word("panel_message_XtoContinue")]);

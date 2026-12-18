@@ -7,8 +7,18 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
 import { checksum } from "thug2-level-converter-core/level_port/qb.ts";
+import type { Source } from "thug2-level-converter-core/level_port/script_port.ts";
 import { Tok } from "thug2-level-converter-core/level_port/script_port.ts";
-import { SoundSet, soundRewrites, writeSounds } from "./thps3_sounds.ts";
+import {
+    hookStart,
+    loadableSounds,
+    loadsNs,
+    permSounds,
+    SoundSet,
+    soundRewrites,
+    soundsNeeded,
+    writeSounds,
+} from "./thps3_sounds.ts";
 
 const name = (n: string): Tok => new Tok(0x16, Buffer.from(new Uint32Array([checksum(n)]).buffer), 0);
 const text = (s: string): Tok => new Tok(0x1b, Buffer.from(`${s}\0`, "latin1"), 0);
@@ -75,4 +85,99 @@ test("writeSounds: the files found under THPS3's Data\\Sounds, case aside, becom
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });
     }
+});
+
+const EOL_TOK = new Tok(0x01, Buffer.alloc(0), 0);
+
+// A start-up script: LoadPermSFX with two sounds.
+function startup(): Source {
+    const scripts = new Map<number, Tok[]>([
+        [
+            checksum("LoadPermSFX"),
+            [
+                name("LoadSound"),
+                text("Skater\\bail04"),
+                name("FLAG_PERM"),
+                EOL_TOK,
+                name("LoadSound"),
+                text("Skater\\GapSound"),
+                name("FLAG_PERM"),
+                EOL_TOK,
+            ],
+        ],
+    ]);
+    return { scripts, names: new Map() } as unknown as Source;
+}
+
+test("permSounds / soundsNeeded: the start-up sounds a script names and doesn't load (round GLOBALSFX)", () => {
+    const perm = permSounds(startup(), "LoadPermSFX");
+    assert.deepEqual(
+        perm.map((s) => s.path),
+        ["Skater\\bail04", "Skater\\GapSound"],
+    );
+    const plays = [
+        { t: 0x16, p: name("Playsound").p },
+        { t: 0x16, p: name("GapSound").p },
+    ];
+    assert.deepEqual(
+        soundsNeeded(perm, [plays]).map((s) => s.path),
+        ["Skater\\GapSound"],
+    );
+    const loads = [
+        { t: 0x16, p: name("LoadSound").p },
+        { t: 0x1b, p: text("thps3\\Skater\\GapSound").p },
+    ];
+    assert.equal(soundsNeeded(perm, [plays, loads]).length, 0);
+});
+
+test("a sound of a name THUG2 loads at start-up loads under a name of its own (round GLOBALSFX2)", () => {
+    const found = new SoundSet();
+    found.reset(new Set([checksum("bail04")]));
+    assert.equal(found.target("Skater\\bail04"), "Skater\\thps3_bail04");
+    assert.equal(found.target("Skater\\GapSound"), "Skater\\GapSound");
+    assert.deepEqual([...found.renamed], [[checksum("bail04"), "thps3_bail04"]]);
+    const out = soundRewrites(found).get(checksum("LoadSound"))!([name("LoadSound"), text("Skater\\bail04")])!;
+    assert.equal(out[1]!.p.toString("latin1"), "thps3\\Skater\\thps3_bail04\0");
+    const perm = permSounds(startup(), "LoadPermSFX");
+    assert.equal(loadsNs(perm, new Map(), found).includes('"thps3\\\\Skater\\\\thps3_bail04"'), true);
+    // named under its new name, and loaded under it: no second load
+    const plays = [
+        { t: 0x16, p: name("Obj_PlaySound").p },
+        { t: 0x16, p: name("thps3_bail04").p },
+    ];
+    assert.deepEqual(
+        soundsNeeded(perm, [plays]).map((s) => s.path),
+        ["Skater\\bail04"],
+    );
+});
+
+test("hookStart: the loader spawned first by the setup script, or a setup script made", () => {
+    assert.equal(
+        hookStart("script a_setup {\n    X \n}\n", "a_setup", "a_ported_sounds", true)[0],
+        "script a_setup {\n    SpawnScript a_ported_sounds \n    X \n}\n",
+    );
+    assert.equal(
+        hookStart("", "a_setup", "a_ported_sounds", false)[0],
+        "script a_setup {\n    SpawnScript a_ported_sounds \n}\n",
+    );
+});
+
+test("loadableSounds: a name's LoadSound with a folder wins over a bare one (round GLOBALSFX3)", () => {
+    const body = [name("LoadSound"), text("FallPungee"), name("EOL")];
+    const body2 = [
+        name("LoadSound"),
+        text("Shared\\FallPungee"),
+        name("vol"),
+        new Tok(0x07, Buffer.alloc(0), 0),
+        new Tok(0x17, Buffer.from([70, 0, 0, 0]), 0),
+    ];
+    const src = {
+        scripts: new Map([
+            [1, body.slice(0, 2)],
+            [2, body2],
+        ]),
+    } as unknown as Source;
+    const got = loadableSounds([src]).get(checksum("fallpungee"));
+    assert.equal(got?.path, "Shared\\FallPungee");
+    assert.equal(got?.params.length, 3);
 });

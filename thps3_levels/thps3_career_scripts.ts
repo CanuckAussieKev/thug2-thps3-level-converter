@@ -285,9 +285,9 @@ export function messageRewrite(styles: MessageStyles): (toks: scriptPort.Tok[]) 
                 eq(),
                 scriptPort.nameTok(slot, i),
             ];
-        // (a text with no letter or digit is THPS3's font's icon - "@", the axe pick-up's panel_message_PickUp and
-        // PickUpVoided: an icon shown and taken away, not a message - left out)
-        if (raw !== null && !/[A-Za-z0-9]/.test(raw)) return null;
+        // (a text with no letter or digit is one of THPS3's font's icons - "@" the axe, "`" the tickets - shown with
+        // panel_message_PickUp while the skater carries it, PickUpVoided / PickUpDropped when it goes: kept, the
+        // fonts have both glyphs. Round GOALSWEEP: they were left out, so carrying them showed nothing)
         if (raw === null && textParam < 0) return null;
         const textToks =
             text !== undefined

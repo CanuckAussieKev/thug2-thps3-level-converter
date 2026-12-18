@@ -370,7 +370,7 @@ const styleGlobals = new Map<number, qb.QbValue>([
 const argValue = (toks: scriptPort.Tok[], key: string): scriptPort.Tok | undefined =>
     toks[toks.findIndex((t, k) => t.name() === qb.checksum(key) && toks[k + 1]?.t === 0x07) + 2];
 
-test("messages: THPS3's panel / local messages as THPS3's text box in its style and font; an icon-only one left out", () => {
+test("messages: THPS3's panel / local messages as THPS3's text box in its style and font; icons too", () => {
     const styles = new cs.MessageStyles(styleGlobals, (n) => styleNames.get(n) ?? "");
     const rw = cs.messageRewrite(styles);
     const out = rw([
@@ -415,10 +415,17 @@ test("messages: THPS3's panel / local messages as THPS3's text box in its style 
     // (a style THPS3 doesn't define: THUG2's goal message)
     const done = rw([word("LaunchLocalMessage"), str("You've found an axe!"), word("panel_message_unknown")])!;
     assert.equal(done.at(-1)!.name(), qb.checksum("panel_message_goal"));
-    assert.equal(
-        rw([word("LaunchLocalMessage"), word("id"), eq(), word("A01"), str("@"), word("panel_message_PickUp")]),
-        null,
-    );
+    // (round GOALSWEEP: an icon - the axe "@" - shown as THPS3 drew it, in its slot)
+    const icon = rw([
+        word("LaunchLocalMessage"),
+        word("id"),
+        eq(),
+        word("A01"),
+        str("@"),
+        word("panel_message_PickUp"),
+    ])!;
+    assert.equal(argValue(icon, "id")!.name(), qb.checksum("A01"));
+    assert.equal(argValue(icon, "text")!.p.toString("latin1").replace(/\0+$/, ""), "@");
     rw([word("LaunchLocalMessage"), str("Press X"), word("panel_message_XtoContinue")]);
     const ns = styles.stylesNs();
     // (key times are times from the start: DoMorph steps between them; the message goes after the last key)
@@ -569,8 +576,8 @@ test("a blank message with an id takes that id's message away (round COMPS: Bott
         out.map((t) => t.name()),
         [qb.checksum("kill_panel_message_if_it_exists"), qb.checksum("id"), null, qb.checksum("BottomInfo")],
     );
-    // (an icon without an id: still left out)
-    assert.equal(rw([word("LaunchLocalMessage"), str("@"), word("panel_message_PickUp")]), null);
+    // (an icon without an id: in the local slot)
+    assert.ok(rw([word("LaunchLocalMessage"), str("@"), word("panel_message_PickUp")]) !== null);
     // (round T3COMP: a blank text without an id empties its slot - the style's for LaunchPanelMessage, THPS3.exe
     // 0x004594D0; the competitions' `LaunchPanelMessage "" properties=Panel_Message_CompRule`)
     for (const blank of ["", " "])

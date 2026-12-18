@@ -502,5 +502,5 @@ test("a career level's unlock flag is its open flag in the career's scripts (T3C
         levels.careerFlagRenames(c, (l) => (l === "load_rio" ? "rio" : null)),
         { LEVEL_UNLOCKED_RIO: "ported_career_open_rio" },
     );
-    assert.equal(career.careerJson(c, new Map())["secrets_script"], "Goal_UnlockingSecrets");
+    assert.equal(career.careerJson(c, new Map()).secrets_script, "Goal_UnlockingSecrets");
 });

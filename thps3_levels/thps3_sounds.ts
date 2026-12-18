@@ -133,6 +133,49 @@ export function permSounds(sfx: Source, entry: string = PERM_ENTRY): PermSound[]
     return out;
 }
 
+// (round GLOBALSFX3) The sounds THPS3's scripts load, by the checksum of their name: the first LoadSound of a name with a
+// folder in its path (a bare `LoadSound "FallPungee"` in terrain.qb is the same sound as `Shared\FallPungee`), with
+// its parameters. What a kill's DeathSound plays when it is not one of the start-up sounds (GapSound, FallPungee...).
+export function loadableSounds(sources: readonly Source[]): Map<number, PermSound> {
+    const out = new Map<number, PermSound>();
+    for (const src of sources)
+        for (const body of src.scripts.values()) {
+            const statements: Tok[][] = [[]];
+            for (const tok of body) {
+                if (EOL.includes(tok.t)) statements.push([]);
+                else statements[statements.length - 1]!.push(tok);
+            }
+            for (const st of statements) {
+                const head = st[0];
+                if (head === undefined || head.t !== 0x16 || head.p.readUInt32LE(0) !== LOAD_SOUND) continue;
+                if (st[1]?.t !== 0x1b) continue;
+                const file = text(st[1]);
+                const name = checksum(baseName(file));
+                const have = out.get(name);
+                if (have !== undefined && (/[\\/]/.test(have.path) || !/[\\/]/.test(file))) continue;
+                out.set(name, {
+                    path: file,
+                    name,
+                    params: st.slice(2).filter((t) => !(t.t === 0x16 && t.p.readUInt32LE(0) === FLAG_PERM)),
+                });
+            }
+        }
+    return out;
+}
+
+// The sound file (.wav) a LoadSound path names under THPS3's Data\Sounds, or null.
+function wavOf(root: string | null, original: string): string | null {
+    if (root === null) return null;
+    const parts = original.split(/[\\/]/).filter(Boolean);
+    return findCaseless(root, ...parts.map((p, i) => (i === parts.length - 1 ? `${p}.wav` : p)));
+}
+
+// The names (as the scripts spell them) of the sounds THPS3 ships: a LoadSound of THPS3's scripts that has a file.
+export function shippedNames(thps3Dir: string, loads: ReadonlyMap<number, PermSound>): string[] {
+    const root = findCaseless(installPath(resolveInstall(thps3Dir, "thps3"), "Data"), "Sounds");
+    return [...loads.values()].filter((s) => wavOf(root, s.path) !== null).map((s) => baseName(s.path));
+}
+
 // A script's tokens: a compiled script (THUG2 tokens - a translation's output) or a Source's.
 export interface Word {
     t: number;
@@ -224,16 +267,7 @@ export function writeSounds(thps3Dir: string, out: string, found: SoundSet, repo
     let written = 0;
     let bytes = 0;
     for (const original of [...found.paths.values()].sort()) {
-        const source =
-            root === null
-                ? null
-                : findCaseless(
-                      root,
-                      ...original
-                          .split(/[\\/]/)
-                          .filter(Boolean)
-                          .map((p, i, all) => (i === all.length - 1 ? `${p}.wav` : p)),
-                  );
+        const source = wavOf(root, original);
         if (source === null) {
             missing.push(original);
             continue;

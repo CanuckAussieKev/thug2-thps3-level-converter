@@ -9,7 +9,16 @@ import { test } from "node:test";
 import { checksum } from "thug2-level-converter-core/level_port/qb.ts";
 import type { Source } from "thug2-level-converter-core/level_port/script_port.ts";
 import { Tok } from "thug2-level-converter-core/level_port/script_port.ts";
-import { hookStart, loadsNs, permSounds, SoundSet, soundRewrites, soundsNeeded, writeSounds } from "./thps3_sounds.ts";
+import {
+    hookStart,
+    loadableSounds,
+    loadsNs,
+    permSounds,
+    SoundSet,
+    soundRewrites,
+    soundsNeeded,
+    writeSounds,
+} from "./thps3_sounds.ts";
 
 const name = (n: string): Tok => new Tok(0x16, Buffer.from(new Uint32Array([checksum(n)]).buffer), 0);
 const text = (s: string): Tok => new Tok(0x1b, Buffer.from(`${s}\0`, "latin1"), 0);
@@ -151,4 +160,24 @@ test("hookStart: the loader spawned first by the setup script, or a setup script
         hookStart("", "a_setup", "a_ported_sounds", false)[0],
         "script a_setup {\n    SpawnScript a_ported_sounds \n}\n",
     );
+});
+
+test("loadableSounds: a name's LoadSound with a folder wins over a bare one (round GLOBALSFX3)", () => {
+    const body = [name("LoadSound"), text("FallPungee"), name("EOL")];
+    const body2 = [
+        name("LoadSound"),
+        text("Shared\\FallPungee"),
+        name("vol"),
+        new Tok(0x07, Buffer.alloc(0), 0),
+        new Tok(0x17, Buffer.from([70, 0, 0, 0]), 0),
+    ];
+    const src = {
+        scripts: new Map([
+            [1, body.slice(0, 2)],
+            [2, body2],
+        ]),
+    } as unknown as Source;
+    const got = loadableSounds([src]).get(checksum("fallpungee"));
+    assert.equal(got?.path, "Shared\\FallPungee");
+    assert.equal(got?.params.length, 3);
 });

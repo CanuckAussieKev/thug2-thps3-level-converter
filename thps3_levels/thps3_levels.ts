@@ -4581,6 +4581,11 @@ export function cmdConvert(args: Args): void {
     // TP-76: THUGPRO's kill zones, read from its install (none there: ours as they are)
     // (the THUG2 sounds a kill's DeathSound may name - nodes.thug2Sound; round TPRULES)
     nodes.useThug2Sounds(args.thug2);
+    // (round GLOBALSFX3: as per the original, a kill plays THPS3's own sound where THPS3 ships the file - GapSound,
+    // FallPungee, LA_Skid; THUG2's only for a name THPS3 has no file for)
+    const loadable =
+        port === null ? new Map<number, thps3Sounds.PermSound>() : thps3Sounds.loadableSounds(port.sources);
+    nodes.useSourceSounds(port === null ? null : thps3Sounds.shippedNames(args.thps3, loadable));
     thugproKills.useNs(args.ns); // (TP-76's carried scripts are decompiled with the converter's ns)
     thugproKills.useThug2(port?.thug2 ?? null); // (the scripts THUGPRO's kill-free trigger scripts call that THUG2 has)
     thugproKills.useInstall(
@@ -4946,8 +4951,20 @@ export function cmdConvert(args: Args): void {
         // loaded by the level's setup script - thps3_sounds.ts
         if (port !== null) {
             const sfx = port.sources.find((src) => src.label === "skater_sfx.qb");
-            const perm = sfx === undefined ? [] : thps3Sounds.permSounds(sfx);
+            const startup = sfx === undefined ? [] : thps3Sounds.permSounds(sfx);
+            // (round GLOBALSFX3) the sounds the level's kills play (DeathSound=<name> in its node array text) that are not
+            // start-up ones are loaded by the level too: THPS3's LoadSound of them, named by the kill
+            const killSounds = [...text.matchAll(/\bDeathSound\s*=\s*(\w+)/g)].map((m) => qb.checksum(m[1]!));
+            const known = new Set(startup.map((x) => x.name));
+            const extra = [...new Set(killSounds)].flatMap((n) => (known.has(n) ? [] : (loadable.get(n) ?? [])));
+            const perm = [...startup, ...extra];
+            const killWords: thps3Sounds.Word[] = killSounds.map((n) => {
+                const p = Buffer.alloc(4);
+                p.writeUInt32LE(n);
+                return { t: 0x16, p };
+            });
             const freeWords = [...scripts.values()].map(thps3Sounds.compiledWords);
+            freeWords.push(killWords);
             const free = thps3Sounds.soundsNeeded(perm, freeWords);
             const freeNames = new Set(free.map((x) => x.name));
             const careerOnly = port.careerScripts.size
@@ -4969,7 +4986,7 @@ export function cmdConvert(args: Args): void {
                 text += `script ${loadsName} {\n${body}}\n`;
                 [text, hasSetup] = thps3Sounds.hookStart(text, `${name}_setup`, loadsName, hasSetup);
                 report.push(
-                    `  global sounds: ${free.length} loaded, ${careerOnly.length} more in the career (THPS3's ${perm.length} start-up sounds)`,
+                    `  global sounds: ${free.length} loaded, ${careerOnly.length} more in the career (THPS3's ${startup.length} start-up sounds)`,
                 );
             }
         }

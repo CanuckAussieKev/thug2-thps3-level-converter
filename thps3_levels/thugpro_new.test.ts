@@ -13,6 +13,7 @@ import {
     flagChanges,
     globalsNs,
     type NewEntry,
+    netSplit,
     nodeBytes,
     resolveGlobals,
     rowId,
@@ -187,4 +188,46 @@ test("PortChanges: off without --no-port-changes only for entries not required, 
     assert.ok(!off.on("PC-THPS3-1", "ware"));
     assert.ok(off.on("PC-THPS3-2"));
     assert.throws(() => on.on("PC-THPS3-99"));
+});
+
+test("netSplit: THUGPRO's version of a THPS3 script in network games only, THPS3's elsewhere (round SCRIPTDIFF)", () => {
+    const script = (n: string, body: string): Buffer =>
+        Buffer.concat([Buffer.from([0x23]), name(n), nl, name(body), nl, Buffer.from([0x24]), nl]);
+    const names = new Map<number, string>([[qb.checksum("ALF_Fire"), "ALF_Fire"]]);
+    const out = netSplit(qb.checksum("ALF_Fire"), script("ALF_Fire", "Ours"), script("ALF_Fire", "Theirs"), names);
+    const k = (n: string): number => qb.checksum(n);
+    assert.deepEqual(
+        [...out.keys()],
+        [k("ALF_Fire"), k("thug2decomp_vanilla_ALF_Fire"), k("thug2decomp_thugpro_ALF_Fire")],
+    );
+    // (each copy is its source's body under its own name)
+    assert.ok(out.get(k("thug2decomp_vanilla_ALF_Fire"))!.equals(script("thug2decomp_vanilla_ALF_Fire", "Ours")));
+    assert.ok(out.get(k("thug2decomp_thugpro_ALF_Fire"))!.equals(script("thug2decomp_thugpro_ALF_Fire", "Theirs")));
+    // (the script itself: if InNetGame <thugpro> <...> else <vanilla> <...> endif, the jumps as the game's compiler
+    // writes them)
+    const dispatcher = out.get(k("ALF_Fire"))!;
+    const tokens = [...qb.tokens(Buffer.concat([dispatcher, Buffer.from([0])]), true)].map(([, t, p]) =>
+        t === 0x16 ? (names.get(p.readUInt32LE(0)) ?? "?") : t,
+    );
+    assert.deepEqual(tokens, [
+        0x23,
+        "ALF_Fire",
+        0x01,
+        0x47,
+        "InNetGame",
+        0x01,
+        "thug2decomp_thugpro_ALF_Fire",
+        0x2c,
+        0x01,
+        0x48,
+        0x01,
+        "thug2decomp_vanilla_ALF_Fire",
+        0x2c,
+        0x01,
+        0x28,
+        0x01,
+        0x24,
+        0x01,
+        0x00,
+    ]);
 });

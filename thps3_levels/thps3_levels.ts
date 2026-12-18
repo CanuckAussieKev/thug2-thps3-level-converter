@@ -15,9 +15,11 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 import { FormatError } from "thug2-level-converter-core/level_port/binio.ts";
 import { rewriteBouncyObjects } from "thug2-level-converter-core/level_port/bouncy_object.ts";
 import * as careerSave from "thug2-level-converter-core/level_port/career_save.ts";
+import * as careerSource from "thug2-level-converter-core/level_port/career_source.ts";
 import * as common from "thug2-level-converter-core/level_port/common.ts";
 import { recordDrop, setDropScope } from "thug2-level-converter-core/level_port/drop_audit.ts";
 import * as geometry from "thug2-level-converter-core/level_port/geometry.ts";
@@ -4531,6 +4533,10 @@ export interface Args {
     noCollfix: boolean; // TPN-THPS3-1 / -2: THUGPRO's collision overlays left out (collfix.ts)
     thug2Peds?: boolean; // THUG2's people on THPS3's peds' places (as before thps3_peds.ts)
     collfixOnly?: string[] | null; // --no-collfix-only: just these overlays (their base names, e.g. SUB_TRamp06) left out
+    // (port decision D-144: the career plays the levels as THPS3 had them - careerSource.careerFromSource; the
+    // converter's arguments for the second conversion, and whether to make it)
+    argv?: readonly string[];
+    careerSource?: boolean;
 }
 
 function isDir(p: string): boolean {
@@ -5342,6 +5348,11 @@ ${thps3Career.loadCamerasScript(name, usedCameras)}`,
     // THPS3's own people the levels use: models, skeletons, animations, peds.json (thug2-level-converter-core/level_port/ped_models.ts)
     if (port?.peds) report.push(port.peds.write(out));
     portedLevels.writeManifest(path.join(out, portedLevels.MANIFEST), manifest);
+    // (port decision D-144, the user 2026-12-18: in the career every level exactly as THPS3's - none of the profile's
+    // edits, whatever entry made them: the same levels converted again with --compat none and the difference made the
+    // career's layer - its nodes, scripts and collision; core level_port/career_source.ts)
+    if (args.careerSource === true && args.argv !== undefined && port !== null && args.compat !== "none")
+        careerSource.careerFromSource(fileURLToPath(import.meta.url), args.argv, out, report);
     print(report.join("\n"));
     print(`wrote ${out} (${manifest.levels.length} levels)`);
     print(staging.installHint(out));
@@ -5432,7 +5443,7 @@ export function cmdSelfcheck(args: Args): number {
 
 const USAGE =
     "usage: thps3_levels.ts [-h] [--thug2 THUG2] [--thps3 THPS3] [--out OUT] [--ns NS] [--no-objects] " +
-    "[--no-scripts] [--no-mips] [--legacy-names] [--compat {thugpro,none}] [--thugpro THUGPRO] [--no-thugpro-new] [--no-port-changes] [--no-collfix] [--collfix] [--thug2-peds] [--extra [EXTRA ...]] {convert,selfcheck,music} [levels ...]";
+    "[--no-scripts] [--no-mips] [--legacy-names] [--compat {thugpro,none}] [--thugpro THUGPRO] [--no-thugpro-new] [--no-port-changes] [--no-collfix] [--collfix] [--thug2-peds] [--no-career-source] [--extra [EXTRA ...]] {convert,selfcheck,music} [levels ...]";
 
 const HELP = `${USAGE}
 
@@ -5461,6 +5472,8 @@ options:
                        the default since 2026-10-21
   --collfix            convert: THUGPRO's collision overlays kept
   --thug2-peds         convert: THUG2's people on THPS3's peds' places (stand-ins) instead of THPS3's own
+  --no-career-source   convert: no second conversion for the career (D-144: without it the career gets the
+                       profile's edits)
   --no-collfix-only NAMES
                        convert: only these overlays left out (comma-separated base names, e.g. SUB_TRamp06)
   --extra [EXTRA ...]  selfcheck: more THUG2 archives (Data\\pre\\*.prx)`;
@@ -5476,6 +5489,7 @@ const FLAG_OPTIONS = [
     "--no-collfix",
     "--collfix",
     "--thug2-peds",
+    "--no-career-source",
 ] as const;
 const ALL_OPTIONS = [...VALUE_OPTIONS, ...FLAG_OPTIONS, "--extra", "--help"];
 
@@ -5555,6 +5569,8 @@ export function parseCommandLine(argv: readonly string[]): Args {
         noThugproNew: flags.has("--no-thugpro-new"),
         noPortChanges: flags.has("--no-port-changes"),
         thug2Peds: flags.has("--thug2-peds"),
+        argv: [...argv],
+        careerSource: !flags.has("--no-career-source"),
         // (the user's decision 2026-10-21, all 8 spots tried by hand: our own collision covers every overlay - left out by
         // default; --collfix keeps THUGPRO's, --no-collfix-only NAMES leaves out just those)
         noCollfix: !flags.has("--collfix") || flags.has("--no-collfix") || values["--no-collfix-only"] !== undefined,

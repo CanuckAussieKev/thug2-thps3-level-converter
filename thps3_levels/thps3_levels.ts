@@ -3474,9 +3474,20 @@ export function applyNodeEdits(
         const i = byName.get(compatName(name, names).value);
         return i === undefined ? undefined : (before[i] as Struct);
     };
+    // (round ROCKETARM) A node a network game never has - AbsentInNetGames, as THPS3 has it or TP-14 leaves it: an edit
+    // to it changes no network game, only free skate and the career, where THPS3's original stays (THUGPRO is a source
+    // for network games only - the THPS4 converter's rule since round CAREERSHOP3, THUG1's since THUG1ALL). Burnside's
+    // and Foundry's peds THUGPRO moved, Tokyo's judges and crowd it took CreatedAtStart off.
+    const netAbsent = (name: string): boolean => {
+        const node = original(name);
+        if (node === undefined) return false;
+        const f = edits.flags[name];
+        const has = (list: string[] | undefined) => (list ?? []).some((x) => x.toLowerCase() === "absentinnetgames");
+        return has(f?.add) || (node.hasFlag("AbsentInNetGames") && !has(f?.remove));
+    };
     const physical = (name: string): boolean => {
         const node = original(name);
-        return node === undefined || editEffects.physicalNode(node, names, facts);
+        return node === undefined || (editEffects.physicalNode(node, names, facts) && !netAbsent(name));
     };
     for (const name of edits.removed) {
         if (physical(name)) removed.add(compatName(name, names).value);
@@ -3509,7 +3520,9 @@ export function applyNodeEdits(
     for (const [name, f] of Object.entries(edits.flags)) {
         const node = original(name);
         const applies = (flag: string): boolean =>
-            node === undefined || editEffects.flagEditApplies(flag, node, names, facts);
+            node === undefined ||
+            (editEffects.flagEditApplies(flag, node, names, facts) &&
+                (editEffects.NET_ONLY_FLAGS.has(flag.toLowerCase()) || !netAbsent(name)));
         for (const flag of [...f.remove, ...f.add]) if (!applies(flag)) leftOut.add("flags");
         const remove = f.remove.filter(applies);
         const add = f.add.filter(applies);

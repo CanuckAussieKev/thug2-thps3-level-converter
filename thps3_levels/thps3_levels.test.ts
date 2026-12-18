@@ -275,13 +275,15 @@ test("TP-13 .. TP-17: THUGPRO's node edits applied to THPS3's array in place", (
     });
     assert.match(
         report,
-        /1 moved \(TP-13\), 1 flags changed \(TP-14\), 0 terrains \(TP-15\), 2 removed \(TP-16\), 1 renamed.*left out \(the original kept\): 1 terrains/,
+        /1 moved \(TP-13\), 1 flags changed \(TP-14\), 0 terrains \(TP-15\), 2 removed \(TP-16\), 1 renamed.*left out \(the original kept\): 1 flags, 1 terrains/,
     );
     assert.notEqual(array[0], before); // (a copy: q's other users see the edited node)
     assert.deepEqual((array[0] as Struct).get("Position"), vec(10, 20, -30)); // (THPS3's Position: z negated)
     assert.deepEqual((array[0] as Struct).get("Angles"), vec(0, 1, 0));
     const rail = array[1] as Struct;
-    assert.ok(rail.hasFlag("AbsentInNetGames") && !rail.hasFlag("CreatedAtStart") && !rail.hasFlag("TrickObject"));
+    // (round ROCKETARM: CreatedAtStart stays THPS3's - the edit makes the rail absent in network games, so taking it off
+    // would show only outside them)
+    assert.ok(rail.hasFlag("AbsentInNetGames") && rail.hasFlag("CreatedAtStart") && !rail.hasFlag("TrickObject"));
     assert.deepEqual(rail.get("TerrainType"), n("TERRAIN_MEATALSMOOTH")); // (a terrain: never physical - THPS3's)
     assert.deepEqual((array[2] as Struct).get("Name"), n("New"));
     assert.ok(removed.has(qb.checksum("Box")));
@@ -340,6 +342,42 @@ test("THUGPRO's node edits: a node whose start script only hides particles keeps
     assert.ok(off.hasFlag("AbsentInNetGames")); // (a net-only flag: THUGPRO's, online only)
     assert.ok(!(array[1] as Struct).hasFlag("CreatedAtStart"));
     assert.match(report, /non-physical edits left out \(the original kept\): 1 flags/);
+});
+
+// (round ROCKETARM) An edit to a node a network game never has shows only outside network games: THPS3's original
+// stays (Burnside's peds THUGPRO moved, Tokyo's judges it took CreatedAtStart off).
+test("THUGPRO's node edits: a node absent in network games keeps THPS3's place and CreatedAtStart", () => {
+    const names = new Map<number, string>();
+    const node = (name: string, absent: boolean): Struct =>
+        new Struct([
+            [n("Position"), vec(1, 2, 3)],
+            [n("Name"), n(name)],
+            [n("Class"), n("Pedestrian")],
+            [null, n("CreatedAtStart")],
+            ...(absent ? [[null, n("AbsentInNetGames")] as qb.Entry] : []),
+        ]);
+    const array: QbValue[] = [node("Ped", true), node("Judge", true), node("NetPed", false), node("Back", true)];
+    applyNodeEdits(
+        array,
+        names,
+        {
+            moved: { Ped: { pos: [10, 20, 30], angles: [0, 1, 0] }, NetPed: { pos: [10, 20, 30], angles: [0, 1, 0] } },
+            flags: {
+                Judge: { add: [], remove: ["CreatedAtStart"] },
+                Back: { add: [], remove: ["CreatedAtStart", "AbsentInNetGames"] },
+            },
+            terrain: {},
+            removed: [],
+            renamed: {},
+            rails: [],
+        },
+        { collides: () => true, nonPhysicalScript: () => false },
+    );
+    assert.deepEqual((array[0] as Struct).get("Position"), vec(1, 2, 3)); // (THPS3's)
+    assert.ok((array[1] as Struct).hasFlag("CreatedAtStart")); // (THPS3's)
+    assert.deepEqual((array[2] as Struct).get("Position"), vec(10, 20, -30)); // (a network game sees it: THUGPRO's)
+    const back = array[3] as Struct;
+    assert.ok(!back.hasFlag("CreatedAtStart") && !back.hasFlag("AbsentInNetGames")); // (made present: THUGPRO's)
 });
 
 test("TP-18: added rails as our rail nodes, Links by name, a missing cluster left out with TrickObject", () => {

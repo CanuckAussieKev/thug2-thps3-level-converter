@@ -30,6 +30,7 @@
   "commands": [
     "thps3_levels/collfix.ts",
     "thps3_levels/migrate_layouts.ts",
+    "thps3_levels/port_diff.ts",
     "thps3_levels/thps3_levels.ts",
     "thps3_levels/thps3_save.ts",
     "thps3_levels/thugpro_compare.ts",

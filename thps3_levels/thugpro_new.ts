@@ -19,6 +19,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { crc32 } from "node:zlib";
 import * as geometry from "thug2-level-converter-core/level_port/geometry.ts";
+import { ifElse } from "thug2-level-converter-core/level_port/proxim_hide.ts";
 import * as prx from "thug2-level-converter-core/level_port/prx.ts";
 import * as qb from "thug2-level-converter-core/level_port/qb.ts";
 import { Name, type QbValue, Struct } from "thug2-level-converter-core/level_port/qb.ts";
@@ -716,6 +717,45 @@ export function extraScripts(
     }
     for (const [k, v] of n.names) if (!names.has(k)) names.set(k, v);
     return { provided, roots, replacing, tp: n };
+}
+
+// THUGPRO's version of a THPS3 script (a `set` entry, TPN-THPS3-5) in network games only (round SCRIPTDIFF): outside
+// network games THUGPRO is no source (the user, 2026-12-13), so the script becomes `if InNetGame { thug2decomp_thugpro_<name>
+// <...> } else { thug2decomp_vanilla_<name> <...> }` - THPS4's TP-75 split (thps4_levels/thugpro_new.ts applyNetScripts),
+// the names thug2_levels' scope split uses. Before, THUGPRO's replaced THPS3's in every mode, the career too: Skater
+// Island's cannons (no Cam_Fire_Cannons, THUGPRO's sound), its judging scripts, Tokyo's trains and planes, Shipyard's
+// glass. `ours` and `theirs` are compiled scripts (0x23 0x16 <name> ... 0x24); returns {name: bytes} to put in the
+// level's scripts in place of `ours`.
+export function netSplit(name: number, ours: Buffer, theirs: Buffer, names: Map<number, string>): Map<number, Buffer> {
+    const text = qb.nameText(name, names);
+    const vanilla = `thug2decomp_vanilla_${text}`;
+    const thugpro = `thug2decomp_thugpro_${text}`;
+    for (const n of [vanilla, thugpro, "InNetGame"]) names.set(qb.checksum(n), n);
+    const word = (n: string): Buffer => {
+        const b = Buffer.alloc(5);
+        b[0] = 0x16;
+        b.writeUInt32LE(qb.checksum(n) >>> 0, 1);
+        return b;
+    };
+    const call = (n: string): Buffer => Buffer.concat([word(n), Buffer.from([0x2c, 0x01])]);
+    const renamed = (code: Buffer, to: string): Buffer => {
+        if (code[0] !== 0x23 || code[1] !== 0x16) throw new TypeError(`${text}: not a script's code`);
+        const out = Buffer.from(code);
+        out.writeUInt32LE(qb.checksum(to) >>> 0, 2);
+        return out;
+    };
+    const head = Buffer.from(ours.subarray(0, 6));
+    const dispatcher = Buffer.concat([
+        head,
+        Buffer.from([0x01]),
+        ifElse(word("InNetGame"), call(thugpro), call(vanilla)),
+        Buffer.from([0x24, 0x01]),
+    ]);
+    return new Map([
+        [name, dispatcher],
+        [qb.checksum(vanilla), renamed(ours, vanilla)],
+        [qb.checksum(thugpro), renamed(theirs, thugpro)],
+    ]);
 }
 
 // THUGPRO's added scripts (adapted), but those whose name the level's file has already: [{name: bytes}, clashes].

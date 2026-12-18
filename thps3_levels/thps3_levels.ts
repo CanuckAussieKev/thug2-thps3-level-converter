@@ -2711,9 +2711,9 @@ export function portScripts(
             `career peds (their own THPS3 scripts - every one the level runs, and those reaching a goal): ${pedLines.join(", ") || "none"}` +
             (pedConflicts ? `; ${pedConflicts} scripts run by the skater too (theirs kept)` : "") +
             (anims.length ? `; animations: ${anims.join(", ")}` : "");
-        // (TPN-THPS3's replacements of ours: kept - THUGPRO's version stays the level's)
-        for (const [k, code] of careerOut)
-            if (!extra.replacing.has(k) && !out.get(k)?.equals(code)) port.careerScripts.set(k, code);
+        // (a script THUGPRO's version replaces in network games - TPN-THPS3-5, netSplit - is THPS3's in the career: its
+        // career copy where the career's differs from the level's)
+        for (const [k, code] of careerOut) if (!out.get(k)?.equals(code)) port.careerScripts.set(k, code);
         // (the goal peds' scripts are the career's too - their translator's globals go into the career's .qb with the
         // rest: before round THPS3GOALS part 3 they were dropped, and a call naming one - sk3_pedscripts'
         // `ImpressPed_Startup GrommetParams` - ran without its parameters: `Obj_PlayAnim Anim=<Idle2toIdle>` played no
@@ -2760,11 +2760,19 @@ export function portScripts(
     port.linkGapReport =
         `link gap starts (their links end a gap): ${gapStarts}` +
         (gapLost.length ? `; without their Links: ${gapLost.join(", ")}` : "; all keep their Links");
-    // (TPN-THPS3 `set` scripts: THUGPRO's versions of THPS3 scripts ours brings - a script ours hasn't is reported)
+    // (TPN-THPS3 `set` scripts: THUGPRO's versions of THPS3 scripts ours brings, in network games only - THPS3's
+    // elsewhere (thugproNew.netSplit); a script ours hasn't is reported)
     const missing: string[] = [];
     for (const [s, code] of extra.replacing) {
-        if (out.has(s)) out.set(s, code);
-        else missing.push(qb.nameText(s, names));
+        const ours = out.get(s);
+        if (ours === undefined) missing.push(qb.nameText(s, names));
+        else
+            for (const [k, v] of thugproNew.netSplit(s, ours, code, names)) {
+                out.set(k, v);
+                // (the names the level's file writes for its checksums: THUGPRO's are taken from here)
+                const text = names.get(k);
+                if (text !== undefined) extra.tp?.names.set(k, text);
+            }
     }
 
     const available = (script: number): boolean =>

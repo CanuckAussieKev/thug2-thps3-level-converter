@@ -2185,6 +2185,10 @@ export class PortedNodes {
             [key(n, "Type"), type instanceof Name ? type : key(n, "Camera")],
             ...this.flags(node),
             [key(n, "radius"), radius],
+            // (round SCHCRASH) with THPS3's lifecycle - ProximAlwaysLive (the engine's proximity.h always_live): THPS3's
+            // nodes start with the camera counted inside and run no script as they are made, and Kill / Create don't
+            // switch them (THPS3.exe 0x004952D0 add, 0x00495440 switch - a byte its update 0x004954E0 never reads)
+            [null, key(n, "ProximAlwaysLive")],
         ]);
         this.ids.add(s);
         return s;

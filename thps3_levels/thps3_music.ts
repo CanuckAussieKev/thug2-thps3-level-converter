@@ -128,8 +128,10 @@ export function writeMusic(thps3Dir: string, out: string, report: string[]): Son
 // (round NODROP) THPS3's streams the levels' scripts play (Obj_PlayStream / PlayStream - core streamsPlayed: names, randoms, parameters; their stream commands
 // are kept since this round - core script_port) as a stream pack: each Data\Streams\<folder>\<name>.mp3 decoded and
 // encoded as Bink audio (THUG2's stream format), into <staging>\streams\thps3\ (core stream_pack.ts), which
-// make_menu_level installs and the engine adds to its streams. A stream THUG2 has already (`thug2Has`) stays THUG2's;
-// one no file of THPS3's is found for is reported.
+// make_menu_level installs and the engine adds to its streams. A stream THUG2 has already (`thug2Has`) is packed too and
+// counted (round T1VOICE, the user's decision): while THPS3's career runs the engine looks its own pack up first (its
+// career entry's stream_packs - make_menu_level; src/engine/audio/stream.h prefer_stream_packs), so it plays THPS3's
+// recording there - THUG2's own outside it, as before. One no file of THPS3's is found for is reported.
 export function writeStreams(
     thps3Dir: string,
     out: string,
@@ -151,21 +153,18 @@ export function writeStreams(
     const missing: string[] = [];
     let shared = 0;
     for (const c of [...wanted].sort((a, b) => a - b)) {
-        if (thug2Has.has(c)) {
-            shared += 1;
-            continue;
-        }
         const file = files.get(c);
         if (file === undefined) {
             missing.push(c.toString(16).padStart(8, "0"));
             continue;
         }
+        if (thug2Has.has(c)) shared += 1;
         const audio = decodeMp3(fs.readFileSync(file));
         streams.push({ checksum: c, data: binkAudio.encode(audio.channels, audio.rate) });
     }
     if (streams.length) streamPack.writeStreamPack(out, "thps3", streams);
     report.push(
-        `streams: ${streams.length} of THPS3's in streams${path.sep}thps3 (THUG2 has ${shared})` +
+        `streams: ${streams.length} of THPS3's in streams${path.sep}thps3 (${shared} of their names THUG2's too - THPS3's play in its career)` +
             (missing.length ? `; not in THPS3's files: ${missing.join(", ")}` : ""),
     );
 }

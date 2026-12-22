@@ -1221,6 +1221,13 @@ export function careerLevelQb(
         return camera === undefined ? [] : [camera.name];
     });
     usedCameras.push(...compCameras);
+    // (round REACH-T3GOALS2) and every other camera its goal parameters name (DefaultGoalParams under the level's: THPS3's
+    // own GameStart / EndGame play them - CameraLevelEnd, the goals' Camera...Complete): before, only the records' goal
+    // cameras were loaded and EndGame's others played nothing
+    for (const value of level.texts.values()) {
+        const camera = cameras.get(value.toLowerCase());
+        if (camera !== undefined && !usedCameras.includes(camera.name)) usedCameras.push(camera.name);
+    }
     if (level.competition !== null)
         lines.push(compStepsNs(level, thug2Level, names, new Set(compCameras.map((n) => n.toLowerCase()))));
     if (made.length || extraNodes.length) {

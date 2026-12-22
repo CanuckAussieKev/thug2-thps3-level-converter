@@ -457,7 +457,14 @@ test("messages: THPS3's panel / local messages as THPS3's text box in its style 
     assert.equal(argValue(named, "text")!.t, 0x2d);
     assert.equal(named.at(-1)!.name(), qb.checksum("thps3_style_panel_message_goal"));
     assert.equal(argValue(named, "id")!.name(), qb.checksum("complete"));
-    assert.ok(styles.stylesNs().includes("script thps3_style_blue_props {\n    DoMorph time=0.0 pos=(320.0, 224.0)"));
+    // (round REACH-T3GOALS2: a style's places from the message's base_pos, (0, 0) when it has none)
+    assert.ok(
+        styles
+            .stylesNs()
+            .includes(
+                "script thps3_style_blue_props {\n    if ! GotParam base_pos {\n        base_pos = (0.0, 0.0)\n    }\n    DoMorph time=0.0 pos=((320.0, 224.0) + <base_pos>)",
+            ),
+    );
     // (a style THPS3 doesn't define: THUG2's goal message)
     const done = rw([word("LaunchLocalMessage"), str("You've found an axe!"), word("panel_message_unknown")])!;
     assert.equal(done.at(-1)!.name(), qb.checksum("panel_message_goal"));
@@ -476,14 +483,88 @@ test("messages: THPS3's panel / local messages as THPS3's text box in its style 
     const ns = styles.stylesNs();
     // (key times are times from the start: DoMorph steps between them; the message goes after the last key)
     assert.ok(ns.includes("script thps3_style_panel_message_goal {"));
-    assert.ok(ns.includes("    DoMorph time=0.0 pos=(320.0, 200.0) scale=0.3 alpha=0.0"));
-    assert.ok(ns.includes("    DoMorph time=0.4 pos=(320.0, 212.0) scale=1.01 alpha=1.0"));
-    assert.ok(ns.includes("    DoMorph time=1.4 pos=(320.0, 212.0) scale=1.01 alpha=1.0"));
-    assert.ok(ns.includes("    DoMorph time=0.4 pos=(320.0, 222.0) scale=0.25 alpha=0.0\n    Die\n}"));
+    assert.ok(ns.includes("    DoMorph time=0.0 pos=((320.0, 200.0) + <base_pos>) scale=0.3 alpha=0.0"));
+    assert.ok(ns.includes("    DoMorph time=0.4 pos=((320.0, 212.0) + <base_pos>) scale=1.01 alpha=1.0"));
+    assert.ok(ns.includes("    DoMorph time=1.4 pos=((320.0, 212.0) + <base_pos>) scale=1.01 alpha=1.0"));
+    assert.ok(ns.includes("    DoMorph time=0.4 pos=((320.0, 222.0) + <base_pos>) scale=0.25 alpha=0.0\n    Die\n}"));
     // (a key "until taken away": the message stays - no Die)
     const held = ns.slice(ns.indexOf("script thps3_style_panel_message_xtocontinue"));
     assert.ok(!held.includes("Die"));
-    assert.ok(held.includes("    DoMorph time=0.2 pos=(330.0, 410.0) scale=1.0 alpha=1.0"));
+    assert.ok(held.includes("    DoMorph time=0.2 pos=((330.0, 410.0) + <base_pos>) scale=1.0 alpha=1.0"));
+});
+
+test("messages: an id and base_pos given as parameters, KillMessages and ChangeLocalMessage (round REACH-T3GOALS2)", () => {
+    const styles = new cs.MessageStyles(styleGlobals, (n) => styleNames.get(n) ?? "");
+    const rw = cs.messageRewrite(styles);
+    const param = (name: string): scriptPort.Tok[] => [new scriptPort.Tok(0x2d, Buffer.alloc(0), 0), word(name)];
+    const pair = (x: number, y: number): scriptPort.Tok => {
+        const b = Buffer.alloc(8);
+        b.writeFloatLE(x, 0);
+        b.writeFloatLE(y, 4);
+        return new scriptPort.Tok(0x1f, b, 0);
+    };
+    // (goal_scripts.qb DisplayTodoGoal: `LaunchLocalMessage id = <id> <GoalText> panel_message_goal base_pos = <pos>`)
+    const todo = rw([
+        word("LaunchLocalMessage"),
+        word("id"),
+        eq(),
+        ...param("id"),
+        ...param("GoalText"),
+        word("panel_message_goal"),
+        word("base_pos"),
+        eq(),
+        ...param("pos"),
+    ])!;
+    const at = (key: string): number =>
+        todo.findIndex((t, k) => t.name() === qb.checksum(key) && todo[k + 1]?.t === 0x07);
+    assert.deepEqual([todo[at("id") + 2]!.t, todo[at("id") + 3]!.name()], [0x2d, qb.checksum("id")]);
+    assert.deepEqual([todo[at("text") + 2]!.t, todo[at("text") + 3]!.name()], [0x2d, qb.checksum("GoalText")]);
+    assert.deepEqual([todo[at("base_pos") + 2]!.t, todo[at("base_pos") + 3]!.name()], [0x2d, qb.checksum("pos")]);
+    assert.equal(todo.at(-1)!.name(), qb.checksum("thps3_style_panel_message_goal"));
+    // (a base_pos value)
+    const placed = rw([word("LaunchPanelMessage"), str("Hi"), word("base_pos"), eq(), pair(10, 20)])!;
+    assert.equal(placed[placed.findIndex((t) => t.name() === qb.checksum("base_pos")) + 2]!.t, 0x1f);
+    // (KillMessages: every THPS3 message gone - its container emptied)
+    const kill = rw([word("KillMessages"), word("all_panels")])!;
+    assert.deepEqual(
+        kill.map((t) => t.name()),
+        [qb.checksum(cs.KILL_MESSAGES_SCRIPT)],
+    );
+    // (ChangeLocalMessage <...> {key_points=[{alpha=0 time=0}]}: KillGoalMessage - a style of those key points, run
+    // from where the message is: no pos, no scale - they stay)
+    const keyStruct = [
+        new scriptPort.Tok(0x03, Buffer.alloc(0), 0),
+        word("key_points"),
+        eq(),
+        new scriptPort.Tok(0x05, Buffer.alloc(0), 0),
+        new scriptPort.Tok(0x03, Buffer.alloc(0), 0),
+        word("alpha"),
+        eq(),
+        new scriptPort.Tok(0x17, Buffer.alloc(4), 0),
+        word("time"),
+        eq(),
+        new scriptPort.Tok(0x17, Buffer.alloc(4), 0),
+        new scriptPort.Tok(0x04, Buffer.alloc(0), 0),
+        new scriptPort.Tok(0x06, Buffer.alloc(0), 0),
+        new scriptPort.Tok(0x04, Buffer.alloc(0), 0),
+    ];
+    const change = rw([word("ChangeLocalMessage"), new scriptPort.Tok(0x2c, Buffer.alloc(0), 0), ...keyStruct])!;
+    assert.equal(change[0]!.name(), qb.checksum(cs.CHANGE_MESSAGE_SCRIPT));
+    assert.equal(change[1]!.t, 0x2c);
+    const changeStyle = change.at(-1)!.name();
+    const ns = styles.stylesNs();
+    assert.ok(ns.includes(`script ${cs.KILL_MESSAGES_SCRIPT} {`));
+    assert.ok(ns.includes(`script ${cs.CHANGE_MESSAGE_SCRIPT} {`));
+    const own = ns.slice(ns.search(/script thps3_change_[0-9a-f]{8} /));
+    assert.equal(qb.checksum(own.slice(7, own.indexOf(" {"))), changeStyle);
+    assert.ok(own.includes("    DoMorph time=0.0 alpha=0.0\n    Die\n}"));
+    // (a style by name - the judges' judge_clear - and an id value)
+    const named = rw([word("ChangeLocalMessage"), word("id"), eq(), word("judge1"), word("blue_props")])!;
+    assert.equal(named[named.findIndex((t) => t.name() === qb.checksum("id")) + 2]!.name(), qb.checksum("judge1"));
+    assert.ok(styles.stylesNs().includes("pos=((320.0, 224.0) + <base_pos>)"));
+    // (the panel message keeps how it was made, for a change; its place from base_pos)
+    assert.ok(ns.includes("pos=((320.0, 224.0) + <base_pos>)"));
+    assert.ok(ns.includes("<id>:SetTags thps3_message="));
 });
 
 test('cut scene cameras: Name="Cam_x" as a name, the camera recorded', () => {

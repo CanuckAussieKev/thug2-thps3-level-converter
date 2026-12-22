@@ -2296,6 +2296,9 @@ export function portScripts(
         ...extra.provided, // (TPN-THPS3: THUGPRO's new scripts, added to the file after)
         qb.checksum(careerScripts.PLAY_CAM), // (free skate's PlaySkaterCamAnim - careerScripts.playCamNs, in the level text)
         qb.checksum(careerScripts.PANEL_MESSAGE), // (round T3COMP: free skate's messages - with its styles, in the level text)
+        // (round REACH-T3GOALS2: free skate's KillMessages / ChangeLocalMessage - with the styles, in the level text)
+        qb.checksum(careerScripts.KILL_MESSAGES_SCRIPT),
+        qb.checksum(careerScripts.CHANGE_MESSAGE_SCRIPT),
     ]);
     const createOnce = createOnceRewrite(objectNodeNames(converted, names));
     // (round LEFTOUT34B: free skate's messages in THPS3's styles and its cut scenes' cameras, as the career's)
@@ -5190,12 +5193,11 @@ export function cmdConvert(args: Args): void {
             // intro plays them as the goals' view_goals_cameras - round C3RUN)
             const bspCameras = thps3Cameras.readCameras(read(bspFile), bspFile);
             const cameras = new Map<string, thps3Career.CareerCamera & { camera: thps3Cameras.LevelCamera }>();
-            for (const kind of Object.keys(thps3Career.GOAL_CAMERA) as thps3Career.GoalCameraKind[]) {
-                const cameraName = thps3Career.goalCameraName(careerLevel, kind);
-                const camera = bspCameras.find(
-                    (cam) => cameraName !== null && cam.checksum === qb.checksum(cameraName),
-                );
-                if (cameraName !== null && camera?.frames.length)
+            // (round REACH-T3GOALS2: every string of its goal parameters the .bsp has as a camera - THPS3's own GameStart /
+            // EndGame play CameraLevelEnd and the goals' Camera...Complete too, not only the goals' own cameras)
+            for (const cameraName of careerLevel.texts.values()) {
+                const camera = bspCameras.find((cam) => cam.checksum === qb.checksum(cameraName));
+                if (camera?.frames.length && !cameras.has(cameraName.toLowerCase()))
                     cameras.set(cameraName.toLowerCase(), {
                         name: cameraName,
                         frames: Math.round(camera.frames.at(-1)!.time * 60),
@@ -5269,6 +5271,8 @@ ${thps3Career.loadCamerasScript(name, usedCameras)}`,
                     careerScripts.CREATE_PANEL_MESSAGE,
                     careerScripts.KILL_PANEL_MESSAGE,
                     careerScripts.PANEL_MESSAGE,
+                    careerScripts.KILL_MESSAGES_SCRIPT,
+                    careerScripts.CHANGE_MESSAGE_SCRIPT,
                     careerScripts.PLAY_CAM,
                     CREATE_ONCE,
                 ])

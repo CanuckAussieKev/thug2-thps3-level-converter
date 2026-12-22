@@ -16,12 +16,54 @@ const int = (v: number): scriptPort.Tok => {
     return new scriptPort.Tok(0x17, b, 0);
 };
 
-test("the Got_ scripts set the classic goals' flags", () => {
+test("THPS3's own Got_ scripts run: the career's text has no stand-ins for them (D-146)", () => {
     const ns = cs.careerScriptsNs("foun", ["TrickSpot", "Scripted2"]);
-    assert.ok(ns.includes("script Got_TrickSpot"));
-    assert.ok(ns.includes("GoalManager_SetGoalFlag name=foun_classic_goal_TrickSpot got_1 1"));
-    assert.ok(ns.includes("GoalManager_SetGoalFlag name=foun_classic_goal_Scripted2 got_1 1"));
-    assert.ok(!ns.includes("foun_classic_goal_Scripted1"));
+    assert.ok(!ns.includes("script Got_TrickSpot"));
+    assert.ok(!ns.includes("GoalManager_SetGoalFlag"));
+    assert.ok(!cs.CAREER_PROVIDED.includes(qb.checksum("Got_TrickSpot")));
+});
+
+test("THPS3's goal commands: SetGoal / JustGotGoal / SetScoreGoal over the career's records (D-146)", () => {
+    const rw = cs.careerRewrites("foun", new Set(["foun_classic_goal_HighScore", "foun_classic_goal_Skate"]));
+    const setGoal = rw.get(qb.checksum("SetGoal"))!;
+    const set = setGoal([word("SetGoal"), word("goal"), eq(), word("GOAL_SKATE")])!;
+    assert.deepEqual(
+        set.map((t) => t.name()),
+        [qb.checksum(cs.SET_GOAL_WON), qb.checksum("name"), null, qb.checksum("foun_classic_goal_Skate")],
+    );
+    // (a goal the level hasn't: left out)
+    assert.equal(setGoal([word("SetGoal"), word("goal"), eq(), word("GOAL_TAPE")]), null);
+    const just = rw.get(qb.checksum("JustGotGoal"))!([word("JustGotGoal"), word("goal"), eq(), word("GOAL_SKATE")])!;
+    assert.equal(just[0]!.name(), qb.checksum(cs.JUST_GOT_GOAL));
+    const score = rw.get(qb.checksum("SetScoreGoal"))!([
+        word("SetScoreGoal"),
+        word("Score"),
+        eq(),
+        int(10000),
+        word("GoalScript"),
+        eq(),
+        word("Got_HighScore"),
+        word("goal"),
+        eq(),
+        word("GOAL_HIGHSCORE"),
+    ])!;
+    assert.deepEqual(
+        score.map((t) => t.name()),
+        [
+            qb.checksum(cs.SET_SCORE_GOAL),
+            qb.checksum("Score"),
+            null,
+            null,
+            qb.checksum("GoalScript"),
+            null,
+            qb.checksum("Got_HighScore"),
+            qb.checksum("name"),
+            null,
+            qb.checksum("foun_classic_goal_HighScore"),
+        ],
+    );
+    const clear = rw.get(qb.checksum("ClearScoreGoals"))!([word("ClearScoreGoals")])!;
+    assert.equal(clear[0]!.name(), qb.checksum(cs.CLEAR_SCORE_GOALS));
 });
 
 test("GetGoal becomes HasWonGoal, or never true without the goal", () => {
@@ -49,8 +91,12 @@ test("ResetLevelGoals' writes: UnSetGoal unbeats the career's goal, the kept lev
     const deck = flag([word("UnSetFlag"), word("flag"), eq(), word("GOAL_DECK")])!;
     assert.equal(deck[0]!.name(), qb.checksum("PortedCareer_UnSetFlag"));
     assert.equal(deck[3]!.name(), qb.checksum("can_deck"));
-    const own = [word("UnSetFlag"), word("flag"), eq(), word("LEVEL_FLAG_X")];
-    assert.equal(flag(own), own);
+    // (round REACH-T3GOALS: any other level bit is the career's level flag of that number, not THUG2's own career's)
+    const own = flag([word("UnSetFlag"), word("flag"), eq(), word("LEVEL_FLAG_X")])!;
+    assert.equal(own[0]!.name(), qb.checksum("PortedCareer_UnSetLevelFlag"));
+    assert.equal(own[3]!.name(), qb.checksum("LEVEL_FLAG_X"));
+    const just = rw.get(qb.checksum("JustGotFlag"))!([word("JustGotFlag"), word("flag"), eq(), word("GOAL_DECK")])!;
+    assert.equal(just[0]!.name(), qb.checksum(cs.JUST_GOT_FLAG));
 });
 
 // (compiled statements: names 0x16 + checksum, `=` 0x07, end of line 0x01)
@@ -719,4 +765,52 @@ test("the career's UnlockNextSecret: the first secret not given yet, its flag se
         ns,
         /script thps3_unlock_next_secret \{\n {4}if ! PortedCareer_GetFlag flag=SECRET_UNLOCKED_01 \{\n {8}PortedCareer_SetFlag flag=SECRET_UNLOCKED_01\n {8}THPS3_secret_1\n {8}return\n {4}\}\n {4}if ! PortedCareer_GetFlag flag=SECRET_UNLOCKED_02/,
     );
+});
+
+test("the run's career block: GameFlow_StartRun's IsCareerMode statements as a script of their own (D-146)", () => {
+    const flow = Buffer.concat([
+        Buffer.from([0x23]),
+        code(["GameFlow_StartRun"]).subarray(0, 5),
+        Buffer.from([0x01]),
+        code(["ResetLevel"]),
+        Buffer.from([0x25]),
+        code(["IsCareerMode"]),
+        code(["KillTrickPoints"]),
+        code(["CreateSkateLines2"]),
+        Buffer.from([0x28, 0x01]),
+        code(["PauseMusic"]),
+        Buffer.from([0x24, 0x01, 0x00]),
+    ]);
+    const source = cs.runStartSource(flow);
+    assert.deepEqual([...source.scripts.keys()], [qb.checksum(cs.RUN_START_SCRIPT)]);
+    const body = source.scripts.get(qb.checksum(cs.RUN_START_SCRIPT))!;
+    assert.deepEqual(
+        body.filter((t) => t.t === 0x16).map((t) => t.name()),
+        [qb.checksum("KillTrickPoints"), qb.checksum("CreateSkateLines2")],
+    );
+});
+
+test("the goal layer's pick-ups and camera parameters, read from its scripts (D-146)", () => {
+    const goals = Buffer.concat([
+        Buffer.from([0x23]),
+        code(["CreateThings"]).subarray(0, 5),
+        Buffer.from([0x01]),
+        code(["Create", "name", "=", "TRG_Goal_Deck_1"]),
+        Buffer.from([0x16]),
+        Buffer.from(new Uint32Array([qb.checksum("Create")]).buffer),
+        Buffer.from([0x16]),
+        Buffer.from(new Uint32Array([qb.checksum("prefix")]).buffer),
+        Buffer.from([0x07, 0x1b, 0x11, 0, 0, 0]),
+        Buffer.from("TRG_Goal_LetterC\0", "latin1"),
+        Buffer.from([0x01]),
+        code(["PlaySkaterCamAnim", "name", "=", "<", "CameraStart"]),
+        Buffer.from([0x24, 0x01, 0x00]),
+    ]);
+    const source = new scriptPort.Source(goals, cs.GOAL_SOURCES[0]!);
+    const made = cs.goalLayerCreates([source]);
+    assert.ok(made.names.has(qb.checksum("TRG_Goal_Deck_1")));
+    assert.deepEqual(made.prefixes, ["TRG_Goal_LetterC"]);
+    assert.ok(cs.goalLayerMakes(made, qb.checksum("TRG_Goal_LetterC_S"), "TRG_Goal_LetterC_S"));
+    assert.ok(!cs.goalLayerMakes(made, qb.checksum("TRG_Goal_LetterA_S"), "TRG_Goal_LetterA_S"));
+    assert.deepEqual([...cs.cameraParams([source])], [qb.checksum("CameraStart")]);
 });

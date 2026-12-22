@@ -28,7 +28,7 @@ test("goal texts: THPS3's | line break read as a space", () => {
     assert.equal(career.goalText("Cannonball Over the | Half Pipe"), "Cannonball Over the Half Pipe");
 });
 
-test("a goals level: classic score goals with THPS3's scores and texts", () => {
+test("a goals level: the score goals as records of the goal manager, won by THPS3's own score goals (D-146)", () => {
     const l = level({
         scores: [
             { kind: "HighScore", score: 10000, text: "Get a HIGH SCORE:| 10,000 Points" },
@@ -39,8 +39,14 @@ test("a goals level: classic score goals with THPS3's scores and texts", () => {
         career.goalsScript(l, "foun_career_goals"),
         [
             "script foun_career_goals {",
-            '    AddGoal_HighScore unlimited_time classic_mode_goal score=10000 goal_text="Get a HIGH SCORE: 10,000 Points" view_goals_text="Get a HIGH SCORE: 10,000 Points"',
-            '    AddGoal_SickScore unlimited_time classic_mode_goal score=60000 goal_text="A \\"SICK\\" one" view_goals_text="A \\"SICK\\" one"',
+            '    GoalManager_CreateGoalName goal_type="HighScore" classic_mode_goal',
+            "    GoalManager_AddGoal name=<goal_id> {",
+            '        params={Goal_Gaps_GenericParams unlimited_time classic_mode_goal goal_text="Get a HIGH SCORE: 10,000 Points" view_goals_text="Get a HIGH SCORE: 10,000 Points" goal_flags=[got_1]}',
+            "    }",
+            '    GoalManager_CreateGoalName goal_type="SickScore" classic_mode_goal',
+            "    GoalManager_AddGoal name=<goal_id> {",
+            '        params={Goal_Gaps_GenericParams unlimited_time classic_mode_goal goal_text="A \\"SICK\\" one" view_goals_text="A \\"SICK\\" one" goal_flags=[got_1]}',
+            "    }",
             "}",
             "",
         ].join("\n"),
@@ -62,10 +68,13 @@ test("the goals' cameras: THPS3's GameStart cameras as view_goals_cameras, loade
     const text = career.goalsScript(l, "foun_career_goals", goals, cameras);
     assert.match(
         text,
-        /AddGoal_HighScore .* view_goals_text="High" view_goals_cameras=\[\{name=Cam_Goals frames=480 skippable=1\}\] view_goals_frames=120\n/,
+        /goal_type="HighScore" classic_mode_goal\n.*\n.* view_goals_text="High" goal_flags=\[got_1\] view_goals_cameras=\[\{name=Cam_Goals frames=480 skippable=1\}\] view_goals_frames=120\}\n/,
     );
     // (the tape's camera isn't in the level: no cameras for it)
-    assert.match(text, /AddGoal_SecretTape .* view_goals_text="Get the Secret Tape"\n/);
+    assert.match(
+        text,
+        /goal_type="SecretTape" classic_mode_goal\n.*\n.* view_goals_text="Get the Secret Tape" goal_flags=\[got_1\]\}\n/,
+    );
     assert.equal(career.goalCameraName(l, "Scripted1"), null);
     assert.equal(
         career.loadCamerasScript("foun", [{ name: "Cam_Goals", frames: 480 }]),
@@ -299,18 +308,26 @@ const STAT_POINTS = [
     "TRG_Stat_Point_D05",
 ];
 
-test("the career's .qb: the custom skater's letter line and the tape as career nodes, THUG2's pick-up goals", () => {
+// (THPS3's goal layer: the nodes its Create statements make - goal_scripts.qb's CreateSkateLines2, CreateSecretTape,
+// CreateTrickPoints2 - careerScripts.goalLayerCreates)
+const CREATES = {
+    names: new Set(["TRG_Goal_Secret_Tape", ...STAT_POINTS, "TRG_Stat_Point_A01"].map(qb.checksum)),
+    prefixes: ["TRG_Goal_LetterA", "TRG_Goal_LetterC"],
+};
+
+test("the career's .qb: the pick-ups THPS3's goal layer makes are THPS3's own nodes, every set (D-146)", () => {
     const names = new Map<number, string>();
     const name = (t: string): qb.Name => {
         names.set(qb.checksum(t), t);
         return new qb.Name(qb.checksum(t));
     };
-    const node = (n: string, model: string, type?: string): qb.Struct =>
+    const node = (n: string, model: string, type?: string, start = false): qb.Struct =>
         new qb.Struct([
             [name("Position"), new qb.Vector("vector", [1, 2, 3])],
             [name("Name"), name(n)],
             [name("Class"), name("GameObject")],
             ...(type ? ([[name("Type"), name(type)]] as qb.Entry[]) : []),
+            ...(start ? ([[null, name("CreatedAtStart")]] as qb.Entry[]) : []),
             [null, name("AbsentInNetGames")],
             [name("model"), model],
             [name("TriggerScript"), name(`Foun${n}Script`)],
@@ -318,53 +335,62 @@ test("the career's .qb: the custom skater's letter line and the tape as career n
     const array = [
         ...[..."SKATE"].map((l) => node(`TRG_Goal_LetterC_${l}`, `Letter_${l}`)),
         node("TRG_Goal_LetterA_S", "Letter_S"),
-        node("TRG_Goal_Secret_Tape", "secret_tape", "Secret_Tape"),
+        node("TRG_Goal_Secret_Tape", "secret_tape", "Secret_Tape", true),
         node("TRG_Stat_Point_D01", "Stat_Point"),
+        node("TRG_Other_Object", "Letter_S"),
     ];
     const l = level({ texts: new Map([["Goal_SKATE_Text", "Collect | S-K-A-T-E"]]) });
-    const c = career.careerLevelQb(l, "foun", array, names, {
-        letterPrefix: "TRG_Goal_LetterC",
-        tape: "TRG_Goal_Secret_Tape",
-        statPoints: STAT_POINTS,
-    });
+    const rule = { letterPrefix: "TRG_Goal_LetterC", tape: "TRG_Goal_Secret_Tape", statPoints: STAT_POINTS };
+    const c = career.careerLevelQb(l, "foun", array, names, rule, [], "", [], new Map(), CREATES);
     assert.deepEqual(
         c.goals.skate,
-        [..."SKATE"].map((x) => `TRG_Goal_LetterC_${x}_Career`),
+        [..."SKATE"].map((x) => `TRG_Goal_LetterC_${x}`),
     );
-    assert.equal(c.goals.tape, "TRG_Goal_Secret_Tape_Career");
-    assert.equal(c.nodes, 6);
-    assert.deepEqual([...c.models].sort(), ["Letter_A", "Letter_E", "Letter_K", "Letter_S", "Letter_T", "secret_tape"]);
+    assert.equal(c.goals.tape, "TRG_Goal_Secret_Tape");
+    // (the C letters, the A line's S, the tape, the stat point - not the object no Create names)
+    assert.equal(c.nodes, 8);
+    assert.deepEqual([...c.models].sort(), [
+        "Letter_A",
+        "Letter_E",
+        "Letter_K",
+        "Letter_S",
+        "Letter_T",
+        "Stat_Point",
+        "secret_tape",
+    ]);
     assert.match(
         c.text,
-        /AddGoal_Skate unlimited_time classic_mode_goal S_obj_id=TRG_Goal_LetterC_S_Career .* goal_text="Collect S-K-A-T-E"/,
+        /goal_type="Skate" classic_mode_goal\n.*\n.* goal_text="Collect S-K-A-T-E" .*goal_flags=\[got_1\]/,
     );
-    assert.match(
-        c.text,
-        /AddGoal_SecretTape unlimited_time classic_mode_goal secret_tape_id=TRG_Goal_Secret_Tape_Career/,
-    );
+    assert.match(c.text, /goal_type="SecretTape" classic_mode_goal/);
+    assert.doesNotMatch(c.text, /AddGoal_Skate|AddGoal_SecretTape|_Career\b|ported_career_stat_point/);
     assert.match(c.text, /foun_career_nodes = \[/);
     // (NeverScript's escaped \: one in the compiled string, as the flags' gameobjects\flags\... models)
     assert.ok(c.text.includes('Model="THPS3_Goals\\\\letter_s\\\\letter_s.mdl"'));
-    assert.match(c.text, /Type=Secret_Tape/);
-    assert.doesNotMatch(c.text, /TriggerScript|CreatedAtStart|Stat_Point/);
+    assert.match(c.text, /Name=TRG_Goal_LetterA_S\s/);
+    assert.match(c.text, /Name=TRG_Goal_LetterC_S\s[^}]*TriggerScript=FounTRG_Goal_LetterC_SScript/);
+    assert.match(c.text, /Name=TRG_Goal_Secret_Tape\s[^}]*Type=Secret_Tape\s+Model=[^}]*CreatedAtStart/);
+    assert.doesNotMatch(c.text, /Name=TRG_Goal_LetterC_S\s[^}]*CreatedAtStart/);
+    assert.doesNotMatch(c.text, /TRG_Other_Object/);
     assert.deepEqual(career.goalIds(l, "foun", c.goals), ["foun_classic_goal_Skate", "foun_classic_goal_SecretTape"]);
-    // (a competition level: no pick-ups)
+    // (a competition level: no letters or tape goal - the stat point still, CreateTrickPoints2 runs there too)
     const comp = career.careerLevelQb(
         { ...l, competition: { competitors: [], steps: [] } as unknown as career.Competition },
         "si",
         array,
         names,
-        {
-            letterPrefix: "TRG_Goal_LetterC",
-            tape: "TRG_Goal_Secret_Tape",
-            statPoints: STAT_POINTS,
-        },
+        rule,
+        [],
+        "",
+        [],
+        new Map(),
+        CREATES,
     );
-    assert.equal(comp.nodes, 0);
-    assert.doesNotMatch(comp.text, /career_nodes/);
+    assert.equal(comp.goals.skate, null);
+    assert.equal(comp.goals.tape, null);
 });
 
-test("the career's .qb: the custom skater's stat points as career nodes the framework picks up, in every level", () => {
+test("the career's .qb: the stat points are THPS3's own nodes, counted by the career's flags (D-146)", () => {
     const names = new Map<number, string>();
     const name = (t: string): qb.Name => {
         names.set(qb.checksum(t), t);
@@ -374,31 +400,19 @@ test("the career's .qb: the custom skater's stat points as career nodes the fram
         new qb.Struct([
             [name("Position"), new qb.Vector("vector", [1, 2, 3])],
             [name("Name"), name(n)],
+            [name("Class"), name("GameObject")],
             [name("model"), "Stat_Point"],
             [name("TriggerScript"), name(`Foun${n}Script`)],
         ]);
     const array = [...STAT_POINTS, "TRG_Stat_Point_A01"].map(node);
     const rule = { letterPrefix: "TRG_Goal_LetterC", tape: "TRG_Goal_Secret_Tape", statPoints: STAT_POINTS };
-    for (const comp of [null, { competitors: [], steps: [] } as unknown as career.Competition]) {
-        const c = career.careerLevelQb({ ...level({}), competition: comp }, "foun", array, names, rule);
-        assert.deepEqual(
-            c.goals.statPoints,
-            STAT_POINTS.map((p) => `${p}_Career`),
-        );
-        assert.equal(c.nodes, 5);
-        assert.deepEqual([...c.models], ["Stat_Point"]);
-        assert.match(
-            c.text,
-            /Name=TRG_Stat_Point_D03_Career\s.*?CreatedAtStart\s+TriggerScript=ported_career_stat_point/s,
-        );
-        assert.match(
-            c.text,
-            /params=\{\s+flag=foun_stat_point_3\s+flags=\[foun_stat_point_1, foun_stat_point_2, foun_stat_point_3, foun_stat_point_4, foun_stat_point_5\]\s+sound=gapsound\s+\}/,
-        );
-        assert.doesNotMatch(c.text, /TRG_Stat_Point_A01/);
-    }
-    // (a set not whole: left out, reported)
-    const part = career.careerLevelQb(level({}), "foun", array.slice(1), names, rule);
+    const c = career.careerLevelQb(level({}), "foun", array, names, rule, [], "", [], new Map(), CREATES);
+    assert.deepEqual(c.goals.statPoints, STAT_POINTS);
+    assert.equal(c.nodes, 6);
+    assert.match(c.text, /Name=TRG_Stat_Point_D03\s[^}]*TriggerScript=FounTRG_Stat_Point_D03Script/);
+    assert.match(c.text, /Name=TRG_Stat_Point_A01\s/);
+    // (a set not whole: left out of the level's screen, reported)
+    const part = career.careerLevelQb(level({}), "foun", array.slice(1), names, rule, [], "", [], new Map(), CREATES);
     assert.equal(part.goals.statPoints, undefined);
     assert.match(part.report.join("\n"), /stat points left out - 4 of the 5/);
 });
@@ -419,13 +433,13 @@ test("the goal parameters' scripts go on the goals they run with (THPS3GOALS)", 
     });
     const text = career.goalsScript(lvl, "x_career_goals", { skate: null, tape: null, flags: ["Scripted1"] });
     const lines = text.split("\n");
-    const first = lines.find((l) => l.includes("AddGoal_"))!;
+    const first = lines.find((l) => l.includes("Goal_Gaps_GenericParams"))!;
     assert.match(
         first,
         / view_goals_scripts=\{always_start=LevelStart\} view_goals_complete_scripts=\{always_start=LevelComplete\}/,
     );
     assert.match(
-        lines.find((l) => l.includes("AddGoal_ProScore"))!,
+        lines.filter((l) => l.includes("Goal_Gaps_GenericParams"))[1]!,
         / view_goals_scripts=\{always_end=LevelStartEnd\}/,
     );
     assert.match(

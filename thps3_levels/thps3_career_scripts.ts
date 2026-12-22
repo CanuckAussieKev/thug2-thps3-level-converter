@@ -139,14 +139,202 @@ export function secretRewrites(): Map<number, (toks: scriptPort.Tok[]) => script
 }
 // (round T3CHEATS2: UnSetGoal's - careerRewrites)
 export const UNSET_GOAL = "PortedCareer_UnSetGoal";
+// (round REACH-T3GOALS, port decision D-146) THPS3's own goal layer runs in the career: goal_scripts.qb (StartRunScript,
+// GameStart, the pick-ups' Goal_SKATE_Letter_* / Goal_STAT_POINT / Goal_Deck_Icon / Goal_Secret_Tape, their Got_
+// scripts, StatCounter, MidGameCheckAllGoals...) is one of the career copy's script files, and its career commands are
+// the career's records' (the engine's ported_career.h):
+//   SetGoal / JustGotGoal goal=GOAL_<x>   -> PortedCareer_SetGoalWon / PortedCareer_JustGotGoal name=<level's goal>
+//   SetScoreGoal Score=<n> GoalScript=<s> goal=GOAL_<x> -> PortedCareer_SetScoreGoal score=<n> GoalScript=<s> name=<goal>
+//   ClearScoreGoals                       -> PortedCareer_ClearScoreGoals
+//   SetFlag / UnSetFlag / GetFlag / JustGotFlag flag=<n> (THPS3's level flags) -> the career's level flags
+//     (PortedCareer_SetLevelFlag... - kept per level with its file; the stat point and deck bits the career's named
+//     flags, as before - careerRewrites' levelFlags). THUG2's commands of those names wrote THUG2's own career.
+export const GOAL_SOURCES: readonly string[] = ["goal_scripts.qb"];
+export const SET_GOAL_WON = "PortedCareer_SetGoalWon";
+export const JUST_GOT_GOAL = "PortedCareer_JustGotGoal";
+export const SET_SCORE_GOAL = "PortedCareer_SetScoreGoal";
+export const CLEAR_SCORE_GOALS = "PortedCareer_ClearScoreGoals";
+export const JUST_GOT_FLAG = "PortedCareer_JustGotFlag";
+export const JUST_GOT_LEVEL_FLAG = "PortedCareer_JustGotLevelFlag";
+// THPS3's run: its level's once_on_startup script (levels.qb master_level_list: StartRunScript - GameStart, its goals'
+// cameras, its score goals) at the level's first run and after each run that ended (THPS3.exe 0x00422AD0
+// ShouldRunIntroScript: a one-shot flag set by CalculateFinalScores 0x00422790 - not on a retry), then on every run
+// gameflow.qb GameFlow_StartRun's `if IsCareerMode` block (KillTrickPoints, SetUpSkaterDefaults, CreateTrickPoints2,
+// CreateSkateLines2, CreateDeckIcon, CreatePhotoGuy...); at a run's end its once_on_exit script (EndRunScript - EndGame).
+// The career copy has the block as a script of its own (RUN_START_SCRIPT: runStartSource) and names the three in the
+// career's level entries (start_run_script / run_script / end_run_script), which the career's classic host runs at the
+// run's start and end (thug2-content-pipeline ported_careers.ts addToClassicMenu).
+export const START_RUN_SCRIPT = "StartRunScript";
+export const END_RUN_SCRIPT = "EndRunScript";
+export const RUN_START_SCRIPT = "thps3_career_run_start";
+export const RUN_START_SOURCE = "gameflow.qb";
+export const RUN_START_LABEL = "career run start";
+const RUN_START_FROM = "GameFlow_StartRun";
+// (in the order the run runs them; the career's level entry's fields - thps3_career.ts)
+export const RUN_SCRIPTS: readonly string[] = [START_RUN_SCRIPT, RUN_START_SCRIPT, END_RUN_SCRIPT];
+
+// The source of RUN_START_SCRIPT: `gameflow` (THPS3's gameflow.qb) with one script, RUN_START_SCRIPT, whose body is the
+// statements of GameFlow_StartRun's `if IsCareerMode` block (its first, outside any other block). A block with an
+// `else`, or a file without it, is refused.
+export function runStartSource(gameflow: Uint8Array): scriptPort.Source {
+    const source = new scriptPort.Source(gameflow, RUN_START_LABEL);
+    const body = source.scripts.get(c(RUN_START_FROM));
+    if (body === undefined) throw new RangeError(`${RUN_START_SOURCE}: no ${RUN_START_FROM}`);
+    let depth = 0;
+    let block: scriptPort.Tok[] | null = null;
+    for (let k = 0; k < body.length && block === null; k++) {
+        const t = body[k]!;
+        if (t.t === 0x25 && depth === 0 && body[k + 1]?.name() === c("IsCareerMode")) {
+            let d = 1;
+            const out: scriptPort.Tok[] = [];
+            for (let j = k + 2; j < body.length; j++) {
+                const u = body[j]!;
+                if (u.t === 0x25) d++;
+                else if (u.t === 0x28 && --d === 0) break;
+                else if (u.t === 0x26 && d === 1)
+                    throw new RangeError(`${RUN_START_SOURCE}: ${RUN_START_FROM}'s IsCareerMode block has an else`);
+                out.push(u);
+            }
+            block = out;
+        }
+        if (t.t === 0x25) depth++;
+        else if (t.t === 0x28) depth--;
+    }
+    if (block === null) throw new RangeError(`${RUN_START_SOURCE}: ${RUN_START_FROM} has no IsCareerMode block`);
+    source.scripts.clear();
+    source.scripts.set(c(RUN_START_SCRIPT), block);
+    source.names.set(c(RUN_START_SCRIPT), RUN_START_SCRIPT);
+    source.globals.clear();
+    return source;
+}
+
+// The level nodes THPS3's goal layer makes (GOAL_SOURCES' scripts' `Create name=<node>` / `Create prefix="<text>"`:
+// CreateSkateLines2's letters, CreateTrickPoints2's stat points, CreateDeckIcon's decks, CreateSecretTape's tape,
+// CreatePhotoGuy's photographers) - the career's pick-ups, THPS3's own nodes (thps3_career.ts careerLevelQb).
+export interface GoalLayerCreates {
+    names: Set<number>;
+    prefixes: string[];
+}
+export function goalLayerCreates(sources: readonly scriptPort.Source[]): GoalLayerCreates {
+    const out: GoalLayerCreates = { names: new Set(), prefixes: [] };
+    for (const source of sources) {
+        if (!GOAL_SOURCES.includes(source.label)) continue;
+        for (const body of source.scripts.values()) {
+            let line: scriptPort.Tok[] = [];
+            const flush = (): void => {
+                const k = line.findIndex((t) => t.t === 0x16);
+                if (k >= 0 && line[k]!.name() === c("Create")) {
+                    line.forEach((t, j) => {
+                        const v = line[j + 2];
+                        if (line[j + 1]?.t !== 0x07 || v === undefined) return;
+                        if (t.name() === c("name") && v.t === 0x16) out.names.add(v.name()!);
+                        if (t.name() === c("prefix") && (v.t === 0x1b || v.t === 0x1c)) {
+                            const text = v.p.toString("latin1").replace(/\0.*$/s, "");
+                            if (text && !out.prefixes.includes(text)) out.prefixes.push(text);
+                        }
+                    });
+                }
+                line = [];
+            };
+            for (const t of body) {
+                if (EOL.has(t.t)) flush();
+                else line.push(t);
+            }
+            flush();
+        }
+    }
+    return out;
+}
+
+// Whether the goal layer makes the node `name` (its text `text`): by name, or by a prefix it starts with (any case -
+// THPS3's prefix= finds every node whose name starts with the text: thps3_prefixes.ts).
+export function goalLayerMakes(creates: GoalLayerCreates, name: number, text: string): boolean {
+    const lower = text.toLowerCase();
+    return creates.names.has(name) || creates.prefixes.some((p) => lower.startsWith(p.toLowerCase()));
+}
+
+// THPS3's camera commands take the camera's name as a string (PlaySkaterCamAnim 0x0041CBC0: `name = "Cam_Goals"`), THUG2's
+// as a name (movie_cfuncs.cpp: the name read as a checksum - a string reads as none). The goal layer passes them its goal
+// parameters' members (GameStart / EndGame: `PlaySkaterCamAnim name = $CameraStart`, FoundryGoalParams' CameraStart =
+// "Cam_Goals"): cameraParams lists the members a camera command's name= reads (CAMERA_COMMANDS' `name = $<member>` in
+// the goal layer's scripts), camerasAsNames makes those members' strings names in the sources' globals (every structure,
+// at any depth) - the camera of that name. Returns how many it made.
+export function cameraParams(sources: readonly scriptPort.Source[]): Set<number> {
+    const commands = new Set(CAMERA_COMMANDS.map(c));
+    const out = new Set<number>();
+    for (const source of sources) {
+        if (!GOAL_SOURCES.includes(source.label)) continue;
+        for (const body of source.scripts.values()) {
+            let line: scriptPort.Tok[] = [];
+            const flush = (): void => {
+                const first = line.find((t) => t.t === 0x16);
+                if (first !== undefined && commands.has(first.name()!))
+                    line.forEach((t, j) => {
+                        const v = line[j + 3];
+                        if (
+                            t.name() === c("name") &&
+                            line[j + 1]?.t === 0x07 &&
+                            line[j + 2]?.t === 0x2d &&
+                            v?.t === 0x16
+                        )
+                            out.add(v.name()!);
+                    });
+                line = [];
+            };
+            for (const t of body) {
+                if (EOL.has(t.t)) flush();
+                else line.push(t);
+            }
+            flush();
+        }
+    }
+    return out;
+}
+export function camerasAsNames(sources: readonly scriptPort.Source[], params: ReadonlySet<number>): number {
+    let made = 0;
+    const visit = (value: qb.QbValue, source: scriptPort.Source): void => {
+        if (Array.isArray(value)) for (const v of value) visit(v, source);
+        if (!(value instanceof qb.Struct)) return;
+        value.entries.forEach((entry, k) => {
+            const [key, v] = entry;
+            if (key !== null && params.has(key.value) && typeof v === "string" && v !== "") {
+                source.names.set(c(v), v);
+                value.entries[k] = [key, new qb.Name(c(v))];
+                made++;
+            } else visit(v, source);
+        });
+    };
+    for (const source of sources) for (const v of source.globals.values()) visit(v, source);
+    return made;
+}
+
 // (the engine's commands the rewrites name)
-export const CAREER_COMMANDS: readonly string[] = [...FLAG_COMMANDS.values(), GOAL_COUNT, UNSET_GOAL];
+export const CAREER_COMMANDS: readonly string[] = [
+    ...FLAG_COMMANDS.values(),
+    GOAL_COUNT,
+    UNSET_GOAL,
+    SET_GOAL_WON,
+    JUST_GOT_GOAL,
+    SET_SCORE_GOAL,
+    CLEAR_SCORE_GOALS,
+    JUST_GOT_FLAG,
+    JUST_GOT_LEVEL_FLAG,
+    "PortedCareer_SetLevelFlag",
+    "PortedCareer_UnSetLevelFlag",
+    "PortedCareer_GetLevelFlag",
+];
 // (THPS3's commands those rewrites replace that THUG2 hasn't: the translator checks a statement by its own name, so
 // they're given as provided - what runs is the rewrite's)
-export const REWRITTEN_COMMANDS: readonly string[] = ["UnlockNextSecret", "UnSetGoal", ...GOAL_COUNT_COMMANDS.keys()];
+export const REWRITTEN_COMMANDS: readonly string[] = [
+    "UnlockNextSecret",
+    "UnSetGoal",
+    ...GOAL_COUNT_COMMANDS.keys(),
+    "SetScoreGoal",
+    "ClearScoreGoals",
+];
 
+// (round REACH-T3GOALS: the Got_ scripts are THPS3's own now - goal_scripts.qb, GOAL_SOURCES - not the career's stand-ins)
 export const CAREER_PROVIDED: readonly number[] = [
-    ...GOT_SCRIPTS.keys(),
     START_GAP_TRICK,
     UNPAUSE_FLOW,
     WAIT_FOR_X,
@@ -185,6 +373,11 @@ export function careerEdit(data: Buffer, levelNum: string | null = null): Buffer
             if (word(k) === c("IsCareerMode")) marker = scriptPort.ALWAYS;
             if (levelNum !== null && word(k) === c("CareerLevelIs") && word(k + 1) !== null)
                 marker = word(k + 1) === c(levelNum) ? scriptPort.ALWAYS : scriptPort.NEVER;
+            // (round REACH-T3GOALS: the career's skater is THPS3's custom skater - PickupRule, port decision D-29 - so
+            // goal_scripts.qb's SetUpSkaterDefaults / Got_STAT_POINT take their `ProfileEquals is_custom` branch and no
+            // `is_named = <pro>` one)
+            if (word(k) === c("ProfileEquals") && word(k + 1) === c("is_custom")) marker = scriptPort.ALWAYS;
+            if (word(k) === c("ProfileEquals") && word(k + 1) === c("is_named")) marker = scriptPort.NEVER;
             if (word(k) === c("ProfileEquals") && word(k + 1) === c("trickstyle") && line[k + 2]?.[1] === 0x07) {
                 if (word(k + 3) === c("street")) marker = scriptPort.ALWAYS;
                 else if (word(k + 3) === c("vert")) marker = scriptPort.NEVER;
@@ -533,10 +726,12 @@ export function styleLines(script: string, keys: readonly qb.QbValue[]): string[
 export const RESET_GOALS_SCRIPT = "ResetLevelGoals";
 export const RESET_GOALS_SOURCE = "game.qb";
 // THPS3's level-flag commands and the career's of the same meaning
-const LEVEL_FLAG_COMMANDS: readonly [string, string][] = [
-    ["SetFlag", "PortedCareer_SetFlag"],
-    ["UnSetFlag", "PortedCareer_UnSetFlag"],
-    ["GetFlag", "PortedCareer_GetFlag"],
+// (a named flag's - the stat point and deck bits -, and any other bit's: the career's level flag of that number)
+const LEVEL_FLAG_COMMANDS: readonly [string, string, string][] = [
+    ["SetFlag", "PortedCareer_SetFlag", "PortedCareer_SetLevelFlag"],
+    ["UnSetFlag", "PortedCareer_UnSetFlag", "PortedCareer_UnSetLevelFlag"],
+    ["GetFlag", "PortedCareer_GetFlag", "PortedCareer_GetLevelFlag"],
+    ["JustGotFlag", JUST_GOT_FLAG, JUST_GOT_LEVEL_FLAG],
 ];
 
 export function careerRewrites(
@@ -568,13 +763,15 @@ export function careerRewrites(
     // (round T3CHEATS2) SetFlag / UnSetFlag / GetFlag flag=<a level bit the career keeps> - the level's stat points and
     // deck (`levelFlags`: the save import's level_flag_bits rule, thps3_save.ts levelFlagConstants) - are the career's
     // flag of that bit (PortedCareer_SetFlag...: its save), as the pick-ups set it; any other flag stays THUG2's
-    for (const [command, ported] of LEVEL_FLAG_COMMANDS)
+    // (round REACH-T3GOALS) and any other flag is the career's level flag of its number - PortedCareer_SetLevelFlag...
+    // flag=<the statement's value>, the rest of the statement as it was (GetFlag's `clear` too)
+    for (const [command, ported, byNumber] of LEVEL_FLAG_COMMANDS)
         out.set(c(command), (toks) => {
             const at = toks.findIndex((t, k) => t.name() === c("flag") && toks[k + 1]?.t === 0x07);
             const value = at < 0 ? undefined : toks[at + 2];
             const flag = value?.t === 0x16 ? levelFlags.get(value.name()!) : undefined;
-            if (flag === undefined) return toks;
             const i = toks[0]!.i;
+            if (flag === undefined) return [scriptPort.nameTok(c(byNumber), i), ...toks.slice(1)];
             return [
                 scriptPort.nameTok(c(ported), i),
                 scriptPort.nameTok(c("flag"), i),
@@ -582,6 +779,34 @@ export function careerRewrites(
                 scriptPort.nameTok(c(flag), i),
             ];
         });
+    // (round REACH-T3GOALS) SetGoal / JustGotGoal goal=GOAL_<x> -> the career's goal of that kind here (none: left out /
+    // false, as GetGoal's); SetScoreGoal ... goal=GOAL_<x> -> PortedCareer_SetScoreGoal with name=<the goal>
+    const goalOf = (toks: scriptPort.Tok[]): { at: number; id: string } | null => {
+        const at = toks.findIndex((t, k) => t.name() === c("Goal") && toks[k + 1]?.t === 0x07);
+        const value = at < 0 ? undefined : toks[at + 2];
+        const kind = value?.t === 0x16 ? GOAL_KINDS.get(value.name()!) : undefined;
+        const id = kind === undefined ? null : `${level}_classic_goal_${kind}`;
+        return id === null || !goals.has(id) ? null : { at, id };
+    };
+    const byGoal =
+        (command: string) =>
+        (toks: scriptPort.Tok[]): scriptPort.Tok[] | null => {
+            const g = goalOf(toks);
+            if (g === null) return null;
+            const i = toks[0]!.i;
+            const rest = toks.slice(1).filter((_, k) => k + 1 < g.at || k + 1 > g.at + 2);
+            return [
+                scriptPort.nameTok(c(command), i),
+                ...rest,
+                scriptPort.nameTok(c("name"), i),
+                new scriptPort.Tok(0x07, Buffer.alloc(0), i),
+                scriptPort.nameTok(c(g.id), i),
+            ];
+        };
+    out.set(c("SetGoal"), byGoal(SET_GOAL_WON));
+    out.set(c("JustGotGoal"), byGoal(JUST_GOT_GOAL));
+    out.set(c("SetScoreGoal"), byGoal(SET_SCORE_GOAL));
+    out.set(c("ClearScoreGoals"), (toks) => [scriptPort.nameTok(c(CLEAR_SCORE_GOALS), toks[0]!.i), ...toks.slice(1)]);
     if (styles !== null) for (const m of MESSAGE_COMMANDS) out.set(c(m), messageRewrite(styles));
     out.set(c("GetGoal"), (toks) => {
         // GetGoal Goal=GOAL_<x> -> GoalManager_HasWonGoal name=<level>_classic_goal_<kind>; null (false) when the
@@ -639,12 +864,9 @@ export function playCamNs(): string {
 }
 
 // The career .qb's own scripts (NeverScript): the Got_ scripts of the goals the level has, and the gap trick watch.
-export function careerScriptsNs(level: string, flags: readonly FlagGoal[]): string {
+// (round REACH-T3GOALS: the Got_ scripts are THPS3's own - goal_scripts.qb, translated - no stand-ins)
+export function careerScriptsNs(_level: string, _flags: readonly FlagGoal[]): string {
     const lines: string[] = [];
-    for (const [script, kind] of GOT_SCRIPTS) {
-        if (!flags.includes(kind)) continue;
-        lines.push(`script ${script} {`, `    GoalManager_SetGoalFlag name=${level}_classic_goal_${kind} got_1 1`, "}");
-    }
     lines.push(
         playCamNs(),
         `script ${UNPAUSE_FLOW} {`,
@@ -1005,6 +1227,13 @@ export const CAREER_KEPT: readonly string[] = [
     "PauseSkaters",
     "UnPauseSkaters",
     ...MESSAGE_COMMANDS,
+    // (round REACH-T3GOALS, D-146: THPS3's goal layer's - SetGoal rewritten to the career's records (careerRewrites);
+    // AwardStatPoint (Got_STAT_POINT), PauseGame / UnPauseGame (the trick spot's photo, MidLevel_GoalCheck): THUG2's
+    // commands of the same meaning)
+    "SetGoal",
+    "AwardStatPoint",
+    "PauseGame",
+    "UnPauseGame",
 ];
 
 // (round COMPS) The commands a competition level's career copy keeps besides (core's script_port leaves them out of

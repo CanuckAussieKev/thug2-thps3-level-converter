@@ -1474,6 +1474,13 @@ export class Port {
     careerLevel: scriptPort.Source | null = null;
     careerGoals = new Set<string>();
     careerGoalScripts: number[] = []; // (the scripts its goal parameters run around the goals' cameras - thps3Career.goalScriptNames)
+    // (round REACH-T3GOALS, D-146: THPS3's run scripts the career runs on this level - careerScripts.START_RUN_SCRIPT...;
+    // none for a competition level, whose sequences run at the competition goal's points - round COMPS)
+    careerRunScripts: number[] = [];
+    // (round REACH-T3GOALS: the nodes THPS3's goal layer makes - careerScripts.goalLayerCreates - and the trigger scripts
+    // of this level's, the career's roots: run by the pick-up when its Create makes it)
+    careerCreates: careerScripts.GoalLayerCreates = { names: new Set(), prefixes: [] };
+    careerPickupRoots: number[] = [];
     // (round COMPS: a competition level's sequences - thps3Career.COMP_FLOW - and the level scripts their parameters name,
     // run by the skater: the career's comp steps spawn them on it)
     careerCompRoots: number[] = [];
@@ -2458,6 +2465,9 @@ export function portScripts(
                 (label) =>
                     allowed.has(label) ||
                     sources.includes(label) ||
+                    // (round REACH-T3GOALS, D-146: THPS3's goal layer and its run's career block)
+                    careerScripts.GOAL_SOURCES.includes(label) ||
+                    label === careerScripts.RUN_START_LABEL ||
                     (ped !== null && careerScripts.PED_SOURCES.includes(label)) ||
                     (port.careerCompRoots.length > 0 && careerScripts.COMP_SOURCES.includes(label)),
                 nodeNames,
@@ -2532,6 +2542,8 @@ export function portScripts(
         const goalScriptRoots: [number, scriptPort.Context][] = [
             ...port.careerGoalScripts.map((s): [number, scriptPort.Context] => [s, scriptPort.NONE]),
             ...port.careerCompRoots.map((s): [number, scriptPort.Context] => [s, scriptPort.SKATER]),
+            ...port.careerRunScripts.map((s): [number, scriptPort.Context] => [s, scriptPort.NONE]),
+            ...port.careerPickupRoots.map((s): [number, scriptPort.Context] => [s, scriptPort.OBJECT]),
         ];
         // (round CASSETTE3, ANIMAUDIT: what a person runs - its own script, a waypoint's on its path - is the career
         // peds', pedTr below, which keeps their animations; this copy leaves them out)
@@ -4645,7 +4657,14 @@ export function cmdConvert(args: Args): void {
         );
         // (the files whose copy depends on the career level - careerScripts.namesCareerLevel: remade per level below)
         port.careerLevelFiles = sortedGlobQb(scriptsDir).filter((p) => careerScripts.namesCareerLevel(read(p)));
+        // (round REACH-T3GOALS: GameFlow_StartRun's career block as a script of its own - careerScripts.runStartSource)
+        const gameflow = sortedGlobQb(scriptsDir).find(
+            (p) => path.win32.basename(p).toLowerCase() === careerScripts.RUN_START_SOURCE,
+        );
+        if (gameflow === undefined) throw new FormatError(`${scriptsDir}: no ${careerScripts.RUN_START_SOURCE}`);
+        port.careerSources.push(careerScripts.runStartSource(read(gameflow)));
         port.careerAllSources = port.careerSources;
+        port.careerCreates = careerScripts.goalLayerCreates(port.careerSources);
         port.careerQbs = scriptNames(args.thps3, careerScripts.careerEdit);
         port.careerTrickNames = careerScripts.thug2TrickNames(
             [
@@ -4711,6 +4730,7 @@ export function cmdConvert(args: Args): void {
             port.careerGoals = new Set();
             port.careerGoalScripts = [];
             port.careerCompRoots = [];
+            port.careerRunScripts = [];
             if (careerOf !== undefined) {
                 // (CareerLevelIs decided for this level - careerScripts.careerEdit)
                 const remade = new Map(
@@ -4723,12 +4743,31 @@ export function cmdConvert(args: Args): void {
                     ]),
                 );
                 port.careerSources = port.careerAllSources.map((s) => remade.get(s.label) ?? s);
+                // (round REACH-T3GOALS: the goal parameters' cameras as THUG2's camera commands name them -
+                // careerScripts.camerasAsNames)
+                careerScripts.camerasAsNames(port.careerSources, careerScripts.cameraParams(port.careerSources));
                 port.careerLevel = new scriptPort.Source(
                     careerScripts.careerEdit(read(qbFile), careerOf.levelNum),
                     "level",
                 ); // (not TP-41's: as careerSources)
                 port.careerQ = new qb.QbFile(careerScripts.careerEdit(read(qbFile), careerOf.levelNum), qbFile);
                 port.careerGoalScripts = thps3Career.goalScriptNames(careerOf).map((n) => qb.checksum(n));
+                if (careerOf.competition === null)
+                    port.careerRunScripts = careerScripts.RUN_SCRIPTS.map((n) => qb.checksum(n));
+                port.careerPickupRoots = [];
+                const careerNodes = port.careerQ.get("NodeArray");
+                for (const node of Array.isArray(careerNodes) ? careerNodes : []) {
+                    if (!(node instanceof Struct)) continue;
+                    const n = node.get("Name");
+                    const cls = node.get("Class");
+                    const script = node.get("TriggerScript");
+                    if (!(n instanceof Name) || !(cls instanceof Name) || !(script instanceof Name)) continue;
+                    if (cls.value !== qb.checksum("GameObject")) continue;
+                    if (
+                        careerScripts.goalLayerMakes(port.careerCreates, n.value, port.careerQ.names.get(n.value) ?? "")
+                    )
+                        port.careerPickupRoots.push(script.value);
+                }
                 const steps = careerOf.competition?.steps ?? [];
                 const isScript = (v: number): boolean => port.careerSources.some((src) => src.scripts.has(v));
                 port.careerCompRoots = [
@@ -5179,6 +5218,7 @@ export function cmdConvert(args: Args): void {
                     : "",
                 port === null ? [] : [...port.careerPedNodes, ...port.careerStartNodes],
                 cameras,
+                port?.careerCreates,
             );
             // (the cameras its goals name: written beside the level, loaded by the career's LoadCameras - THUG2's
             // load_level runs it after the level's .qb files, outside network games; only the career .qb has it.

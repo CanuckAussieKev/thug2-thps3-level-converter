@@ -849,10 +849,23 @@ test("the career's UnlockNextSecret: the first secret not given yet, its flag se
 });
 
 test("the run's career block: GameFlow_StartRun's IsCareerMode statements as a script of their own (D-146)", () => {
+    // (round REACH-T3GOALS2: after the not-a-competition branch - its camera stop - of the IsCompetition block)
     const flow = Buffer.concat([
         Buffer.from([0x23]),
         code(["GameFlow_StartRun"]).subarray(0, 5),
         Buffer.from([0x01]),
+        Buffer.from([0x25]),
+        code(["IsCompetition"]),
+        code(["StartCompetitionRun"]),
+        Buffer.from([0x25]),
+        code(["InMultiPlayerGame"]),
+        code(["KillMessages"]),
+        Buffer.from([0x26]),
+        code(["PauseStream"]),
+        Buffer.from([0x28, 0x01]),
+        Buffer.from([0x26, 0x01]),
+        code(["PlaySkaterCamAnim", "skater", "=", "stop"]),
+        Buffer.from([0x28, 0x01]),
         code(["ResetLevel"]),
         Buffer.from([0x25]),
         code(["IsCareerMode"]),
@@ -867,7 +880,13 @@ test("the run's career block: GameFlow_StartRun's IsCareerMode statements as a s
     const body = source.scripts.get(qb.checksum(cs.RUN_START_SCRIPT))!;
     assert.deepEqual(
         body.filter((t) => t.t === 0x16).map((t) => t.name()),
-        [qb.checksum("KillTrickPoints"), qb.checksum("CreateSkateLines2")],
+        [
+            qb.checksum("PlaySkaterCamAnim"),
+            qb.checksum("skater"),
+            qb.checksum("stop"),
+            qb.checksum("KillTrickPoints"),
+            qb.checksum("CreateSkateLines2"),
+        ],
     );
 });
 

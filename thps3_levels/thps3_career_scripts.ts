@@ -190,39 +190,61 @@ const RUN_START_FROM = "GameFlow_StartRun";
 // (in the order the run runs them; the career's level entry's fields - thps3_career.ts)
 export const RUN_SCRIPTS: readonly string[] = [START_RUN_SCRIPT, RUN_START_SCRIPT, END_RUN_SCRIPT];
 
-// The source of RUN_START_SCRIPT: `gameflow` (THPS3's gameflow.qb) with one script, RUN_START_SCRIPT, whose body is the
-// statements of GameFlow_StartRun's `if IsCareerMode` block (its first, outside any other block). A block with an
-// `else`, or a file without it, is refused.
+// The source of RUN_START_SCRIPT: `gameflow` (THPS3's gameflow.qb) with one script, RUN_START_SCRIPT, whose body is what
+// GameFlow_StartRun runs for a career run that isn't a competition: its `if IsCompetition` block's else branch (round
+// REACH-T3GOALS2: `PlaySkaterCamAnim skater = 0 stop` - the end camera GameStart / EndGame leave held,
+// `PlaySkaterCamAnim name = <CameraLevelEnd> play_hold`, let go: it held the whole run once DefaultGoalParams named it)
+// then its `if IsCareerMode` block's statements (both blocks the first of their kind outside any other). A career
+// block with an `else`, or a file without the blocks, is refused.
 export function runStartSource(gameflow: Uint8Array): scriptPort.Source {
     const source = new scriptPort.Source(gameflow, RUN_START_LABEL);
     const body = source.scripts.get(c(RUN_START_FROM));
     if (body === undefined) throw new RangeError(`${RUN_START_SOURCE}: no ${RUN_START_FROM}`);
+    const notCompetition = topBlock(body, "IsCompetition", "else");
+    const career = topBlock(body, "IsCareerMode", "then");
+    if (notCompetition === null)
+        throw new RangeError(`${RUN_START_SOURCE}: ${RUN_START_FROM} has no IsCompetition block`);
+    if (career === null) throw new RangeError(`${RUN_START_SOURCE}: ${RUN_START_FROM} has no IsCareerMode block`);
+    if (career.else) throw new RangeError(`${RUN_START_SOURCE}: ${RUN_START_FROM}'s IsCareerMode block has an else`);
+    source.scripts.clear();
+    source.scripts.set(c(RUN_START_SCRIPT), [...notCompetition.toks, ...career.toks]);
+    source.names.set(c(RUN_START_SCRIPT), RUN_START_SCRIPT);
+    source.globals.clear();
+    return source;
+}
+
+// The statements of the first `if <condition>` block outside any other in `body`: its then branch or its else branch
+// (empty when it has none); `else`: whether it has one. Null: no such block.
+function topBlock(
+    body: readonly scriptPort.Tok[],
+    condition: string,
+    branch: "then" | "else",
+): { toks: scriptPort.Tok[]; else: boolean } | null {
     let depth = 0;
-    let block: scriptPort.Tok[] | null = null;
-    for (let k = 0; k < body.length && block === null; k++) {
+    for (let k = 0; k < body.length; k++) {
         const t = body[k]!;
-        if (t.t === 0x25 && depth === 0 && body[k + 1]?.name() === c("IsCareerMode")) {
+        if (t.t === 0x25 && depth === 0 && body[k + 1]?.name() === c(condition)) {
             let d = 1;
+            let inElse = false;
+            let hasElse = false;
             const out: scriptPort.Tok[] = [];
             for (let j = k + 2; j < body.length; j++) {
                 const u = body[j]!;
                 if (u.t === 0x25) d++;
                 else if (u.t === 0x28 && --d === 0) break;
-                else if (u.t === 0x26 && d === 1)
-                    throw new RangeError(`${RUN_START_SOURCE}: ${RUN_START_FROM}'s IsCareerMode block has an else`);
-                out.push(u);
+                else if (u.t === 0x26 && d === 1) {
+                    inElse = true;
+                    hasElse = true;
+                    continue;
+                }
+                if (inElse === (branch === "else")) out.push(u);
             }
-            block = out;
+            return { toks: out, else: hasElse };
         }
         if (t.t === 0x25) depth++;
         else if (t.t === 0x28) depth--;
     }
-    if (block === null) throw new RangeError(`${RUN_START_SOURCE}: ${RUN_START_FROM} has no IsCareerMode block`);
-    source.scripts.clear();
-    source.scripts.set(c(RUN_START_SCRIPT), block);
-    source.names.set(c(RUN_START_SCRIPT), RUN_START_SCRIPT);
-    source.globals.clear();
-    return source;
+    return null;
 }
 
 // The level nodes THPS3's goal layer makes (GOAL_SOURCES' scripts' `Create name=<node>` / `Create prefix="<text>"`:
@@ -801,7 +823,8 @@ export class MessageStyles {
 // and the overlay has THPS3's fonts wherever THPS3's levels are (fontName). Its place, scale and alpha are the
 // style's script's (styleLines), run on it as create_panel_message runs a style. No shadow: THPS3's messages had none.
 // (round REACH-T3GOALS2) Each message is made in THPS3's messages' container (MESSAGES_LAYER, in THUG2's panel message
-// layer: KillMessages empties it), placed at its base_pos (`base_pos`, added to its style's places - its style's
+// layer: KillMessages empties it - the screen's size, as THUG2's full-screen containers are made, so the messages' places
+// are the screen's), placed at its base_pos (`base_pos`, added to its style's places - its style's
 // script is given it) and keeps what it was made with in its tag `thps3_message` (ChangeLocalMessage makes it again
 // from that, where it is now).
 export const panelMessageNs = (script: string): string => `script ${script} {
@@ -821,6 +844,8 @@ export const panelMessageNs = (script: string): string => `script ${script} {
             type=ContainerElement
             parent=panel_message_layer
             id=${MESSAGES_LAYER}
+            pos=(320.0, 240.0)
+            dims=(640.0, 480.0)
         }
     }
     SetScreenElementLock id=${MESSAGES_LAYER} off

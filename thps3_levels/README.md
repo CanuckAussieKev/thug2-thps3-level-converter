@@ -27,6 +27,17 @@ the converted levels of every staging folder (thug2-decomp-thps4, -thug1, -thps3
 `Levels.qb` and the level select. Run it again after every `convert`. Delete `thug2-decomp-thps3` and run it again to
 take the levels out.
 
+    node thps3_levels/thps3_reach.ts --staging <thug2>\thug2-decomp-thps3 [--thug2 <THUG2>] [--source <THPS3>]
+        [--engine <the decomp's tools\pipeline\menu_level\engine_started_scripts.json>] [--tsv <f>] [--leftovers <f>]
+        [--gate] [--write-allow] [level ...]
+
+is the reachability audit (core `level_port/reach.ts`): each converted level walked from THPS3's entry points (its
+levels.qb master_level_list entry - StartRunScript only in the level's own `if CareerLevelIs` branches -, nodes created
+at start, restarts and rails, prefixes by THPS3's rule - a name's start) against the convert's output (free skate and
+career): what THPS3 reaches and the port doesn't, by mechanism, and the original's leftovers apart. `--gate` holds the
+counts to `thps3_reach_allow.json`; `thps3_reach.test.ts` runs it when THPS3_REACH_STAGING, _THUG2, _THPS3 (and
+_ENGINE, with which the counts were taken) are set.
+
     node thps3_levels/thps3_levels.ts selfcheck
 
 reads THUG2's LA and TestLevel scene / collision / textures (and any `--extra Data\pre` archives) and writes them

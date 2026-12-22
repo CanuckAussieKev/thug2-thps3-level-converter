@@ -34,6 +34,7 @@
     "thps3_levels/port_diff.ts",
     "thps3_levels/sound_audit.ts",
     "thps3_levels/thps3_levels.ts",
+    "thps3_levels/thps3_reach.ts",
     "thps3_levels/thps3_save.ts",
     "thps3_levels/thugpro_compare.ts",
     "thps3_levels/thugpro_inventory.ts"

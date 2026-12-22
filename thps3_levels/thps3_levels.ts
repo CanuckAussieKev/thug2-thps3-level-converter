@@ -27,6 +27,7 @@ import { mipDown } from "thug2-level-converter-core/level_port/mips.ts";
 import * as movers from "thug2-level-converter-core/level_port/movers.ts";
 import * as nodes from "thug2-level-converter-core/level_port/nodes.ts";
 import * as overlayBias from "thug2-level-converter-core/level_port/overlay_bias.ts";
+import { ownParticleTexture } from "thug2-level-converter-core/level_port/particle_textures.ts";
 import * as pathSpawns from "thug2-level-converter-core/level_port/path_spawns.ts";
 import * as pedRigs from "thug2-level-converter-core/level_port/ped_rigs.ts";
 import * as pedsCars from "thug2-level-converter-core/level_port/peds_cars.ts";
@@ -1887,7 +1888,8 @@ export class PortedNodes {
     private particle(node: Struct, system: thps3.ParticleSystem): Struct {
         let texture: string | null = null;
         if (system.texture !== null) {
-            texture = thps3Particles.textureStem(system.texture.name);
+            // (round REACH-T4NODES2, D-151: THPS3's own texture under THPS3's own name - core particle_textures.ts)
+            texture = ownParticleTexture("thps3", thps3Particles.textureStem(system.texture.name));
             this.port!.particleTextures.set(texture, system.texture.name);
         }
         this.count("particle systems");
@@ -4958,7 +4960,8 @@ export function cmdConvert(args: Args): void {
             const byName = new Map(tdx.map((t) => [t.name.toLowerCase(), t]));
             const missing: string[] = [];
             for (const [stem, texName] of [...port.particleTextures].sort((a, b) => compareStr(a[0], b[0]))) {
-                const t = byName.get(texName.toLowerCase()) ?? byName.get(stem.toLowerCase());
+                const t =
+                    byName.get(texName.toLowerCase()) ?? byName.get(thps3Particles.textureStem(texName).toLowerCase());
                 if (t === undefined) {
                     missing.push(texName);
                     continue;

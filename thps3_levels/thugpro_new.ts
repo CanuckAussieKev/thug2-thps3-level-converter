@@ -682,7 +682,11 @@ export function resolveGlobals(n: LevelNew, thps3: readonly qb.QbFile[]): string
 }
 
 // THUGPRO's own globals (LevelNew.globals after resolveGlobals) as NeverScript text, but those THUG2 has (`skip`).
-export function globalsNs(n: LevelNew, names: ReadonlyMap<number, string>, skip: ReadonlySet<number>): string {
+export function globalsNs(
+    n: LevelNew,
+    names: ReadonlyMap<number, string>,
+    skip: { has(name: number): boolean },
+): string {
     let text = "";
     for (const [k, v] of [...n.globals].sort((a, b) => a[0] - b[0])) {
         if (!skip.has(k)) text += `${qb.nameText(k, names)} = ${qb.toNs(v, names)}\n`;

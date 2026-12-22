@@ -2749,9 +2749,9 @@ export function portScripts(
         // animation, which THUG2 times by its set's own header - a range the timeline can't wrap)
         const pedGlobals = [...pedTr.usedGlobals].filter((g) => !careerTr.usedGlobals.has(g));
         for (const g of pedGlobals) careerTr.usedGlobals.add(g);
-        // (a THPS3 global of a THUG2 script's name is never brought: THPS3's message styles are structures, THUG2's
-        // scripts of the same names - panel_message_goal - that messageRewrite's create_panel_message runs)
-        for (const g of [...careerTr.usedGlobals]) if (port.thug2.scripts.has(g)) careerTr.usedGlobals.delete(g);
+        // (a THPS3 global of a THUG2 script's name is never brought - THPS3's message styles are structures, THUG2's
+        // scripts of the same names - panel_message_goal - that messageRewrite's create_panel_message runs: the rule
+        // for every name the game's start-up files define, core Translator.globalsNs / Thug2.startUpDefines)
         port.careerPedReport += `; the peds' own globals: ${pedGlobals.length}${
             pedGlobals.length ? ` (${pedGlobals.map((g) => qb.nameText(g, names)).join(", ")})` : ""
         }`;
@@ -2860,8 +2860,9 @@ export function portScripts(
     // (TPN-THPS3: the globals THUGPRO's scripts name - THPS3's brought along, THUGPRO's own written; THUG2's kept)
     let tpGlobals = "";
     if (extra.tp !== undefined) {
-        for (const k of extra.tp.thps3Globals) if (!port.thug2.globals.has(k)) tr.usedGlobals.add(k);
-        tpGlobals = thugproNew.globalsNs(extra.tp, names, port.thug2.globals);
+        // (round STARTNAMES: and never a name the game's start-up files define - core Thug2.startUpDefines)
+        for (const k of extra.tp.thps3Globals) if (!port.thug2.startUpDefines(k)) tr.usedGlobals.add(k);
+        tpGlobals = thugproNew.globalsNs(extra.tp, names, { has: (k) => port.thug2.startUpDefines(k) });
     }
     return [out, setup, tr.globalsNs() + port.levelStylesNs + tpGlobals, report];
 }
@@ -4640,6 +4641,13 @@ export function cmdConvert(args: Args): void {
     );
     const master = masterLevels(levelsQ);
     const thug2Names = thug2LevelNames(args.thug2);
+    // (round STARTNAMES) the names the overlay's start-up Levels.qb defines for THPS3's levels - each one's entry in
+    // the level list, Load_<name> / Level_<name> (core Thug2.startUpLevel): a level never brings THPS3's own
+    // definition of one
+    for (const [base] of LEVELS)
+        port?.thug2.startUpLevel({
+            level: levelName(base, master.get(qb.checksum(`Load_${base}`)) ?? null, thug2Names, args.legacyNames),
+        });
     const teams = flagTeams(globalQbs);
     // our own changes to THPS3's data (PC-n: kept under --compat none; --no-port-changes keeps only the required ones)
     const pc = thps3PortChanges(!args.noPortChanges);

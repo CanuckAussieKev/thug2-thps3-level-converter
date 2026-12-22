@@ -1481,6 +1481,9 @@ export class Port {
     // of this level's, the career's roots: run by the pick-up when its Create makes it)
     careerCreates: careerScripts.GoalLayerCreates = { names: new Set(), prefixes: [] };
     careerPickupRoots: number[] = [];
+    // (the pick-up nodes themselves: in the career's node array - thps3Career.careerLevelQb ownNode - though free skate
+    // leaves them out, GOAL_MODELS; the career's scripts' `Create name=<one>` names a node of the level)
+    careerPickupNodes: number[] = [];
     // (round COMPS: a competition level's sequences - thps3Career.COMP_FLOW - and the level scripts their parameters name,
     // run by the skater: the career's comp steps spawn them on it)
     careerCompRoots: number[] = [];
@@ -2443,6 +2446,10 @@ export function portScripts(
     if (port.careerLevel !== null) {
         const careerLevel = port.careerLevel;
         const careerNames = new Map(names);
+        // (round REACH-T3GOALS: the career's node array - free skate's and the goal layer's pick-ups, Port's
+        // careerPickupNodes: before, every `Create name=<pick-up>` of CreateTrickPoints2 / CreateDeckIcon /
+        // CreateSecretTape was left out as a node the level hasn't)
+        const careerNodeNames = new Set([...nodeNames, ...port.careerPickupNodes]);
         // (round GOALFLOW: THPS3's message styles, as THUG2 scripts - careerScripts.MessageStyles)
         const styleGlobals = new Map<number, qb.QbValue>();
         for (const source of port.careerSources) for (const [k, v] of source.globals) styleGlobals.set(k, v);
@@ -2470,7 +2477,7 @@ export function portScripts(
                     label === careerScripts.RUN_START_LABEL ||
                     (ped !== null && careerScripts.PED_SOURCES.includes(label)) ||
                     (port.careerCompRoots.length > 0 && careerScripts.COMP_SOURCES.includes(label)),
-                nodeNames,
+                careerNodeNames,
                 allNames,
                 names,
                 {
@@ -4755,6 +4762,7 @@ export function cmdConvert(args: Args): void {
                 if (careerOf.competition === null)
                     port.careerRunScripts = careerScripts.RUN_SCRIPTS.map((n) => qb.checksum(n));
                 port.careerPickupRoots = [];
+                port.careerPickupNodes = [];
                 const careerNodes = port.careerQ.get("NodeArray");
                 for (const node of Array.isArray(careerNodes) ? careerNodes : []) {
                     if (!(node instanceof Struct)) continue;
@@ -4765,8 +4773,10 @@ export function cmdConvert(args: Args): void {
                     if (cls.value !== qb.checksum("GameObject")) continue;
                     if (
                         careerScripts.goalLayerMakes(port.careerCreates, n.value, port.careerQ.names.get(n.value) ?? "")
-                    )
+                    ) {
                         port.careerPickupRoots.push(script.value);
+                        port.careerPickupNodes.push(n.value);
+                    }
                 }
                 const steps = careerOf.competition?.steps ?? [];
                 const isScript = (v: number): boolean => port.careerSources.some((src) => src.scripts.has(v));

@@ -83,8 +83,9 @@ export const CHANGE_MESSAGE = "ChangeLocalMessage";
 // (round REACH-T3GOALS2) THPS3's message's base_pos (0x00456E3C / 0x00457291: base_x / base_y; added to each key
 // point's pos at 0x0045784E) - passed to PANEL_MESSAGE's script, which adds it to its style's places
 export const BASE_POS = "base_pos";
-// (the panel of THPS3's messages: every one is made in this container, which KillMessages empties)
-export const MESSAGES_LAYER = "thps3_messages";
+// (a THPS3 message's tag: what it was made with - KillMessages takes the elements of THUG2's panel message layer that
+// have it, ChangeLocalMessage makes one again from it)
+export const MESSAGE_TAG = "thps3_message";
 // (their scripts, a level's own - MessageStyles.killMessages / changeMessage of the prefix "thps3")
 export const KILL_MESSAGES_SCRIPT = "thps3_kill_messages";
 export const CHANGE_MESSAGE_SCRIPT = "thps3_change_message";
@@ -822,11 +823,9 @@ export class MessageStyles {
 // "Congratulations! n You Won" of the competitions); the font is loaded first - LoadFont of a loaded font does nothing,
 // and the overlay has THPS3's fonts wherever THPS3's levels are (fontName). Its place, scale and alpha are the
 // style's script's (styleLines), run on it as create_panel_message runs a style. No shadow: THPS3's messages had none.
-// (round REACH-T3GOALS2) Each message is made in THPS3's messages' container (MESSAGES_LAYER, in THUG2's panel message
-// layer: KillMessages empties it - the screen's size, as THUG2's full-screen containers are made, so the messages' places
-// are the screen's), placed at its base_pos (`base_pos`, added to its style's places - its style's
-// script is given it) and keeps what it was made with in its tag `thps3_message` (ChangeLocalMessage makes it again
-// from that, where it is now).
+// (round REACH-T3GOALS2) Each message is placed at its base_pos (`base_pos`, added to its style's places - its style's
+// script is given it) and keeps what it was made with in its tag MESSAGE_TAG: KillMessages takes the messages that
+// have it, ChangeLocalMessage makes one again from it, where it is now.
 export const panelMessageNs = (script: string): string => `script ${script} {
     if GotParam color_tab {
         LoadFont <font_file> color_tab=<color_tab>
@@ -838,20 +837,10 @@ export const panelMessageNs = (script: string): string => `script ${script} {
     }
     kill_panel_message_if_it_exists id=<id>
     create_panel_message_layer_if_needed
-    if ! ScreenElementExists id=${MESSAGES_LAYER} {
-        SetScreenElementLock id=panel_message_layer off
-        CreateScreenElement {
-            type=ContainerElement
-            parent=panel_message_layer
-            id=${MESSAGES_LAYER}
-            pos=(320.0, 240.0)
-            dims=(640.0, 480.0)
-        }
-    }
-    SetScreenElementLock id=${MESSAGES_LAYER} off
+    SetScreenElementLock id=panel_message_layer off
     CreateScreenElement {
         type=TextBlockElement
-        parent=${MESSAGES_LAYER}
+        parent=panel_message_layer
         id=<id>
         font=<font_face>
         text=<text>
@@ -865,15 +854,25 @@ export const panelMessageNs = (script: string): string => `script ${script} {
         not_focusable
         allow_expansion
     }
-    <id>:SetTags thps3_message={font_face=<font_face> text=<text> dims=<dims> ${BASE_POS}=<${BASE_POS}>}
+    <id>:SetTags ${MESSAGE_TAG}={font_face=<font_face> text=<text> dims=<dims> ${BASE_POS}=<${BASE_POS}>}
     RunScriptOnScreenElement id=<id> <style> params={${BASE_POS}=<${BASE_POS}>}
 }
 `;
 
-// (round REACH-T3GOALS2) KillMessages: every THPS3 message gone (the container emptied).
+// (round REACH-T3GOALS2) KillMessages: every THPS3 message gone - the panel message layer's elements with MESSAGE_TAG.
 export const killMessagesNs = (script: string): string => `script ${script} {
-    if ScreenElementExists id=${MESSAGES_LAYER} {
-        DestroyScreenElement id=${MESSAGES_LAYER} preserve_parent
+    if ScreenElementExists id=panel_message_layer {
+        if GetScreenElementChildren id=panel_message_layer {
+            GetArraySize <children>
+            i = 0
+            while {
+                child = (<children> [<i>])
+                if <child>:GetSingleTag ${MESSAGE_TAG} {
+                    DestroyScreenElement id=<child>
+                }
+                i = (<i> + 1)
+            } <array_size>
+        }
     }
 }
 `;
@@ -885,8 +884,8 @@ export const changeMessageNs = (script: string): string => `script ${script} {
     if ! ScreenElementExists id=<id> {
         return
     }
-    <id>:GetSingleTag thps3_message
-    if ! GotParam thps3_message {
+    <id>:GetSingleTag ${MESSAGE_TAG}
+    if ! GotParam ${MESSAGE_TAG} {
         return
     }
     if ! GotParam ${BASE_POS} {
@@ -894,10 +893,10 @@ export const changeMessageNs = (script: string): string => `script ${script} {
     }
     GetScreenElementProps id=<id>
     DestroyScreenElement id=<id>
-    SetScreenElementLock id=${MESSAGES_LAYER} off
+    SetScreenElementLock id=panel_message_layer off
     CreateScreenElement {
         type=TextBlockElement
-        parent=${MESSAGES_LAYER}
+        parent=panel_message_layer
         id=<id>
         font=(<thps3_message>.font_face)
         text=(<thps3_message>.text)
@@ -912,7 +911,7 @@ export const changeMessageNs = (script: string): string => `script ${script} {
         not_focusable
         allow_expansion
     }
-    <id>:SetTags thps3_message={font_face=(<thps3_message>.font_face) text=(<thps3_message>.text) dims=(<thps3_message>.dims) ${BASE_POS}=<${BASE_POS}>}
+    <id>:SetTags ${MESSAGE_TAG}={font_face=(<thps3_message>.font_face) text=(<thps3_message>.text) dims=(<thps3_message>.dims) ${BASE_POS}=<${BASE_POS}>}
     RunScriptOnScreenElement id=<id> <style> params={${BASE_POS}=<${BASE_POS}>}
 }
 `;

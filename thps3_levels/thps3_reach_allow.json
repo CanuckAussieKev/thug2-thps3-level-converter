@@ -2,39 +2,6 @@
   "entries": [
     {
       "kind": "lost global",
-      "mechanism": "alf_scripts global not brought",
-      "max": {
-        "si": 1,
-        "sub": 1
-      },
-      "reason": "GAP: bring the definitions THPS3 runs in the level (alf_scripts global not brought)"
-    },
-    {
-      "kind": "lost global",
-      "mechanism": "comp_scripts global not brought",
-      "max": {
-        "can": 1,
-        "foun": 1,
-        "rio": 7,
-        "shp": 1,
-        "si": 7,
-        "sub": 1,
-        "thps3_ap": 1,
-        "thps3_la": 1,
-        "tok": 7
-      },
-      "reason": "GAP: bring the definitions THPS3 runs in the level (comp_scripts global not brought)"
-    },
-    {
-      "kind": "lost global",
-      "mechanism": "cpf_scripts global not brought",
-      "max": {
-        "thps3_la": 2
-      },
-      "reason": "GAP: bring the definitions THPS3 runs in the level (cpf_scripts global not brought)"
-    },
-    {
-      "kind": "lost global",
       "mechanism": "cpf_scripts: a number constant the port names nowhere (its value written in, or lost)",
       "max": {
         "thps3_tut": 4
@@ -43,36 +10,11 @@
     },
     {
       "kind": "lost global",
-      "mechanism": "goal_scripts global not brought",
-      "max": {
-        "can": 12,
-        "foun": 11,
-        "rio": 2,
-        "shp": 12,
-        "si": 2,
-        "sub": 13,
-        "thps3_ap": 15,
-        "thps3_la": 11,
-        "tok": 2
-      },
-      "reason": "GAP: bring the definitions THPS3 runs in the level (goal_scripts global not brought)"
-    },
-    {
-      "kind": "lost global",
       "mechanism": "goal_scripts: a number constant the port names nowhere (its value written in, or lost)",
       "max": {
         "burn": 1,
-        "can": 11,
-        "foun": 11,
-        "rio": 9,
         "ros": 1,
-        "shp": 11,
-        "si": 9,
-        "sub": 11,
-        "thps3_ap": 11,
-        "thps3_la": 11,
         "thps3_tut": 2,
-        "tok": 9,
         "ware": 1
       },
       "reason": "GAP: the translation writes the constant's value in (check), or brings THPS3's global"
@@ -111,32 +53,9 @@
     },
     {
       "kind": "lost global",
-      "mechanism": "menu global not brought",
-      "max": {
-        "can": 1,
-        "foun": 1,
-        "shp": 1,
-        "si": 1,
-        "sub": 1,
-        "thps3_ap": 1,
-        "thps3_la": 1
-      },
-      "reason": "GAP: bring the definitions THPS3 runs in the level (menu global not brought)"
-    },
-    {
-      "kind": "lost global",
       "mechanism": "panel global not brought",
       "max": {
-        "can": 1,
-        "foun": 1,
-        "rio": 1,
-        "shp": 1,
-        "si": 1,
-        "sub": 1,
-        "thps3_ap": 1,
-        "thps3_la": 1,
-        "thps3_tut": 1,
-        "tok": 1
+        "thps3_tut": 1
       },
       "reason": "GAP: bring the definitions THPS3 runs in the level (panel global not brought)"
     },
@@ -157,18 +76,8 @@
       "mechanism": "skutils: a number constant the port names nowhere (its value written in, or lost)",
       "max": {
         "burn": 1,
-        "can": 2,
         "ros": 4,
         "ware": 2
-      },
-      "reason": "GAP: the translation writes the constant's value in (check), or brings THPS3's global"
-    },
-    {
-      "kind": "lost global",
-      "mechanism": "terrain: a number constant the port names nowhere (its value written in, or lost)",
-      "max": {
-        "shp": 1,
-        "tok": 1
       },
       "reason": "GAP: the translation writes the constant's value in (check), or brings THPS3's global"
     },
@@ -241,75 +150,11 @@
     },
     {
       "kind": "lost script",
-      "mechanism": "alf_scripts script not brought",
-      "max": {
-        "sub": 4
-      },
-      "reason": "GAP: bring the definitions THPS3 runs in the level (alf_scripts script not brought)"
-    },
-    {
-      "kind": "lost script",
-      "mechanism": "bdj_scripts script not brought",
-      "max": {
-        "shp": 2
-      },
-      "reason": "GAP: bring the definitions THPS3 runs in the level (bdj_scripts script not brought)"
-    },
-    {
-      "kind": "lost script",
-      "mechanism": "comp_scripts script not brought",
-      "max": {
-        "rio": 2,
-        "si": 2,
-        "tok": 2
-      },
-      "reason": "GAP: bring the definitions THPS3 runs in the level (comp_scripts script not brought)"
-    },
-    {
-      "kind": "lost script",
       "mechanism": "cpf_scripts script not brought",
       "max": {
-        "thps3_la": 1,
         "thps3_tut": 3
       },
       "reason": "GAP: bring the definitions THPS3 runs in the level (cpf_scripts script not brought)"
-    },
-    {
-      "kind": "lost script",
-      "mechanism": "goal_scripts script not brought",
-      "max": {
-        "can": 49,
-        "foun": 49,
-        "rio": 8,
-        "shp": 52,
-        "si": 8,
-        "sub": 49,
-        "thps3_ap": 49,
-        "thps3_la": 50,
-        "tok": 8
-      },
-      "reason": "GAP: bring the definitions THPS3 runs in the level (goal_scripts script not brought)"
-    },
-    {
-      "kind": "lost script",
-      "mechanism": "groundtricks script not brought",
-      "max": {
-        "can": 3,
-        "foun": 3,
-        "shp": 3,
-        "sub": 3,
-        "thps3_ap": 3,
-        "thps3_la": 3
-      },
-      "reason": "GAP: bring the definitions THPS3 runs in the level (groundtricks script not brought)"
-    },
-    {
-      "kind": "lost script",
-      "mechanism": "js_scripts script not brought",
-      "max": {
-        "tok": 1
-      },
-      "reason": "GAP: bring the definitions THPS3 runs in the level (js_scripts script not brought)"
     },
     {
       "kind": "lost script",
@@ -395,16 +240,6 @@
     },
     {
       "kind": "lost script",
-      "mechanism": "sk3_scripts script not brought",
-      "max": {
-        "shp": 1,
-        "thps3_ap": 1,
-        "thps3_la": 1
-      },
-      "reason": "GAP: bring the definitions THPS3 runs in the level (sk3_scripts script not brought)"
-    },
-    {
-      "kind": "lost script",
       "mechanism": "skutils script not brought",
       "max": {
         "thps3_tut": 2
@@ -416,35 +251,12 @@
       "mechanism": "terrain script not brought",
       "max": {
         "burn": 4,
-        "can": 8,
-        "foun": 10,
-        "rio": 19,
         "ros": 9,
-        "shp": 19,
-        "si": 12,
-        "sub": 12,
-        "thps3_ap": 10,
-        "thps3_la": 11,
         "thps3_skateshop": 8,
         "thps3_tut": 11,
-        "tok": 12,
         "ware": 6
       },
       "reason": "GAP: bring the definitions THPS3 runs in the level (terrain script not brought)"
-    },
-    {
-      "kind": "lost script",
-      "mechanism": "tricks script not brought",
-      "max": {
-        "can": 1,
-        "foun": 1,
-        "shp": 1,
-        "si": 1,
-        "sub": 1,
-        "thps3_ap": 1,
-        "thps3_la": 1
-      },
-      "reason": "GAP: bring the definitions THPS3 runs in the level (tricks script not brought)"
     },
     {
       "kind": "lost script",
@@ -577,6 +389,39 @@
     },
     {
       "kind": "unreached global",
+      "mechanism": "alf_scripts: in the career's source scripts, nothing in the port reaches it",
+      "max": {
+        "si": 1,
+        "sub": 1
+      },
+      "reason": "GAP: the port's entry point that runs it (a call, a node field, an engine hook) as THPS3's"
+    },
+    {
+      "kind": "unreached global",
+      "mechanism": "comp_scripts: in the career's source scripts, nothing in the port reaches it",
+      "max": {
+        "can": 1,
+        "foun": 1,
+        "rio": 7,
+        "shp": 1,
+        "si": 7,
+        "sub": 1,
+        "thps3_ap": 1,
+        "thps3_la": 1,
+        "tok": 7
+      },
+      "reason": "GAP: the port's entry point that runs it (a call, a node field, an engine hook) as THPS3's"
+    },
+    {
+      "kind": "unreached global",
+      "mechanism": "cpf_scripts: in the career's source scripts, nothing in the port reaches it",
+      "max": {
+        "thps3_la": 2
+      },
+      "reason": "GAP: the port's entry point that runs it (a call, a node field, an engine hook) as THPS3's"
+    },
+    {
+      "kind": "unreached global",
       "mechanism": "gameoptions: defined in the port, nothing reaches it",
       "max": {
         "burn": 1,
@@ -584,6 +429,52 @@
         "thps3_skateshop": 1,
         "thps3_tut": 1,
         "ware": 1
+      },
+      "reason": "GAP: the port's entry point that runs it (a call, a node field, an engine hook) as THPS3's"
+    },
+    {
+      "kind": "unreached global",
+      "mechanism": "goal_scripts: in the career's source scripts, nothing in the port reaches it",
+      "max": {
+        "can": 23,
+        "foun": 22,
+        "rio": 11,
+        "shp": 23,
+        "si": 11,
+        "sub": 24,
+        "thps3_ap": 26,
+        "thps3_la": 22,
+        "tok": 11
+      },
+      "reason": "GAP: the port's entry point that runs it (a call, a node field, an engine hook) as THPS3's"
+    },
+    {
+      "kind": "unreached global",
+      "mechanism": "menu: in the career's source scripts, nothing in the port reaches it",
+      "max": {
+        "can": 1,
+        "foun": 1,
+        "shp": 1,
+        "si": 1,
+        "sub": 1,
+        "thps3_ap": 1,
+        "thps3_la": 1
+      },
+      "reason": "GAP: the port's entry point that runs it (a call, a node field, an engine hook) as THPS3's"
+    },
+    {
+      "kind": "unreached global",
+      "mechanism": "panel: in the career's source scripts, nothing in the port reaches it",
+      "max": {
+        "can": 1,
+        "foun": 1,
+        "rio": 1,
+        "shp": 1,
+        "si": 1,
+        "sub": 1,
+        "thps3_ap": 1,
+        "thps3_la": 1,
+        "tok": 1
       },
       "reason": "GAP: the port's entry point that runs it (a call, a node field, an engine hook) as THPS3's"
     },
@@ -605,12 +496,27 @@
     },
     {
       "kind": "unreached global",
+      "mechanism": "skutils: in the career's source scripts, nothing in the port reaches it",
+      "max": {
+        "can": 2
+      },
+      "reason": "GAP: the port's entry point that runs it (a call, a node field, an engine hook) as THPS3's"
+    },
+    {
+      "kind": "unreached global",
       "mechanism": "terrain: defined in the port, nothing reaches it",
       "max": {
-        "shp": 1,
         "thps3_skateshop": 3,
-        "thps3_tut": 5,
-        "tok": 1
+        "thps3_tut": 5
+      },
+      "reason": "GAP: the port's entry point that runs it (a call, a node field, an engine hook) as THPS3's"
+    },
+    {
+      "kind": "unreached global",
+      "mechanism": "terrain: in the career's source scripts, nothing in the port reaches it",
+      "max": {
+        "shp": 2,
+        "tok": 2
       },
       "reason": "GAP: the port's entry point that runs it (a call, a node field, an engine hook) as THPS3's"
     },
@@ -654,9 +560,25 @@
     },
     {
       "kind": "unreached script",
+      "mechanism": "alf_scripts: in the career's source scripts, nothing in the port reaches it",
+      "max": {
+        "sub": 4
+      },
+      "reason": "GAP: the port's entry point that runs it (a call, a node field, an engine hook) as THPS3's"
+    },
+    {
+      "kind": "unreached script",
       "mechanism": "bdj_scripts: defined in the port, nothing reaches it",
       "max": {
         "shp": 1
+      },
+      "reason": "GAP: the port's entry point that runs it (a call, a node field, an engine hook) as THPS3's"
+    },
+    {
+      "kind": "unreached script",
+      "mechanism": "bdj_scripts: in the career's source scripts, nothing in the port reaches it",
+      "max": {
+        "shp": 2
       },
       "reason": "GAP: the port's entry point that runs it (a call, a node field, an engine hook) as THPS3's"
     },
@@ -672,6 +594,16 @@
     },
     {
       "kind": "unreached script",
+      "mechanism": "comp_scripts: in the career's source scripts, nothing in the port reaches it",
+      "max": {
+        "rio": 2,
+        "si": 2,
+        "tok": 2
+      },
+      "reason": "GAP: the port's entry point that runs it (a call, a node field, an engine hook) as THPS3's"
+    },
+    {
+      "kind": "unreached script",
       "mechanism": "cpf_scripts: defined in the port, nothing reaches it",
       "max": {
         "thps3_la": 1,
@@ -681,7 +613,52 @@
     },
     {
       "kind": "unreached script",
+      "mechanism": "cpf_scripts: in the career's source scripts, nothing in the port reaches it",
+      "max": {
+        "thps3_la": 1
+      },
+      "reason": "GAP: the port's entry point that runs it (a call, a node field, an engine hook) as THPS3's"
+    },
+    {
+      "kind": "unreached script",
+      "mechanism": "goal_scripts: in the career's source scripts, nothing in the port reaches it",
+      "max": {
+        "can": 49,
+        "foun": 49,
+        "rio": 8,
+        "shp": 52,
+        "si": 8,
+        "sub": 49,
+        "thps3_ap": 49,
+        "thps3_la": 50,
+        "tok": 8
+      },
+      "reason": "GAP: the port's entry point that runs it (a call, a node field, an engine hook) as THPS3's"
+    },
+    {
+      "kind": "unreached script",
+      "mechanism": "groundtricks: in the career's source scripts, nothing in the port reaches it",
+      "max": {
+        "can": 3,
+        "foun": 3,
+        "shp": 3,
+        "sub": 3,
+        "thps3_ap": 3,
+        "thps3_la": 3
+      },
+      "reason": "GAP: the port's entry point that runs it (a call, a node field, an engine hook) as THPS3's"
+    },
+    {
+      "kind": "unreached script",
       "mechanism": "js_scripts: defined in the port, nothing reaches it",
+      "max": {
+        "tok": 1
+      },
+      "reason": "GAP: the port's entry point that runs it (a call, a node field, an engine hook) as THPS3's"
+    },
+    {
+      "kind": "unreached script",
+      "mechanism": "js_scripts: in the career's source scripts, nothing in the port reaches it",
       "max": {
         "tok": 1
       },
@@ -731,22 +708,39 @@
     },
     {
       "kind": "unreached script",
+      "mechanism": "sk3_scripts: in the career's source scripts, nothing in the port reaches it",
+      "max": {
+        "shp": 1,
+        "thps3_ap": 1,
+        "thps3_la": 1
+      },
+      "reason": "GAP: the port's entry point that runs it (a call, a node field, an engine hook) as THPS3's"
+    },
+    {
+      "kind": "unreached script",
       "mechanism": "terrain: defined in the port, nothing reaches it",
       "max": {
         "burn": 2,
-        "can": 2,
-        "foun": 1,
-        "rio": 2,
         "ros": 3,
-        "shp": 2,
-        "si": 2,
-        "sub": 2,
-        "thps3_ap": 2,
-        "thps3_la": 2,
         "thps3_skateshop": 3,
         "thps3_tut": 3,
-        "tok": 1,
         "ware": 3
+      },
+      "reason": "GAP: the port's entry point that runs it (a call, a node field, an engine hook) as THPS3's"
+    },
+    {
+      "kind": "unreached script",
+      "mechanism": "terrain: in the career's source scripts, nothing in the port reaches it",
+      "max": {
+        "can": 10,
+        "foun": 11,
+        "rio": 21,
+        "shp": 21,
+        "si": 14,
+        "sub": 14,
+        "thps3_ap": 12,
+        "thps3_la": 13,
+        "tok": 13
       },
       "reason": "GAP: the port's entry point that runs it (a call, a node field, an engine hook) as THPS3's"
     },
@@ -755,6 +749,20 @@
       "mechanism": "tricks: defined in the port, nothing reaches it",
       "max": {
         "tok": 1
+      },
+      "reason": "GAP: the port's entry point that runs it (a call, a node field, an engine hook) as THPS3's"
+    },
+    {
+      "kind": "unreached script",
+      "mechanism": "tricks: in the career's source scripts, nothing in the port reaches it",
+      "max": {
+        "can": 1,
+        "foun": 1,
+        "shp": 1,
+        "si": 1,
+        "sub": 1,
+        "thps3_ap": 1,
+        "thps3_la": 1
       },
       "reason": "GAP: the port's entry point that runs it (a call, a node field, an engine hook) as THPS3's"
     }

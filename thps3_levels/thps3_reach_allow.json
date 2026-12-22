@@ -589,22 +589,6 @@
     },
     {
       "kind": "unreached global",
-      "mechanism": "goal_scripts: defined in the port, nothing reaches it",
-      "max": {
-        "can": 1,
-        "foun": 1,
-        "rio": 1,
-        "shp": 1,
-        "si": 1,
-        "sub": 1,
-        "thps3_ap": 1,
-        "thps3_la": 1,
-        "tok": 1
-      },
-      "reason": "GAP: the port's entry point that runs it (a call, a node field, an engine hook) as THPS3's"
-    },
-    {
-      "kind": "unreached global",
       "mechanism": "skutils: defined in the port, nothing reaches it",
       "max": {
         "burn": 2,

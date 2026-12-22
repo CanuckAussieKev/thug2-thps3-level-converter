@@ -270,13 +270,9 @@
       "kind": "prefix not passed",
       "mechanism": "prefix user not reached",
       "max": {
-        "can": 3,
-        "foun": 3,
         "rio": 1,
-        "shp": 8,
-        "sub": 3,
-        "thps3_ap": 11,
-        "thps3_la": 3,
+        "shp": 4,
+        "thps3_ap": 8,
         "thps3_tut": 16,
         "tok": 2,
         "ware": 1
@@ -434,17 +430,33 @@
     },
     {
       "kind": "unreached global",
+      "mechanism": "goal_scripts: defined in the port, nothing reaches it",
+      "max": {
+        "can": 14,
+        "foun": 14,
+        "rio": 2,
+        "shp": 13,
+        "si": 2,
+        "sub": 13,
+        "thps3_ap": 13,
+        "thps3_la": 13,
+        "tok": 2
+      },
+      "reason": "GAP: bring only the globals a kept statement reads - THPS3's goal numbers and flag constants (GOAL_HIGHSCORE.., GOAL_DECK, LEVEL_UNLOCKED_*) come with the goal layer, their uses the career's commands by goal id / flag name (careerRewrites, FLAG_COMMANDS; round REACH-T3GOALS)"
+    },
+    {
+      "kind": "unreached global",
       "mechanism": "goal_scripts: in the career's source scripts, nothing in the port reaches it",
       "max": {
-        "can": 23,
-        "foun": 22,
-        "rio": 11,
-        "shp": 23,
-        "si": 11,
-        "sub": 24,
-        "thps3_ap": 26,
-        "thps3_la": 22,
-        "tok": 11
+        "can": 20,
+        "foun": 19,
+        "rio": 2,
+        "shp": 20,
+        "si": 2,
+        "sub": 21,
+        "thps3_ap": 23,
+        "thps3_la": 19,
+        "tok": 2
       },
       "reason": "GAP: the port's entry point that runs it (a call, a node field, an engine hook) as THPS3's"
     },
@@ -532,8 +544,8 @@
       "kind": "unreached node",
       "mechanism": "gameobject node brought, nothing in the port reaches it",
       "max": {
-        "shp": 14,
-        "thps3_ap": 30,
+        "shp": 13,
+        "thps3_ap": 20,
         "thps3_skateshop": 7,
         "thps3_tut": 15
       },
@@ -623,28 +635,9 @@
       "kind": "unreached script",
       "mechanism": "goal_scripts: in the career's source scripts, nothing in the port reaches it",
       "max": {
-        "can": 49,
-        "foun": 49,
-        "rio": 8,
-        "shp": 52,
-        "si": 8,
-        "sub": 49,
-        "thps3_ap": 49,
-        "thps3_la": 50,
-        "tok": 8
-      },
-      "reason": "GAP: the port's entry point that runs it (a call, a node field, an engine hook) as THPS3's"
-    },
-    {
-      "kind": "unreached script",
-      "mechanism": "groundtricks: in the career's source scripts, nothing in the port reaches it",
-      "max": {
-        "can": 3,
-        "foun": 3,
-        "shp": 3,
-        "sub": 3,
-        "thps3_ap": 3,
-        "thps3_la": 3
+        "rio": 2,
+        "si": 2,
+        "tok": 2
       },
       "reason": "GAP: the port's entry point that runs it (a call, a node field, an engine hook) as THPS3's"
     },
@@ -692,8 +685,8 @@
       "kind": "unreached script",
       "mechanism": "level: script of a gameobject node the port never reaches",
       "max": {
-        "shp": 3,
-        "thps3_ap": 20,
+        "shp": 2,
+        "thps3_ap": 10,
         "thps3_tut": 15
       },
       "reason": "GAP: the port's entry point for the gameobject node (what creates it in THPS3)"
@@ -705,16 +698,6 @@
         "sub": 1
       },
       "reason": "GAP: the port's entry point for the pedestrian node (what creates it in THPS3)"
-    },
-    {
-      "kind": "unreached script",
-      "mechanism": "sk3_scripts: in the career's source scripts, nothing in the port reaches it",
-      "max": {
-        "shp": 1,
-        "thps3_ap": 1,
-        "thps3_la": 1
-      },
-      "reason": "GAP: the port's entry point that runs it (a call, a node field, an engine hook) as THPS3's"
     },
     {
       "kind": "unreached script",

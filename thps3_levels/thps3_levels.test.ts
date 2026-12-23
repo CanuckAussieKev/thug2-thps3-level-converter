@@ -1099,3 +1099,25 @@ test("genericNodes: every GenericNode kept whole by convertNodes, its fields as 
     // (without them only the crown: core's GENERIC_TYPES)
     assert.equal(nodes.convertNodes(array, names, null, [], [], new Set(), false)[0].length, 2);
 });
+
+test("the start: THPS3's first restart that lists Player1 in its restart_types, not by its Type (round T3TUT)", () => {
+    const names = new Map(["Restart", "Player1"].map((w) => [qb.checksum(w), w] as const));
+    // (THPS3's tutorials: the first Type Player1 restart has no restart_types; TRG_MainRestart is the start)
+    const array: QbValue[] = [
+        new Struct([
+            [n("Name"), n("TRG_Restart_Start")],
+            [n("Class"), n("Restart")],
+            [n("Type"), n("Player1")],
+        ]),
+        new Struct([
+            [n("Name"), n("TRG_MainRestart")],
+            [n("Class"), n("Restart")],
+            [n("Type"), n("Player1")],
+            [n("restart_types"), [n("Player1")]],
+        ]),
+    ];
+    assert.deepEqual(levels.startRestart(array, names)?.get("Name"), n("TRG_MainRestart"));
+    // (none lists it: the first restart of any kind - THPS3's "trying Generic")
+    assert.deepEqual(levels.startRestart(array.slice(0, 1), names)?.get("Name"), n("TRG_Restart_Start"));
+    assert.equal(levels.startRestart([], names), null);
+});

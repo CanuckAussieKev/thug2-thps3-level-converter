@@ -1092,6 +1092,8 @@ export function careerRewrites(
     out.set(c("JustGotGoal"), byGoal(JUST_GOT_GOAL));
     out.set(c("SetScoreGoal"), byGoal(SET_SCORE_GOAL));
     out.set(c("ClearScoreGoals"), (toks) => [scriptPort.nameTok(c(CLEAR_SCORE_GOALS), toks[0]!.i), ...toks.slice(1)]);
+    // (round T3TUT2: THPS3's TogglePanel as THUG2's HUD scripts in the career too - Canada's log loader camera)
+    for (const [k, v] of panelRewrites()) out.set(k, v);
     if (styles !== null) for (const m of MESSAGE_COMMANDS) out.set(c(m), messageRewrite(styles));
     out.set(c("GetGoal"), (toks) => {
         // GetGoal Goal=GOAL_<x> -> GoalManager_HasWonGoal name=<level>_classic_goal_<kind>; null (false) when the

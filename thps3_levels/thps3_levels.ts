@@ -5338,6 +5338,10 @@ export function cmdConvert(args: Args): void {
         if (goals !== null) entry.goals_script = goals.goalsScript; // (TP-73)
         const lock = sourceLock(entryStruct, levelsQ.names, flagRenames);
         if (lock !== null) entry.source_lock = lock;
+        // (round T3TUT2: a level THPS3's main menu starts in free skate - its Tutorials - thps3_menus.mainMenuEntry;
+        // the content pipeline's main menu has the item)
+        const mainMenu = port === null ? null : thps3Menus.mainMenuEntry(port.sources, base);
+        if (mainMenu !== null) entry.main_menu = mainMenu;
         manifest.levels.push(entry);
         // (levels.json has no `load` for these: the load script is Load_<level>, ported_levels.loadOf)
         if (careerLevel !== undefined) {

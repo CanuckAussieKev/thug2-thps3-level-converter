@@ -2405,7 +2405,11 @@ export function portScripts(
     made.counts.set("waypoint scripts kept (SpawnObjScript)", spawns.kept);
     made.counts.set("waypoint scripts on THUG2 stand-ins' paths (taken off)", spawns.standIn);
     made.counts.set("waypoint scripts nothing can run (taken off)", pathSpawns.dropSpawns(spawns) - spawns.standIn);
-    const out = tr.run(roots);
+    // (round TRIGGERONLY: every script of the level's TriggerScripts list, run or not - THPS3's engine only unloads the
+    // scripts by the list, 0x0042C720; the ones no kept node runs are THPS3's leftovers, brought all the same with the
+    // list: core keptRoots)
+    const triggerContexts = new Map(made.triggers.map(([, script, context]) => [script, context] as const));
+    const out = tr.run(roots, tr.keptRoots(scriptPort.TRIGGER_SCRIPTS, triggerContexts));
     // (round CASSETTE3) the animations the own-script peds' scripts play, per set: the level's set scripts load them
     // (round ANIMAUDIT: and the scripts the waypoints of their paths run on them - Cruise Ship's loungers lie down to
     // sunbathe at one)

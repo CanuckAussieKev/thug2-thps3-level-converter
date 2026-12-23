@@ -111,10 +111,8 @@ export function auditInputs(
             (l) => l.loadScript.toLowerCase() === `load_${folderName.toLowerCase()}`,
         )?.levelNum;
         const levelNumKey = levelNum === undefined ? 0 : qb.checksum(levelNum);
-        // (the level's TriggerScripts list, if it has one, as THPS4's)
         const entries: Root[] = [
             ...(struct !== undefined ? structRoots(struct, "levels.qb master_level_list entry") : []),
-            { key: qb.checksum("TriggerScripts"), why: "the level's TriggerScripts list" },
         ];
         out.push({
             source: sourceSide({
@@ -126,15 +124,27 @@ export function auditInputs(
                 entries,
                 rule: startsWithRule,
                 skipBranch: (cmd, arg) => cmd === CAREER_LEVEL_IS && arg !== levelNumKey,
+                keptLists: [TRIGGER_SCRIPTS],
                 thug2,
                 own: (label) => ownLabels.has(label),
             }),
-            ports: portSides({ staging, level, thug2, career: CAREER_ID, engine }),
+            ports: portSides({ staging, level, thug2, career: CAREER_ID, engine, keptLists: [TRIGGER_SCRIPTS] }),
             levelFile: (label) => ownLabels.has(label),
         });
     }
     return out;
 }
+
+// (round TRIGGERONLY) The level's TriggerScripts list (every TriggerScript its node array names): THPS3's engine reads
+// it only to take the scripts out again - 0x0042C720 looks the global up and removes each name in it from the script
+// table (0x00426110), called by the level unload (0x0041D120, which then removes TriggerScripts and NodeArray
+// themselves) and before a level's node array is loaded (0x00419C60, 0x00469420); nothing in THPS3.exe runs an entry of
+// it. A script only it names is THPS3's leftover - brought all the same (the list too: THUG2 takes the scripts out with
+// the level's file, unload_qb), its absence a finding.
+export const TRIGGER_SCRIPTS: Root = {
+    key: qb.checksum("TriggerScripts"),
+    why: "the level's TriggerScripts list (THPS3's engine only unloads the scripts by it: 0x0042C720)",
+};
 
 // The mechanism of a finding (the converter step that loses it), where the default's (by class / file) isn't one.
 export function mechanism(f: Finding): string | null {

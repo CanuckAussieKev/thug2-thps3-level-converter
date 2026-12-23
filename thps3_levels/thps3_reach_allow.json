@@ -2,19 +2,10 @@
   "entries": [
     {
       "kind": "lost global",
-      "mechanism": "cpf_scripts: a number constant the port names nowhere (its value written in, or lost)",
-      "max": {
-        "thps3_tut": 4
-      },
-      "reason": "GAP: the translation writes the constant's value in (check), or brings THPS3's global"
-    },
-    {
-      "kind": "lost global",
       "mechanism": "goal_scripts: a number constant the port names nowhere (its value written in, or lost)",
       "max": {
         "burn": 1,
         "ros": 1,
-        "thps3_tut": 2,
         "ware": 1
       },
       "reason": "GAP: the translation writes the constant's value in (check), or brings THPS3's global"
@@ -69,14 +60,6 @@
       "reason": "GAP: bring the definitions THPS3 runs in the level (tutorials global not brought)"
     },
     {
-      "kind": "lost global",
-      "mechanism": "tutorials: a number constant the port names nowhere (its value written in, or lost)",
-      "max": {
-        "thps3_tut": 1
-      },
-      "reason": "GAP: the translation writes the constant's value in (check), or brings THPS3's global"
-    },
-    {
       "kind": "lost node",
       "mechanism": "bouncyobject nodes not brought",
       "max": {
@@ -107,14 +90,6 @@
         "can": 1
       },
       "reason": "GAP: port every node THPS3 reaches (vehicle_misc nodes not brought)"
-    },
-    {
-      "kind": "lost script",
-      "mechanism": "cpf_scripts script not brought",
-      "max": {
-        "thps3_tut": 3
-      },
-      "reason": "GAP: bring the definitions THPS3 runs in the level (cpf_scripts script not brought)"
     },
     {
       "kind": "lost script",
@@ -180,7 +155,7 @@
       "kind": "lost script",
       "mechanism": "tutorials script not brought",
       "max": {
-        "thps3_tut": 89
+        "thps3_tut": 1
       },
       "reason": "GAP: bring the definitions THPS3 runs in the level (tutorials script not brought)"
     },
@@ -191,7 +166,6 @@
         "rio": 1,
         "shp": 4,
         "thps3_ap": 4,
-        "thps3_tut": 16,
         "tok": 2,
         "ware": 1
       },
@@ -209,7 +183,7 @@
       "kind": "thug2 stands in",
       "mechanism": "bails: THUG2's definition runs instead",
       "max": {
-        "thps3_tut": 3
+        "thps3_tut": 1
       },
       "reason": "GAP: run THPS3's definition where it differs from THUG2's (the career's source layer, free skate)"
     },
@@ -255,7 +229,7 @@
         "burn": 6,
         "ros": 6,
         "thps3_skateshop": 1,
-        "thps3_tut": 6,
+        "thps3_tut": 11,
         "ware": 6
       },
       "reason": "GAP: run THPS3's definition where it differs from THUG2's (the career's source layer, free skate)"
@@ -286,7 +260,7 @@
         "burn": 2,
         "ros": 2,
         "thps3_skateshop": 1,
-        "thps3_tut": 7,
+        "thps3_tut": 4,
         "ware": 2
       },
       "reason": "GAP: run THPS3's definition where it differs from THUG2's (the career's source layer, free skate)"
@@ -384,22 +358,6 @@
     },
     {
       "kind": "unreached global",
-      "mechanism": "panel: in the career's source scripts, nothing in the port reaches it",
-      "max": {
-        "can": 1,
-        "foun": 1,
-        "rio": 1,
-        "shp": 1,
-        "si": 1,
-        "sub": 1,
-        "thps3_ap": 1,
-        "thps3_la": 1,
-        "tok": 1
-      },
-      "reason": "GAP: the port's entry point that runs it (a call, a node field, an engine hook) as THPS3's"
-    },
-    {
-      "kind": "unreached global",
       "mechanism": "skutils: defined in the port, nothing reaches it",
       "max": {
         "burn": 2,
@@ -408,7 +366,6 @@
         "shp": 1,
         "si": 1,
         "sub": 1,
-        "thps3_tut": 5,
         "tok": 1,
         "ware": 2
       },
@@ -439,22 +396,6 @@
         "tok": 2
       },
       "reason": "GAP: the port's entry point that runs it (a call, a node field, an engine hook) as THPS3's"
-    },
-    {
-      "kind": "unreached node",
-      "mechanism": "environmentobject node brought, nothing in the port reaches it",
-      "max": {
-        "thps3_tut": 73
-      },
-      "reason": "GAP: the port's entry point for it - the script, prefix or field that creates it in THPS3"
-    },
-    {
-      "kind": "unreached node",
-      "mechanism": "gameobject node brought, nothing in the port reaches it",
-      "max": {
-        "thps3_tut": 15
-      },
-      "reason": "GAP: the port's entry point for it - the script, prefix or field that creates it in THPS3"
     },
     {
       "kind": "unreached script",
@@ -525,22 +466,6 @@
         "ware": 2
       },
       "reason": "GAP: port the environmentobject nodes THPS3 reaches, with their scripts"
-    },
-    {
-      "kind": "unreached script",
-      "mechanism": "level: script of a environmentobject node the port never reaches",
-      "max": {
-        "thps3_tut": 26
-      },
-      "reason": "GAP: the port's entry point for the environmentobject node (what creates it in THPS3)"
-    },
-    {
-      "kind": "unreached script",
-      "mechanism": "level: script of a gameobject node the port never reaches",
-      "max": {
-        "thps3_tut": 15
-      },
-      "reason": "GAP: the port's entry point for the gameobject node (what creates it in THPS3)"
     },
     {
       "kind": "unreached script",

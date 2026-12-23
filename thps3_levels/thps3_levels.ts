@@ -75,9 +75,11 @@ import * as thps3Cameras from "./thps3_cameras.ts";
 import * as thps3Career from "./thps3_career.ts";
 import * as careerScripts from "./thps3_career_scripts.ts";
 import * as thps3Links from "./thps3_links.ts";
+import * as thps3Menus from "./thps3_menus.ts";
 import * as thps3Movies from "./thps3_movies.ts";
 import * as thps3Music from "./thps3_music.ts";
 import * as thps3Particles from "./thps3_particles.ts";
+import * as thps3Pause from "./thps3_pause.ts";
 import { Thps3Peds } from "./thps3_peds.ts";
 import * as thps3Prefixes from "./thps3_prefixes.ts";
 import { ROTATION_REWRITES } from "./thps3_rotation.ts";
@@ -1321,6 +1323,22 @@ export function startCondition(
     return offline.includes(command) ? negate : null;
 }
 
+// (round T3TUT) The restart THPS3 starts the skater at: 0x004374c0 takes 0x00498500("Player1", 0) - the first Restart
+// node whose restart_types lists Player1 (0x00498430 reads restart_types, never Type) - and, without one ("WARNING - no
+// Player1 restart point, trying Generic"), the first restart of any kind. The tutorials' TRG_MainRestart is the only
+// one of its sixteen with restart_types; the others are the chapters' places, reached by Obj_MoveToNode. THUG2 finds its
+// start the same way (Skate::warp_to_restart 0x00566100) and runs that node's TriggerScript on the skater when it
+// puts it there (ResetSkaters at every run's start: Rider::jump_to_spawn).
+export function startRestart(array: readonly QbValue[], names: ReadonlyMap<number, string>): Struct | null {
+    const player1 = qb.checksum("Player1");
+    const restarts = array.filter((n): n is Struct => n instanceof Struct && nodes.classOf(n, names) === "restart");
+    const typed = restarts.find((n) => {
+        const types = n.get("restart_types");
+        return Array.isArray(types) && types.some((t) => t instanceof Name && t.value === player1);
+    });
+    return typed ?? restarts[0] ?? null;
+}
+
 export function createdAtStart(
     q: QbFile,
     globalQbs: readonly QbFile[],
@@ -2263,6 +2281,46 @@ export function planWaypointSpawns(
     return { ...plan, standIn };
 }
 
+// (round T3TUT) The THPS3 script files that are a level's own besides the level designers' (DEFAULT_SOURCES): a file
+// whose scripts the master_level_list entries name - a load script's calls, an entry's once_on_startup / once_on_exit -
+// for this level's entry alone. The tutorials' tutorials.qb is one (Load_Tut's Tut_Startup, the entry's
+// CPF_Tut_LoadingScript): its game - the chapters, their texts, the menu - runs in that level only, from its nodes'
+// trigger scripts. A file serving several levels is not (lights.qb: every level's SetUp<level>Lights; game.qb's
+// StartRunScript), nor levels.qb itself (the load scripts are THUG2's own there).
+export function levelOwnFiles(levelsQ: QbFile, sources: readonly scriptPort.Source[], base: string): string[] {
+    const c = qb.checksum;
+    const byLevel = new Map<number, Set<number>>(); // load script -> the scripts its entry names
+    const list = levelsQ.get("master_level_list");
+    for (const v of Array.isArray(list) ? list : []) {
+        if (!(v instanceof Struct)) continue;
+        const load = v.get("load_script");
+        if (!(load instanceof Name)) continue;
+        const named = byLevel.get(load.value) ?? new Set<number>();
+        for (const [command] of statements(levelsQ, load.value)) named.add(command);
+        for (const key of ["once_on_startup", "once_on_exit"]) {
+            const s = v.get(key);
+            if (s instanceof Name) named.add(s.value);
+        }
+        byLevel.set(load.value, named);
+    }
+    // each file -> the levels whose entries name a script of it
+    const served = new Map<string, Set<number>>();
+    for (const [load, named] of byLevel) {
+        for (const script of named) {
+            const file = sources.find((s) => s.scripts.has(script));
+            if (file === undefined || file.label === "levels.qb") continue;
+            const levels = served.get(file.label) ?? new Set<number>();
+            levels.add(load);
+            served.set(file.label, levels);
+        }
+    }
+    const mine = c(`Load_${base}`);
+    return [...served]
+        .filter(([, levels]) => levels.size === 1 && levels.has(mine))
+        .map(([file]) => file)
+        .sort(compareStr);
+}
+
 export function portScripts(
     port: Port,
     converted: Struct[],
@@ -2287,7 +2345,12 @@ export function portScripts(
     // NeverScript text or null, the THPS3 globals the scripts use as NeverScript text, a report line].
     if (port.level === null) throw new TypeError("no level source");
     const sources = port.levelSources ?? [...port.sources, port.level];
-    const allowed = new Set([...scriptPort.DEFAULT_SOURCES, "level"]);
+    const ownFiles = levelOwnFiles(port.levelsQ, port.sources, base);
+    const allowed = new Set([...scriptPort.DEFAULT_SOURCES, "level", ...ownFiles]);
+    // (round T3TUT: the menus the level's scripts make - THPS3's menu system as THUG2 menus, thps3_menus.ts)
+    const menuNames = new Map<number, string>(names);
+    for (const s of sources) for (const [k, v] of s.names) if (!menuNames.has(k)) menuNames.set(k, v);
+    const menus = thps3Menus.menusOf(sources, (label) => allowed.has(label));
     const allNames = new Set<number>();
     for (const n of array) if (n instanceof Struct && n.get("Name") instanceof Name) allNames.add(nameOf(n));
     const nodeNames = new Set<number>();
@@ -2302,6 +2365,14 @@ export function portScripts(
         // (round REACH-T3GOALS2: free skate's KillMessages / ChangeLocalMessage - with the styles, in the level text)
         qb.checksum(careerScripts.KILL_MESSAGES_SCRIPT),
         qb.checksum(careerScripts.CHANGE_MESSAGE_SCRIPT),
+        // (round T3TUT: THPS3's message commands themselves - every one rewritten to those scripts (freeSkateRewrites),
+        // and the translator checks a rewritten statement under the source's name: skutils.qb's LaunchLocalMessage, a
+        // THPS3 script of the name, was brought along, empty, by the tutorials' messages, and nothing ran it)
+        ...careerScripts.MESSAGE_COMMANDS.map((m) => qb.checksum(m)),
+        ...thps3Menus.providedScripts(menus, menuNames), // (round T3TUT: the menus' scripts, in the level text)
+        // (round T3TUT2: TogglePanel - rewritten to THUG2's HUD scripts, careerScripts.panelRewrites; the translator
+        // checks it under its own name)
+        qb.checksum(careerScripts.TOGGLE_PANEL),
     ]);
     const createOnce = createOnceRewrite(objectNodeNames(converted, names));
     // (round LEFTOUT34B: free skate's messages in THPS3's styles and its cut scenes' cameras, as the career's)
@@ -2360,13 +2431,21 @@ export function portScripts(
                     ...PAUSE_REWRITES,
                     ...(ownPedAnims !== null ? careerScripts.animRewrites(ownPedAnims) : []),
                     [qb.checksum("MakeSkaterGoto"), skaterGoto(() => freeTr?.translating ?? null)],
+                    ...thps3Menus.menuRewrites(menus, menuNames),
                 ]),
                 freeStyles,
                 port.levelCameras,
+                // (round T3TUT2: the flags are the THPS3 career's - careerScripts.freeSkateFlagRewrites; the level's
+                // stat point and deck bits by the career's names, as its career copy's)
+                new Map(thps3Save.levelFlagConstants(level, true, true).map(([k, f]) => [qb.checksum(k), f])),
             ),
             shownPrefixes: shown,
             auditPart: "free skate",
-            keptIn: [...FREE_SKATE_KEPT, ...(ownPedAnims !== null ? careerScripts.PED_ANIM_COMMANDS : [])],
+            keptIn: [
+                ...FREE_SKATE_KEPT,
+                ...(ownPedAnims !== null ? careerScripts.PED_ANIM_COMMANDS : []),
+                ...careerScripts.FREE_SKATE_FLAG_COMMANDS, // (round T3TUT2: rewritten to the career's flags)
+            ],
             // (round NODROP: a game object's stream commands kept - writeLevelQb's nodes.supportStreams gives the objects
             // that run them the component)
             components: { [scriptPort.OBJECT]: ["stream"] },
@@ -2393,6 +2472,13 @@ export function portScripts(
     const p1Script = player1?.get("TriggerScript");
     if (p1Script instanceof Name) starts.push(p1Script.value);
     for (const s of starts) roots.push([s, scriptPort.NONE]);
+    // (round T3TUT: the scripts the level's menus run - its items' targets, the show handlers -, run as THPS3's menu
+    // runs them: by no object)
+    for (const s of thps3Menus.menuRoots(menus)) if (tr.canBring(s)) roots.push([s, scriptPort.NONE]);
+    // (round T3TUT2: the level's own pause menu in free skate - thps3_pause.ts: its items' scripts, run as THPS3's menu
+    // ran them)
+    const pause = levelPauseOf(sources, port.levelsQ, base, menuNames);
+    for (const s of thps3Pause.pauseRoots(pause)) if (tr.canBring(s)) roots.push([s, scriptPort.NONE]);
     // (TPN-THPS3: the THPS3 scripts THUGPRO's new nodes and scripts use)
     for (const [s, context] of extra.roots) if (tr.canBring(s)) roots.push([s, context]);
     // The waypoints' SpawnObjScript (round SHPPED, as THAW's - core path_spawns.ts): kept for the scripts that can run
@@ -2845,7 +2931,25 @@ export function portScripts(
         }
     }
     let setup: string | null = null;
-    const run = starts.filter((s) => out.has(s));
+    // (round T3TUT) Not the start restart's own TriggerScript when THUG2 starts the skater on that node: THUG2 runs it on
+    // the skater there itself (ResetSkaters at every run's start - Rider::jump_to_spawn), as THPS3 does at its start -
+    // run from the setup too it ran twice (the tutorials' menu made twice). THUG2's start: the first restart whose
+    // restart_types lists Player1 (Skate::warp_to_restart 0x00566100).
+    const thug2Start = converted.find((n) => {
+        const types = n.get("restart_types");
+        return (
+            nodes.classOf(n, names) === "restart" &&
+            Array.isArray(types) &&
+            types.some((t) => t instanceof Name && t.value === qb.checksum("Player1"))
+        );
+    });
+    const startsThere =
+        thug2Start !== undefined &&
+        player1 !== null &&
+        thug2Start.get("Name") instanceof Name &&
+        player1.get("Name") instanceof Name &&
+        nameOf(thug2Start) === nameOf(player1);
+    const run = starts.filter((s) => out.has(s) && !(startsThere && p1Script instanceof Name && s === p1Script.value));
     if (run.length) {
         setup = `script ${level}_setup {\n${run.map((s) => `    SpawnScript ${qb.nameText(s, names)} \n`).join("")}}\n`;
     }
@@ -2871,7 +2975,42 @@ export function portScripts(
         for (const k of extra.tp.thps3Globals) if (!port.thug2.startUpDefines(k)) tr.usedGlobals.add(k);
         tpGlobals = thugproNew.globalsNs(extra.tp, names, { has: (k) => port.thug2.startUpDefines(k) });
     }
-    return [out, setup, tr.globalsNs() + port.levelStylesNs + tpGlobals, report];
+    // (round T3TUT: the level's menus - thps3_menus.ts; an item runs its script where it was brought, or THUG2 has it)
+    const menusText = thps3Menus.menusNs(menus, menuNames, (s) => out.has(s) || port.thug2.scripts.has(s));
+    const pauseText =
+        pause === null
+            ? ""
+            : thps3Pause.levelPauseNs(
+                  pause,
+                  (s) => out.has(s),
+                  (n) => qb.nameText(n, menuNames),
+              );
+    return [out, setup, tr.globalsNs() + port.levelStylesNs + menusText + pauseText + tpGlobals, report];
+}
+
+// (round T3TUT2) The level's own pause menu in free skate (thps3_pause.ts), from game.qb's RefreshGameMenu: null for a
+// level without a branch of its own there (THUG2's free-skate pause menu stays).
+export function levelPauseOf(
+    sources: readonly scriptPort.Source[],
+    levelsQ: QbFile,
+    base: string,
+    names: ReadonlyMap<number, string>,
+): thps3Pause.LevelPause | null {
+    const game = sources.find((s) => s.label === thps3Pause.PAUSE_SOURCE);
+    let levelNum: number | null = null;
+    for (const [command, args] of statementsOf(levelsQ.scripts.get(qb.checksum(`Load_${base}`)) ?? [])) {
+        if (command === qb.checksum("CareerStartLevel") && args.has(qb.checksum("level")))
+            levelNum = args.get(qb.checksum("level"))!;
+    }
+    if (game === undefined || levelNum === null) return null;
+    const flagNumber = (name: number): number | undefined => {
+        for (const s of sources) {
+            const v = s.globals.get(name);
+            if (typeof v === "number") return v;
+        }
+        return undefined;
+    };
+    return thps3Pause.levelPause(game, levelNum, flagNumber, (n) => qb.nameText(n, names));
 }
 
 // TPN-THPS3: what portScripts takes from THUGPRO's new content - the script names it adds to the file (a trigger script
@@ -4016,12 +4155,7 @@ export function convertNodeArray(
     // Environment objects not there at the start and not made by the level's start scripts (a press's other
     // position, a door open, LA's earthquake rubble: made by goal scripts THUG2 doesn't have) are left out, sectors
     // and nodes.
-    const player1 =
-        (array.find((n) => {
-            if (!(n instanceof Struct) || nodes.classOf(n, names) !== "restart") return false;
-            const type = n.get("Type");
-            return type instanceof Name && type.value === qb.checksum("Player1");
-        }) as Struct | undefined) ?? null;
+    const player1 = startRestart(array, names);
     const starts = [...startScripts];
     const p1Script = player1?.get("TriggerScript");
     if (p1Script instanceof Name) starts.push(p1Script.value);
@@ -4147,6 +4281,8 @@ export function convertNodeArray(
         [...(made ? made.ids : []), ...genericNodes(kept, names)],
         wanted,
         ctfCompat.spawns === undefined && pc.on("PC-THPS3-9"),
+        // (round T3TUT: THPS3's start - startRestart - put first, where THUG2 starts the skater)
+        (n) => player1 !== null && n.get("Name") instanceof Name && nameOf(n) === nameOf(player1),
     );
     // (the kill zones' restarts from THPS3's own links - the converted sector nodes keep them since round CAREER3e)
     kills = nodes.addKillRestarts(converted, kills, names, array);
@@ -5202,6 +5338,10 @@ export function cmdConvert(args: Args): void {
         if (goals !== null) entry.goals_script = goals.goalsScript; // (TP-73)
         const lock = sourceLock(entryStruct, levelsQ.names, flagRenames);
         if (lock !== null) entry.source_lock = lock;
+        // (round T3TUT2: a level THPS3's main menu starts in free skate - its Tutorials - thps3_menus.mainMenuEntry;
+        // the content pipeline's main menu has the item)
+        const mainMenu = port === null ? null : thps3Menus.mainMenuEntry(port.sources, base);
+        if (mainMenu !== null) entry.main_menu = mainMenu;
         manifest.levels.push(entry);
         // (levels.json has no `load` for these: the load script is Load_<level>, ported_levels.loadOf)
         if (careerLevel !== undefined) {

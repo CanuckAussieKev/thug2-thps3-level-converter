@@ -826,6 +826,10 @@ export class MessageStyles {
 // (round REACH-T3GOALS2) Each message is placed at its base_pos (`base_pos`, added to its style's places - its style's
 // script is given it) and keeps what it was made with in its tag MESSAGE_TAG: KillMessages takes the messages that
 // have it, ChangeLocalMessage makes one again from it, where it is now.
+// (round T3TUT2) The box lays its text out as THPS3's (0x004C8270): a "|" (here "\n") is only a place a line may end,
+// and a line ends at one only once it has run past the box's width - nothing else wraps (soft_line_ends, the engine's
+// TextBlockElement). The tutorials' (60, 112) box breaks at every "|"; a (320, 112) one only where the line passed 320.
+// Before, every "|" ended a line and the box's width wrapped too: the tutorials' text came a few words a line.
 export const panelMessageNs = (script: string): string => `script ${script} {
     if GotParam color_tab {
         LoadFont <font_file> color_tab=<color_tab>
@@ -853,6 +857,7 @@ export const panelMessageNs = (script: string): string => `script ${script} {
         z_priority=-5
         not_focusable
         allow_expansion
+        soft_line_ends
     }
     <id>:SetTags ${MESSAGE_TAG}={font_face=<font_face> text=<text> dims=<dims> ${BASE_POS}=<${BASE_POS}>}
     RunScriptOnScreenElement id=<id> <style> params={${BASE_POS}=<${BASE_POS}>}
@@ -910,6 +915,7 @@ export const changeMessageNs = (script: string): string => `script ${script} {
         z_priority=-5
         not_focusable
         allow_expansion
+        soft_line_ends
     }
     <id>:SetTags ${MESSAGE_TAG}={font_face=(<thps3_message>.font_face) text=(<thps3_message>.text) dims=(<thps3_message>.dims) ${BASE_POS}=<${BASE_POS}>}
     RunScriptOnScreenElement id=<id> <style> params={${BASE_POS}=<${BASE_POS}>}
@@ -1086,6 +1092,8 @@ export function careerRewrites(
     out.set(c("JustGotGoal"), byGoal(JUST_GOT_GOAL));
     out.set(c("SetScoreGoal"), byGoal(SET_SCORE_GOAL));
     out.set(c("ClearScoreGoals"), (toks) => [scriptPort.nameTok(c(CLEAR_SCORE_GOALS), toks[0]!.i), ...toks.slice(1)]);
+    // (round T3TUT2: THPS3's TogglePanel as THUG2's HUD scripts in the career too - Canada's log loader camera)
+    for (const [k, v] of panelRewrites()) out.set(k, v);
     if (styles !== null) for (const m of MESSAGE_COMMANDS) out.set(c(m), messageRewrite(styles));
     out.set(c("GetGoal"), (toks) => {
         // GetGoal Goal=GOAL_<x> -> GoalManager_HasWonGoal name=<level>_classic_goal_<kind>; null (false) when the
@@ -1130,10 +1138,86 @@ export function freeSkateRewrites(
     base: ReadonlyMap<number, (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null>,
     styles: MessageStyles,
     cameras: Set<string>,
+    levelFlags: ReadonlyMap<number, string> = new Map(),
 ): Map<number, (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null> {
-    const out = new Map([...base, ...cameraRewrites(cameras)]);
+    const out = new Map([
+        ...base,
+        ...cameraRewrites(cameras),
+        ...freeSkateFlagRewrites(levelFlags),
+        ...panelRewrites(),
+    ]);
     for (const m of MESSAGE_COMMANDS) out.set(c(m), messageRewrite(styles));
     return out;
+}
+
+// (round T3TUT2) The career whose flags THPS3's levels' free skate changes and reads (thps3_career.ts careerJson's id).
+export const FLAG_CAREER = "thps3";
+// (round T3TUT2) THPS3's flags in free skate are its career's, as THPS3 kept them: SetGlobalFlag / UnSetGlobalFlag /
+// GetGlobalFlag (THPS3.exe 0x00420FA0 / 0x00420E70's family) and SetFlag / UnSetFlag / GetFlag / JustGotFlag (0x00420BF0,
+// 0x00420D30) take the current skater's Career (0x00438B10) whatever the game mode - its GlobalFlags and the current
+// level's LevelFlags, the save's (thps3_save.ts). So in free skate they are the THPS3 career's flags: the commands the
+// career copy has (FLAG_COMMANDS, LEVEL_FLAG_COMMANDS - the same names, the same level-flag keys) with career=thps3, the
+// engine's flags of that career while it isn't the active one (ported_career.h: held, written into its file). The
+// tutorials' SPECIAL_HAS_SEEN_TUTORIALS (the long welcome once) and TUTORIAL_RUNNING (the pause menu's Tutorials Menu),
+// the Ship's SHIP_SECRET_UNLOCKED, the levels' own flags. Before, THUG2's GetGlobalFlag read THUG2's flag of the number,
+// SetGlobalFlag was left out, and SetFlag / GetFlag were THUG2's career's level flags - saved in THUG2's own career.
+export function freeSkateFlagRewrites(
+    levelFlags: ReadonlyMap<number, string> = new Map(),
+    career = FLAG_CAREER,
+): Map<number, (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null> {
+    const careerArg = (i: number): scriptPort.Tok[] => [
+        scriptPort.nameTok(c("career"), i),
+        new scriptPort.Tok(0x07, Buffer.alloc(0), i),
+        scriptPort.nameTok(c(career), i),
+    ];
+    const out = new Map<number, (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null>();
+    for (const [from, to] of FLAG_COMMANDS)
+        out.set(c(from), (toks) => [scriptPort.nameTok(c(to), toks[0]!.i), ...toks.slice(1), ...careerArg(toks[0]!.i)]);
+    for (const [command, ported, byNumber] of LEVEL_FLAG_COMMANDS)
+        out.set(c(command), (toks) => {
+            const at = toks.findIndex((t, k) => t.name() === c("flag") && toks[k + 1]?.t === 0x07);
+            const value = at < 0 ? undefined : toks[at + 2];
+            const flag = value?.t === 0x16 ? levelFlags.get(value.name()!) : undefined;
+            const i = toks[0]!.i;
+            if (flag === undefined) return [scriptPort.nameTok(c(byNumber), i), ...toks.slice(1), ...careerArg(i)];
+            return [
+                scriptPort.nameTok(c(ported), i),
+                scriptPort.nameTok(c("flag"), i),
+                new scriptPort.Tok(0x07, Buffer.alloc(0), i),
+                scriptPort.nameTok(c(flag), i),
+                ...careerArg(i),
+            ];
+        });
+    return out;
+}
+// (the commands freeSkateFlagRewrites rewrites: the translator tests a statement's own name against LEFT_OUT -
+// SetGlobalFlag... - so they are kept in)
+export const FREE_SKATE_FLAG_COMMANDS: readonly string[] = [
+    ...FLAG_COMMANDS.keys(),
+    ...["SetFlag", "UnSetFlag", "GetFlag", "JustGotFlag"],
+].map((n) => n.toLowerCase());
+
+// (round T3TUT2) THPS3's TogglePanel <n> (THPS3.exe 0x004221C0 -> 0x0045AE80: the panel's shown flag, +0x54) hides the
+// HUD while 0 - the panel draws only its messages then (0x0045ACA0: with +0x54 clear the score, trick text and meters'
+// parts are put away and only the message list is updated; 0x0045ADB0) - and shows it again with 1: the tutorials hide
+// it while a chapter's text is up (TutorialIntroSetup / TutorialOutroSetup: TogglePanel 0; TutorialIntroDone: 1).
+// THUG2's HUD of the same meaning is player1_panel_container (score, trick text, special meter, balance - its
+// messages are on panel_message_layer, apart): hide_panel_stuff / show_panel_stuff (panelstuff.qb) take it away and
+// back. A TogglePanel whose value isn't a number THPS3's scripts never write: left as it is.
+export const TOGGLE_PANEL = "TogglePanel";
+export const HIDE_PANEL = "hide_panel_stuff";
+export const SHOW_PANEL = "show_panel_stuff";
+export function panelRewrites(): Map<number, (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null> {
+    return new Map([
+        [
+            c(TOGGLE_PANEL),
+            (toks: scriptPort.Tok[]): scriptPort.Tok[] | null => {
+                const value = toks[1];
+                if (value?.t !== 0x17) return toks;
+                return [scriptPort.nameTok(c(value.p.readInt32LE(0) === 0 ? HIDE_PANEL : SHOW_PANEL), toks[0]!.i)];
+            },
+        ],
+    ]);
 }
 
 // PLAY_CAM's script (NeverScript). Free skate's cut scenes rewrite PlaySkaterCamAnim to it as the career's do

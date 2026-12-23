@@ -16,6 +16,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { archiveExists } from "thug2-level-converter-core/level_port/archive_files.ts";
 import { FormatError } from "thug2-level-converter-core/level_port/binio.ts";
 import { rewriteBouncyObjects } from "thug2-level-converter-core/level_port/bouncy_object.ts";
 import * as careerSave from "thug2-level-converter-core/level_port/career_save.ts";
@@ -190,7 +191,7 @@ export function legacyName(base: string): string {
 // Level_AP...), from the THUG2 install's Data\pre\qb_scripts.prx.
 export function thug2LevelNames(thug2: string): Set<number> {
     const archive = installPath(thug2, "Data", "pre", "qb_scripts.prx");
-    const data = fs.existsSync(archive) ? prx.find(archive, "scripts\\game\\levels.qb") : null;
+    const data = archiveExists(archive) ? prx.find(archive, "scripts\\game\\levels.qb") : null;
     if (data === null) exitWith(`${archive}: no scripts\\game\\levels.qb (THUG2's own level names are needed)`);
     const q = new qb.QbFile(data, "Levels.qb", true);
     return new Set([...q.scripts.keys(), ...q.globals.map(([k]) => k.value)]);
@@ -5424,7 +5425,7 @@ ${thps3Career.loadCamerasScript(name, usedCameras)}`,
         careerSource.careerFromSource(fileURLToPath(import.meta.url), args.argv, out, report);
     print(report.join("\n"));
     print(`wrote ${out} (${manifest.levels.length} levels)`);
-    print(staging.installHint(out));
+    for (const line of staging.finish(out)) print(line);
 }
 
 // (round C4MUSIC) `music`: only the soundtrack - the songs into an existing staging folder's streams\music and its

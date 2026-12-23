@@ -18,6 +18,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { crc32 } from "node:zlib";
+import { findArchive } from "thug2-level-converter-core/level_port/archive_files.ts";
 import * as geometry from "thug2-level-converter-core/level_port/geometry.ts";
 import { ifElse } from "thug2-level-converter-core/level_port/proxim_hide.ts";
 import * as prx from "thug2-level-converter-core/level_port/prx.ts";
@@ -213,7 +214,7 @@ class Archives {
     get(archive: string, file: string): Buffer | null {
         let files = this.cache.get(archive.toLowerCase());
         if (files === undefined) {
-            const p = findPath(this.thugpro, "data", "pre", archive);
+            const p = findArchive(this.thugpro, "data", "pre", archive);
             files = null;
             if (p !== null) {
                 files = new Map();

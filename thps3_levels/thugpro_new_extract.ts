@@ -18,6 +18,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { archivesIn, findArchive } from "thug2-level-converter-core/level_port/archive_files.ts";
 import * as prx from "thug2-level-converter-core/level_port/prx.ts";
 import * as qb from "thug2-level-converter-core/level_port/qb.ts";
 import { Name, type QbValue, Struct } from "thug2-level-converter-core/level_port/qb.ts";
@@ -25,7 +26,7 @@ import type * as scriptPort from "thug2-level-converter-core/level_port/script_p
 import * as texFile from "thug2-level-converter-core/level_port/tex.ts";
 import * as thug2Col from "thug2-level-converter-core/level_port/thug2_col.ts";
 import * as thug2Scene from "thug2-level-converter-core/level_port/thug2_scene.ts";
-import { findPath, resolveInstall } from "thug2-level-converter-core/lib/install.ts";
+import { resolveInstall } from "thug2-level-converter-core/lib/install.ts";
 import { hex8 } from "thug2-level-converter-core/lib/text.ts";
 import { nameOf, nodeArray } from "thug2-thugpro-compat/thugpro_nodes.ts";
 import { installPath } from "./install_path.ts";
@@ -68,8 +69,7 @@ function thug2Has(thug2: string, file: string): boolean {
     if (thug2Files === null) {
         thug2Files = new Set();
         const pre = installPath(thug2, "Data", "pre");
-        for (const a of fs.existsSync(pre) ? fs.readdirSync(pre) : []) {
-            if (!a.toLowerCase().endsWith(".prx")) continue;
+        for (const a of archivesIn(pre, ".prx")) {
             try {
                 for (const [n] of prx.entries(path.join(pre, a), () => false)) thug2Files.add(n.toLowerCase());
             } catch {
@@ -95,7 +95,7 @@ export function thug2Calls(thug2: string): Set<number> {
     if (thug2CallSet === null) {
         thug2CallSet = new Set();
         const pre = installPath(thug2, "Data", "pre");
-        for (const a of fs.existsSync(pre) ? fs.readdirSync(pre).sort() : []) {
+        for (const a of archivesIn(pre).sort()) {
             if (!/(^qb_scripts|_scripts)\.prx$/i.test(a)) continue;
             for (const [, d] of prx.entries(path.join(pre, a), (n) => n.toLowerCase().endsWith(".qb"))) {
                 try {
@@ -139,7 +139,7 @@ export function extractNew(input: ExtractInput): { entries: NewEntry[]; leftOut:
     const entries: NewEntry[] = [];
     const leftOut: LeftOut[] = [];
     const archiveName = (suffix: string): string | null => {
-        const p = findPath(thugpro, "data", "pre", `${level}${suffix}`);
+        const p = findArchive(thugpro, "data", "pre", `${level}${suffix}`);
         return p === null ? null : path.win32.basename(p);
     };
     const scriptsArchive = archiveName("_scripts.prx");
@@ -147,7 +147,7 @@ export function extractNew(input: ExtractInput): { entries: NewEntry[]; leftOut:
     const colArchive = archiveName("col.prx");
     const folder = findFolder(installPath(resolveInstall(input.thps3Dir, "thps3"), "Data", "Levels"), base);
     if (scriptsArchive === null || folder === null) return { entries, leftOut };
-    const pre = (a: string): string => findPath(thugpro, "data", "pre", a)!;
+    const pre = (a: string): string => findArchive(thugpro, "data", "pre", a)!;
 
     // THPS3's side
     const files = levelFiles(folder, base);
@@ -206,7 +206,7 @@ export function extractNew(input: ExtractInput): { entries: NewEntry[]; leftOut:
     const optionClosure = new Set<number>(); // the toggle scripts and the scripts they call
     if (optionScripts.size > 0) {
         const pool = new Map<number, { file: string; code: Buffer }>();
-        const qbPrx = findPath(thugpro, "data", "pre", "thugpro_qb.prx");
+        const qbPrx = findArchive(thugpro, "data", "pre", "thugpro_qb.prx");
         if (qbPrx !== null) {
             for (const [n, d] of prx.entries(qbPrx, (x) => x.toLowerCase().endsWith(".qb"))) {
                 try {

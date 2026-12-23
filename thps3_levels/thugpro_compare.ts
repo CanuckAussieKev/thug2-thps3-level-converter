@@ -20,6 +20,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { parseArgs } from "node:util";
+import { findArchive } from "thug2-level-converter-core/level_port/archive_files.ts";
 import * as colCheck from "thug2-level-converter-core/level_port/col_check.ts";
 import * as portedLevels from "thug2-level-converter-core/level_port/ported_levels.ts";
 import * as prx from "thug2-level-converter-core/level_port/prx.ts";
@@ -29,7 +30,7 @@ import * as scriptPort from "thug2-level-converter-core/level_port/script_port.t
 import * as thug2Col from "thug2-level-converter-core/level_port/thug2_col.ts";
 import * as thug2Scene from "thug2-level-converter-core/level_port/thug2_scene.ts";
 import { exitWith, isMain, print, runMain } from "thug2-level-converter-core/lib/cli.ts";
-import { findPath, resolveInstall } from "thug2-level-converter-core/lib/install.ts";
+import { resolveInstall } from "thug2-level-converter-core/lib/install.ts";
 import { jsonText } from "thug2-level-converter-core/lib/json.ts";
 import { Float, formatFixed, roundTo } from "thug2-level-converter-core/lib/numbers.ts";
 import { hex8, writeText } from "thug2-level-converter-core/lib/text.ts";
@@ -130,7 +131,7 @@ const nameList = (keys: Iterable<number>, names: ReadonlyMap<number, string>): s
 // startup_script (the scripts it runs at a level's start).
 export function thugproStartScripts(thugpro: string): Map<string, number[]> {
     const out = new Map<string, number[]>();
-    const file = findPath(thugpro, "data", "pre", "thugpro_qb.prx");
+    const file = findArchive(thugpro, "data", "pre", "thugpro_qb.prx");
     const data = file ? prx.find(file, "qb\\game\\Levels.qb") : null;
     if (!data) return out;
     const q = new qb.QbFile(data, "Levels.qb", true);
@@ -177,8 +178,8 @@ export function compare(
         return out;
     }
     const scriptsPrx = own
-        ? findPath(thug2, "Data", "pre", `${key}_scripts.prx`)
-        : findPath(thugpro, "data", "pre", `${key}_scripts.prx`);
+        ? findArchive(thug2, "Data", "pre", `${key}_scripts.prx`)
+        : findArchive(thugpro, "data", "pre", `${key}_scripts.prx`);
     if (!scriptsPrx) {
         out.error = `no ${key}_scripts.prx (${own ? "THUG2" : "THUGPRO"})`;
         return out;
@@ -301,14 +302,14 @@ export function compare(
         const ourScn = path.join(oursDir, mine, `${mine}.scn.xbx`);
         if (fs.existsSync(ourScn))
             for (const sc of thug2Scene.readScene(fs.readFileSync(ourScn), ourScn).sectors) sectors.add(sc.checksum);
-        const theirScn = findPath(thugpro, "data", "pre", `${key}scn.prx`);
+        const theirScn = findArchive(thugpro, "data", "pre", `${key}scn.prx`);
         if (theirScn)
             for (const [name, sdata] of prx.entries(theirScn, (n) => /\.scn\./i.test(n)))
                 for (const sc of thug2Scene.readScene(sdata, name).sectors) sectors.add(sc.checksum);
         const ourColFile = path.join(oursDir, mine, `${mine}.col.xbx`);
         if (fs.existsSync(ourColFile))
             for (const o of thug2Col.readCol(fs.readFileSync(ourColFile), ourColFile).objects) sectors.add(o.checksum);
-        const theirColFile = findPath(thugpro, "data", "pre", `${key}col.prx`);
+        const theirColFile = findArchive(thugpro, "data", "pre", `${key}col.prx`);
         if (theirColFile)
             for (const [name, cdata] of colCheck.colFiles(theirColFile))
                 for (const o of thug2Col.readCol(cdata, name).objects) sectors.add(o.checksum);
@@ -321,8 +322,8 @@ export function compare(
         out.col_ours = [faces, missing];
     }
     const theirCol = own
-        ? findPath(thug2, "Data", "pre", `${key}col.prx`)
-        : findPath(thugpro, "data", "pre", `${key}col.prx`);
+        ? findArchive(thug2, "Data", "pre", `${key}col.prx`)
+        : findArchive(thugpro, "data", "pre", `${key}col.prx`);
     if (theirCol) {
         let faces = 0;
         let missing = 0;
@@ -781,7 +782,7 @@ export function extractThugpro(
     for (const [base] of LEVELS) {
         const key = base.toLowerCase();
         if (THUG2_OWN.has(key) || NO_COUNTERPART.has(key)) continue;
-        const scripts = findPath(thugpro, "data", "pre", `${key}_scripts.prx`);
+        const scripts = findArchive(thugpro, "data", "pre", `${key}_scripts.prx`);
         const folder = findFolder(installPath(resolveInstall(thps3Dir, "thps3"), "Data", "Levels"), base);
         if (!scripts || !folder) continue;
         const data = prx.find(scripts, `levels\\${key}\\${key}.qb`);
@@ -840,8 +841,8 @@ export function extractThugpro(
         if (Object.keys(edits.renamed).length) renamed17[key] = edits.renamed;
         if (edits.rails.length) rails18[key] = edits.rails;
         // TP-19: collision, against THPS3's own geometry
-        const colPrx = findPath(thugpro, "data", "pre", `${key}col.prx`);
-        const scnPrx = findPath(thugpro, "data", "pre", `${key}scn.prx`);
+        const colPrx = findArchive(thugpro, "data", "pre", `${key}col.prx`);
+        const scnPrx = findArchive(thugpro, "data", "pre", `${key}scn.prx`);
         if (colPrx && scnPrx) {
             const theirCol: thug2Col.ColObject[] = [];
             for (const [name, cdata] of colCheck.colFiles(colPrx))

@@ -25,6 +25,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { parseArgs } from "node:util";
+import { findArchive } from "thug2-level-converter-core/level_port/archive_files.ts";
 import * as colCheck from "thug2-level-converter-core/level_port/col_check.ts";
 import * as prx from "thug2-level-converter-core/level_port/prx.ts";
 import * as qb from "thug2-level-converter-core/level_port/qb.ts";
@@ -32,7 +33,7 @@ import { Name, type QbValue, Struct, Vector } from "thug2-level-converter-core/l
 import * as thug2Col from "thug2-level-converter-core/level_port/thug2_col.ts";
 import * as thug2Scene from "thug2-level-converter-core/level_port/thug2_scene.ts";
 import { exitWith, isMain, print, runMain } from "thug2-level-converter-core/lib/cli.ts";
-import { findPath, resolveInstall } from "thug2-level-converter-core/lib/install.ts";
+import { resolveInstall } from "thug2-level-converter-core/lib/install.ts";
 import { hex8 } from "thug2-level-converter-core/lib/text.ts";
 import * as compat from "thug2-thugpro-compat/profile.ts";
 import { maxDiff, nameOf, nodeArray, position } from "thug2-thugpro-compat/thugpro_nodes.ts";
@@ -113,7 +114,7 @@ export function inventory(
 ): LevelInventory | null {
     const row = LEVELS.find(([b]) => b.toLowerCase() === level);
     const folder = row ? findFolder(installPath(resolveInstall(thps3Dir, "thps3"), "Data", "Levels"), row[0]) : null;
-    const scriptsPrx = findPath(thugpro, "data", "pre", `${level}_scripts.prx`);
+    const scriptsPrx = findArchive(thugpro, "data", "pre", `${level}_scripts.prx`);
     if (!row || !folder || !scriptsPrx) return null;
     const ownQ = new qb.QbFile(fs.readFileSync(levelFiles(folder, row[0]).get("qb")!), level);
     const ownArray = ownQ.get("NodeArray");
@@ -227,7 +228,7 @@ export function inventory(
     for (const k of ownScripts) if (!theirScripts.has(k)) add(inv.scripts.dropped, "THPS3 script", text(k), limit);
     // collision
     const ourCol = path.join(ours, level, `${level}.col.xbx`);
-    const theirCol = findPath(thugpro, "data", "pre", `${level}col.prx`);
+    const theirCol = findArchive(thugpro, "data", "pre", `${level}col.prx`);
     if (fs.existsSync(ourCol) && theirCol) {
         const objects = (cols: [string, Buffer][]): Map<number, thug2Col.ColObject> => {
             const out = new Map<number, thug2Col.ColObject>();
@@ -372,7 +373,7 @@ export function appliedCheck(
             thug2Col.readCol(fs.readFileSync(colFile), colFile).objects.map((o) => [o.checksum, o]),
         );
         const theirCol = new Map<number, thug2Col.ColObject>();
-        const theirFile = findPath(thugpro, "data", "pre", `${level}col.prx`);
+        const theirFile = findArchive(thugpro, "data", "pre", `${level}col.prx`);
         for (const [file, data] of theirFile ? colCheck.colFiles(theirFile) : [])
             for (const o of thug2Col.readCol(data, file).objects) theirCol.set(o.checksum, o);
         for (const [name, e] of Object.entries(colEdits)) {

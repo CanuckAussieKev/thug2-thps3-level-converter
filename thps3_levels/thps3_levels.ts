@@ -2369,6 +2369,9 @@ export function portScripts(
         // THPS3 script of the name, was brought along, empty, by the tutorials' messages, and nothing ran it)
         ...careerScripts.MESSAGE_COMMANDS.map((m) => qb.checksum(m)),
         ...thps3Menus.providedScripts(menus, menuNames), // (round T3TUT: the menus' scripts, in the level text)
+        // (round T3TUT2: TogglePanel - rewritten to THUG2's HUD scripts, careerScripts.panelRewrites; the translator
+        // checks it under its own name)
+        qb.checksum(careerScripts.TOGGLE_PANEL),
     ]);
     const createOnce = createOnceRewrite(objectNodeNames(converted, names));
     // (round LEFTOUT34B: free skate's messages in THPS3's styles and its cut scenes' cameras, as the career's)
@@ -2431,10 +2434,17 @@ export function portScripts(
                 ]),
                 freeStyles,
                 port.levelCameras,
+                // (round T3TUT2: the flags are the THPS3 career's - careerScripts.freeSkateFlagRewrites; the level's
+                // stat point and deck bits by the career's names, as its career copy's)
+                new Map(thps3Save.levelFlagConstants(level, true, true).map(([k, f]) => [qb.checksum(k), f])),
             ),
             shownPrefixes: shown,
             auditPart: "free skate",
-            keptIn: [...FREE_SKATE_KEPT, ...(ownPedAnims !== null ? careerScripts.PED_ANIM_COMMANDS : [])],
+            keptIn: [
+                ...FREE_SKATE_KEPT,
+                ...(ownPedAnims !== null ? careerScripts.PED_ANIM_COMMANDS : []),
+                ...careerScripts.FREE_SKATE_FLAG_COMMANDS, // (round T3TUT2: rewritten to the career's flags)
+            ],
             // (round NODROP: a game object's stream commands kept - writeLevelQb's nodes.supportStreams gives the objects
             // that run them the component)
             components: { [scriptPort.OBJECT]: ["stream"] },

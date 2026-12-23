@@ -914,3 +914,35 @@ test("the goal layer's pick-ups and camera parameters, read from its scripts (D-
     assert.ok(!cs.goalLayerMakes(made, qb.checksum("TRG_Goal_LetterA_S"), "TRG_Goal_LetterA_S"));
     assert.deepEqual([...cs.cameraParams([source])], [qb.checksum("CameraStart")]);
 });
+
+// (round T3TUT2) Free skate's flags are the THPS3 career's (career=thps3), the level bits by the career's names; TogglePanel
+// is THUG2's HUD scripts.
+test("freeSkateFlagRewrites and panelRewrites", () => {
+    const rw = cs.freeSkateFlagRewrites(new Map([[qb.checksum("GOAL_DECK"), "can_deck"]]));
+    const names = (toks: scriptPort.Tok[]): (number | null)[] => toks.map((t) => t.name());
+    const global = rw.get(qb.checksum("SetGlobalFlag"))!([word("SetGlobalFlag"), word("flag"), eq(), word("F")])!;
+    assert.deepEqual(names(global), [
+        qb.checksum("PortedCareer_SetFlag"),
+        qb.checksum("flag"),
+        null,
+        qb.checksum("F"),
+        qb.checksum("career"),
+        null,
+        qb.checksum("thps3"),
+    ]);
+    const deck = rw.get(qb.checksum("GetFlag"))!([word("GetFlag"), word("flag"), eq(), word("GOAL_DECK")])!;
+    assert.equal(deck[0]!.name(), qb.checksum("PortedCareer_GetFlag"));
+    assert.equal(deck[3]!.name(), qb.checksum("can_deck"));
+    assert.equal(deck[6]!.name(), qb.checksum("thps3"));
+    const bit = rw.get(qb.checksum("UnSetFlag"))!([word("UnSetFlag"), word("flag"), eq(), word("TUTORIAL_RUNNING")])!;
+    assert.equal(bit[0]!.name(), qb.checksum("PortedCareer_UnSetLevelFlag"));
+    assert.equal(bit[3]!.name(), qb.checksum("TUTORIAL_RUNNING"));
+    const toggle = cs.panelRewrites().get(qb.checksum("TogglePanel"))!;
+    const int = (v: number): scriptPort.Tok => {
+        const p = Buffer.alloc(4);
+        p.writeInt32LE(v, 0);
+        return new scriptPort.Tok(0x17, p, 0);
+    };
+    assert.deepEqual(names(toggle([word("TogglePanel"), int(0)])!), [qb.checksum("hide_panel_stuff")]);
+    assert.deepEqual(names(toggle([word("TogglePanel"), int(1)])!), [qb.checksum("show_panel_stuff")]);
+});

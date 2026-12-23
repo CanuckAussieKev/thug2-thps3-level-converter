@@ -3901,6 +3901,21 @@ export function vehicleScriptRoots(array: readonly QbValue[], names: Names): num
     return [...out];
 }
 
+// (round T3NODES) THPS3's GenericNodes, every Type, brought whole (Position, Angles, Type, CreatedAtStart, Zone_Multiplier)
+// - core's convertNodes keeps only KOTH crowns of the class. THPS3's engine makes nothing of a GenericNode: its
+// CreateFromNodeIndex (0x00418810) returns at once for the class, created at start or not; the network game modes look
+// them up by Type when they start - gameflow.qb's StandardGameFlow runs SpawnCrown (0x00479E60, King of the Hill: Type
+// Crown - crown_info), SpawnCTF (0x0046DE80, capture the flag: flag1_info / flag2_info, Types CTF_1 / CTF_2),
+// SpawnZones (0x0047D8C0, Control Zone: key_info's ZONE_KEY, and the zone manager 0x0047C230 walks the NodeArray for
+// zone_info's Type ZONE - Zone_Multiplier read per zone, 0x0047B8F0 - or Crown when the level has none) and
+// SpawnBeachball (0x0046CC20, Keep-Away: ball_info, Type Crown). THUG2 has King of the Hill (its crowns: the same node)
+// and capture the flag (THUG2's form made from the CTF_1 / CTF_2 bases - ctfNodes); Control Zone and Keep-Away it lacks,
+// so their nodes are brought as THPS3 has them, data no THUG2 mode reads (THUG2's create_from_node makes nothing of
+// the class either). The nodes have no Links or scripts.
+export function genericNodes(array: readonly QbValue[], names: Names): Struct[] {
+    return array.filter((n): n is Struct => n instanceof Struct && nodes.classOf(n, names) === "genericnode");
+}
+
 export function convertNodeArray(
     q: QbFile,
     globalQbs: readonly QbFile[],
@@ -4129,7 +4144,7 @@ export function convertNodeArray(
         names,
         kills,
         [],
-        made ? made.ids : [],
+        [...(made ? made.ids : []), ...genericNodes(kept, names)],
         wanted,
         ctfCompat.spawns === undefined && pc.on("PC-THPS3-9"),
     );

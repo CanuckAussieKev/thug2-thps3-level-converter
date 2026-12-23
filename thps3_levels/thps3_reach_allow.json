@@ -94,25 +94,6 @@
     },
     {
       "kind": "lost node",
-      "mechanism": "genericnode: a kept class, this node not brought",
-      "max": {
-        "burn": 9,
-        "can": 9,
-        "foun": 9,
-        "rio": 9,
-        "ros": 9,
-        "shp": 9,
-        "si": 9,
-        "sub": 9,
-        "thps3_ap": 9,
-        "thps3_la": 9,
-        "tok": 9,
-        "ware": 8
-      },
-      "reason": "GAP: port every node THPS3 reaches (genericnode: a kept class, this node not brought)"
-    },
-    {
-      "kind": "lost node",
       "mechanism": "restart: a kept class, this node not brought",
       "max": {
         "ware": 4
@@ -471,8 +452,6 @@
       "kind": "unreached node",
       "mechanism": "gameobject node brought, nothing in the port reaches it",
       "max": {
-        "shp": 13,
-        "thps3_skateshop": 7,
         "thps3_tut": 15
       },
       "reason": "GAP: the port's entry point for it - the script, prefix or field that creates it in THPS3"
@@ -559,7 +538,6 @@
       "kind": "unreached script",
       "mechanism": "level: script of a gameobject node the port never reaches",
       "max": {
-        "shp": 2,
         "thps3_tut": 15
       },
       "reason": "GAP: the port's entry point for the gameobject node (what creates it in THPS3)"

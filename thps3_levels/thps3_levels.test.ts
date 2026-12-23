@@ -1053,3 +1053,49 @@ test("sourceLock: the unlock flag, renamed for a career level, special flag and 
     });
     assert.equal(levels.sourceLock(entry(["level_name", "Foundry"]), names, {}), null);
 });
+
+// (round T3NODES) THPS3's GenericNodes of every Type are brought whole - its network game modes' nodes (Control Zone's
+// ZONE / ZONE_KEY with Zone_Multiplier, capture the flag's CTF_1 / CTF_2 bases) beside King of the Hill's crowns
+test("genericNodes: every GenericNode kept whole by convertNodes, its fields as THPS3 has them", async () => {
+    const nodes = await import("thug2-level-converter-core/level_port/nodes.ts");
+    const n = (t: string): Name => new Name(qb.checksum(t));
+    const names = new Map<number, string>();
+    for (const t of [
+        "GenericNode",
+        "Restart",
+        "ZONE",
+        "CTF_1",
+        "Crown",
+        "Zone_Multiplier",
+        "Player1",
+        "CreatedAtStart",
+    ])
+        names.set(qb.checksum(t), t);
+    const generic = (name: string, type: string, extra: qb.Entry[] = []): Struct =>
+        new Struct([
+            [n("Position"), new Vector("vector", [1, 2, 3])],
+            [n("Name"), n(name)],
+            [n("Class"), n("GenericNode")],
+            [n("Type"), n(type)],
+            [null, n("CreatedAtStart")],
+            ...extra,
+        ]);
+    const array: QbValue[] = [
+        new Struct([
+            [n("Name"), n("Start")],
+            [n("Class"), n("Restart")],
+            [n("Type"), n("Player1")],
+        ]),
+        generic("TRG_CONTROL_ZONE1", "ZONE", [[n("Zone_Multiplier"), 2]]),
+        generic("TRG_CTF_TEAM1", "CTF_1"),
+        generic("TRG_Crown01", "Crown"),
+    ];
+    const kept = levels.genericNodes(array, names);
+    assert.equal(kept.length, 3);
+    const [out] = nodes.convertNodes(array, names, null, [], kept, new Set(), false);
+    assert.equal(out.length, 4);
+    assert.equal(out[1]!.get("Zone_Multiplier"), 2);
+    assert.ok(out.slice(1).every((s) => s.hasFlag("CreatedAtStart")));
+    // (without them only the crown: core's GENERIC_TYPES)
+    assert.equal(nodes.convertNodes(array, names, null, [], [], new Set(), false)[0].length, 2);
+});

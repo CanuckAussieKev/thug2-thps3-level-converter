@@ -6,7 +6,6 @@
       "max": {
         "burn": 1,
         "ros": 1,
-        "thps3_tut": 1,
         "ware": 1
       },
       "reason": "GAP: the translation writes the constant's value in (check), or brings THPS3's global"

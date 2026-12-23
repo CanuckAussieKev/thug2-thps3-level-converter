@@ -54,6 +54,7 @@ import * as tex from "thug2-level-converter-core/level_port/tex.ts";
 import * as thug2Col from "thug2-level-converter-core/level_port/thug2_col.ts";
 import * as thug2Scene from "thug2-level-converter-core/level_port/thug2_scene.ts";
 import { trisToStrip } from "thug2-level-converter-core/level_port/tri_strip.ts";
+import * as trickClips from "thug2-level-converter-core/level_port/trick_clips.ts";
 import { exitWith, isMain, print, runMain } from "thug2-level-converter-core/lib/cli.ts";
 import { resolveInstall } from "thug2-level-converter-core/lib/install.ts";
 import { truthy } from "thug2-level-converter-core/lib/json.ts";
@@ -2226,12 +2227,13 @@ export class PortedNodes {
     }
 }
 
-export function loadAnimsNs(own: readonly [string, string][] = []): string {
+export function loadAnimsNs(own: readonly [string, string][] = [], loads: readonly string[] = []): string {
     // THUG2's load_level runs the level's load_level_anims (every THUG2 level has one): the peds' animations
     // (THPS6_human, Ped_Female) and THPS3's own people's and animals' (own: [script name, its NeverScript] -
-    // thps3_peds.setScript: their skeletons and animations).
+    // thps3_peds.setScript: their skeletons and animations), and (round T3TUT3) `loads`, load scripts the overlay has
+    // (the THPS3 skater clips the level's tricks play - core trick_clips.ts).
     const all = ["THPS6_human", "ped_female"].map((a) => `animload_${a}`);
-    all.push(...own.map(([name]) => name));
+    all.push(...own.map(([name]) => name), ...loads);
     const scripts = own.map(([, text]) => text).join("");
     return `${scripts}script load_level_anims {\n${all.map((a) => `    ${a} \n`).join("")}}\n`;
 }
@@ -2335,14 +2337,15 @@ export function portScripts(
     extra: ExtraScripts = { provided: [], roots: [], replacing: new Map() },
     shown: readonly string[] = [],
     collisionOnly: Iterable<number> = [], // (PC-THPS3-17: their Create / Kill kept)
-): [Map<number, Buffer>, string | null, string, string] {
+): [Map<number, Buffer>, string | null, string, string, string[]] {
     // The level's scripts brought along (thug2-level-converter-core/level_port/script_port.ts) from its nodes' trigger scripts - the
     // sectors' and rails' (run by the skater), the made objects' (run by them) - and its start scripts: the scripts
     // THPS3's Load_<base> calls (Foun_Startup...) and the Player1 restart's trigger script (THPS3 runs it when the
     // skater starts: Foundry's sets the press up, makes the bucket). Those run from a setup script THUG2's load_level
     // calls (the level structure's setup_script). Trigger scripts that aren't brought along are taken off their nodes
     // (THUG2 runs a TriggerScript without checking it exists). Returns [{name: bytes}, the setup script as
-    // NeverScript text or null, the THPS3 globals the scripts use as NeverScript text, a report line].
+    // NeverScript text or null, the THPS3 globals the scripts use as NeverScript text, a report line, (round T3TUT3) the
+    // THPS3 skater clips its brought tricks play - core trick_clips.ts].
     if (port.level === null) throw new TypeError("no level source");
     const sources = port.levelSources ?? [...port.sources, port.level];
     const ownFiles = levelOwnFiles(port.levelsQ, port.sources, base);
@@ -2419,6 +2422,9 @@ export function portScripts(
             scopeGlobals: "thps3",
             // (round T3TUT3: THPS3's button glyphs as THUG2's button tags - careerScripts.buttonText)
             text: careerScripts.buttonText,
+            // (round T3TUT3: a THPS3 trick handed on by name - the tutorials' Remap_Trickslot - is THPS3's, playing THPS3's
+            // skater clips retargeted onto THUG2's skater by the content pipeline: core trick_clips.ts)
+            trickClip: (clip) => trickClips.trickClipName("thps3", clip),
             // (round T4GOALS5: THPS3's exception commands are its objects' members, THPS3.exe 0x0048D9C0 - core
             // OBJECT_EXCEPTION_RENAMES)
             objectExceptions: true,
@@ -2990,7 +2996,14 @@ export function portScripts(
                   (s) => out.has(s),
                   (n) => qb.nameText(n, menuNames),
               );
-    return [out, setup, tr.globalsNs() + port.levelStylesNs + menusText + pauseText + tpGlobals, report];
+    const globalsText = tr.globalsNs(); // (before trickClips is read: the globals' definitions name the clips)
+    return [
+        out,
+        setup,
+        globalsText + port.levelStylesNs + menusText + pauseText + tpGlobals,
+        report,
+        [...tr.trickClips.keys()].sort(),
+    ];
 }
 
 // (round T3TUT2) The level's own pause menu in free skate (thps3_pause.ts), from game.qb's RefreshGameMenu (round
@@ -4074,10 +4087,11 @@ export function convertNodeArray(
     pc: PortChanges = thps3PortChanges(),
     // (the nodes whose geometry or model has collision faces - levelCollides; THUGPRO's edits judged by it)
     collides: (node: number) => boolean = () => true,
-): [string, Set<number>, Set<number>, string, Map<number, Buffer>, boolean] {
+): [string, Set<number>, Set<number>, string, Map<number, Buffer>, boolean, string[]] {
     // port: a Port (the level's scripts brought along, its game objects, waypoints, peds...) or null (static: only
     // the geometry's nodes, restarts, rails and kill zones). Returns [NeverScript text, sectors left out, sectors
-    // keeping their trigger faces, report, the brought scripts {name: THUG2 bytes}, whether there's a setup script].
+    // keeping their trigger faces, report, the brought scripts {name: THUG2 bytes}, whether there's a setup script,
+    // (round T3TUT3) the THPS3 skater clips its brought tricks play].
     const later = new Set<number>();
     const array = q.get("NodeArray");
     if (!Array.isArray(array)) throw new FormatError(`${q.name}: no NodeArray`);
@@ -4375,6 +4389,7 @@ export function convertNodeArray(
     let setup: string | null = null;
     let globalsText = "";
     let scriptReport = "";
+    let clips: string[] = [];
     if (port !== null && made !== null) {
         port.moving = made.moving;
         // the geometry nodes the scene has no sector for (collision-only, or left out): their Visible / Kill...
@@ -4391,7 +4406,7 @@ export function convertNodeArray(
                     collisionOnly.add(v);
             }
         }
-        [scripts, setup, globalsText, scriptReport] = portScripts(
+        [scripts, setup, globalsText, scriptReport, clips] = portScripts(
             port,
             converted,
             array,
@@ -4498,7 +4513,10 @@ export function convertNodeArray(
             : [];
         // (round T3CARS: THPS3's vehicles' skeleton - thps3_vehicles.ts)
         if (made.madeVehicles) own.push(thps3Vehicles.skeletonScript());
-        text += globalsText + (setup ?? "") + netRailsText + PED_SCRIPTS + CREATE_ONCE_SCRIPT + loadAnimsNs(own);
+        // (round T3TUT3: the THPS3 skater clips the level's brought tricks play - the content pipeline's load script)
+        const clipLoads = clips.length ? [trickClips.trickClipLoad("thps3")] : [];
+        text +=
+            globalsText + (setup ?? "") + netRailsText + PED_SCRIPTS + CREATE_ONCE_SCRIPT + loadAnimsNs(own, clipLoads);
     } else if (setup !== null) {
         text += setup + netRailsText; // (a static level: its setup only TP-18's network-game rails)
     }
@@ -4514,7 +4532,7 @@ export function convertNodeArray(
     if (flowReport) report += `\n  ${flowReport}`;
     if (prefixReport) report += `\n  ${prefixReport}`;
     for (const line of newReport) report += `\n${line}`;
-    return [text, hidden, triggers, report, scripts, setup !== null];
+    return [text, hidden, triggers, report, scripts, setup !== null, clips];
 }
 
 export function writeLevelQb(
@@ -5020,7 +5038,7 @@ export function cmdConvert(args: Args): void {
                 );
             tpNew.collision = keptCol;
         }
-        const [nodeText, hidden, triggers, nodeReport, scripts, hadSetup] = convertNodeArray(
+        const [nodeText, hidden, triggers, nodeReport, scripts, hadSetup, clips] = convertNodeArray(
             q,
             globalQbs,
             name,
@@ -5348,6 +5366,8 @@ export function cmdConvert(args: Args): void {
         // the content pipeline's main menu has the item)
         const mainMenu = port === null ? null : thps3Menus.mainMenuEntry(port.sources, base);
         if (mainMenu !== null) entry.main_menu = mainMenu;
+        // (round T3TUT3: the THPS3 skater clips its brought tricks play - the pipeline retargets them: trick_clips.ts)
+        if (clips.length) entry[trickClips.TRICK_CLIPS_KEY] = clips;
         manifest.levels.push(entry);
         // (levels.json has no `load` for these: the load script is Load_<level>, ported_levels.loadOf)
         if (careerLevel !== undefined) {

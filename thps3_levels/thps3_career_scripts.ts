@@ -1132,6 +1132,7 @@ export function careerRewrites(
     out.set(c("ClearScoreGoals"), (toks) => [scriptPort.nameTok(c(CLEAR_SCORE_GOALS), toks[0]!.i), ...toks.slice(1)]);
     // (round T3TUT2: THPS3's TogglePanel as THUG2's HUD scripts in the career too - Canada's log loader camera)
     for (const [k, v] of panelRewrites()) out.set(k, v);
+    for (const [k, v] of slotTrickRewrites()) out.set(k, v); // (round T3TUT3)
     if (styles !== null) for (const m of MESSAGE_COMMANDS) out.set(c(m), messageRewrite(styles));
     out.set(c("GetGoal"), (toks) => {
         // GetGoal Goal=GOAL_<x> -> GoalManager_HasWonGoal name=<level>_classic_goal_<kind>; null (false) when the
@@ -1183,6 +1184,7 @@ export function freeSkateRewrites(
         ...cameraRewrites(cameras),
         ...freeSkateFlagRewrites(levelFlags),
         ...panelRewrites(),
+        ...slotTrickRewrites(), // (round T3TUT3)
     ]);
     for (const m of MESSAGE_COMMANDS) out.set(c(m), messageRewrite(styles));
     return out;
@@ -1254,6 +1256,24 @@ export function panelRewrites(): Map<number, (toks: scriptPort.Tok[]) => scriptP
                 if (value?.t !== 0x17) return toks;
                 return [scriptPort.nameTok(c(value.p.readInt32LE(0) === 0 ? HIDE_PANEL : SHOW_PANEL), toks[0]!.i)];
             },
+        ],
+    ]);
+}
+// (round T3TUT3) THPS3's SetSlotTrick Slot=<slot> Trick=<trick> (its skater member 0x004AEAE0, the case at 0x004B0D19)
+// maps the slot to the trick structure named in the skater's trick mappings - protricks.qb's Remap_Trickslot: the
+// tutorials' chapter 11 gives SpAir_L_R_Circle (Left Right Circle) Christ Air. THUG2's member of the name maps a slot to a
+// created trick's index (a pair: game/rider/trick_member_functions.cpp), so THPS3's statement does nothing there; the
+// engine's PortedSetSlotTrick is THPS3's member (the same file). The statement is checked as SetSlotTrick (THUG2 has it).
+export const SET_SLOT_TRICK = "SetSlotTrick";
+export const PORTED_SET_SLOT_TRICK = "PortedSetSlotTrick";
+export function slotTrickRewrites(): Map<number, (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null> {
+    return new Map([
+        [
+            c(SET_SLOT_TRICK),
+            (toks: scriptPort.Tok[]): scriptPort.Tok[] | null => [
+                scriptPort.nameTok(c(PORTED_SET_SLOT_TRICK), toks[0]!.i),
+                ...toks.slice(1),
+            ],
         ],
     ]);
 }

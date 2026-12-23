@@ -25,6 +25,7 @@
 import * as qb from "thug2-level-converter-core/level_port/qb.ts";
 import * as scriptPort from "thug2-level-converter-core/level_port/script_port.ts";
 import { decodeLatin1 } from "thug2-level-converter-core/lib/text.ts";
+import { buttonText } from "./thps3_career_scripts.ts";
 
 const c = qb.checksum;
 
@@ -252,9 +253,10 @@ export function menusNs(
     for (const menu of menus.values()) {
         lines.push(`script ${menuScript(menu.id, names)} {`);
         lines.push(`    ${MENU_DESTROY}`);
-        lines.push(`    make_new_themed_sub_menu title=${quote(menu.title ?? "")}`);
+        // (round T3TUT3: the texts' button glyphs as THUG2's tags - buttonText, as every THPS3 string)
+        lines.push(`    make_new_themed_sub_menu title=${quote(buttonText(menu.title ?? ""))}`);
         for (const item of menu.items) {
-            const fields: string[] = [`text=${quote(item.text)}`];
+            const fields: string[] = [`text=${quote(buttonText(item.text))}`];
             if (item.id !== null) fields.push(`id=${qb.nameText(item.id, names)}`);
             if (item.static) fields.push("not_focusable");
             else {

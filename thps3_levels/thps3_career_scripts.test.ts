@@ -670,6 +670,24 @@ test("THPS3's X button glyph (¬) and line break (|) in a message become THUG2's
     assert.equal(cs.messageText(plain), plain);
 });
 
+test("THPS3's font's button glyphs become THUG2's button tags, in every string (round T3TUT3)", () => {
+    // (the tutorials' lines: the d-pad, the four buttons; the park editor's shoulder buttons and X)
+    assert.equal(
+        cs.buttonText("left (\xa7) or right (\xa3), Hold Down (\xa5), up (\xa1)"),
+        "left (\\b6) or right (\\b5), Hold Down (\\b4), up (\\b7)",
+    );
+    assert.equal(cs.buttonText("\xa2\xa4\xa6\xa8"), "\\bd\\ba\\bc\\bb");
+    assert.equal(cs.buttonText("(\xa9+\xa7) (\xaa) (\xab+\xa7) (\xac)"), "(\\b1+\\b6) (\\b0) (\\b2+\\b6) (\\m0)");
+    assert.equal(cs.buttonText("\xbd/\xbe/\xbf/\xba \xbc"), "\\bh/\\bf/\\bg/\\be \\b3");
+    // (the copyright sign and other letters are the font's characters)
+    assert.equal(cs.buttonText("\xae 2001 \xe9"), "\xae 2001 \xe9");
+    // (a message gets the same, with its line breaks)
+    assert.equal(
+        cs.messageText(Buffer.from("Grind (\xaa)|Manual (\xa1\xa5)\0", "latin1")).toString("latin1"),
+        "Grind (\\b0)\\nManual (\\b7\\b4)\0",
+    );
+});
+
 test("the scripts a competition's sequences hand to the skater are roots too (round COMPS)", () => {
     // CompEndRun -> MakeSkaterGoto SkaterJudgedAnims_Idle; Comp_Wait_RunStart_Setup -> SpawnSkaterScript
     // Comp_Wait_RunStart, which goes to <CompSkaterWaitStart> (a parameter: not a name); FreezeSkaterTemp only called

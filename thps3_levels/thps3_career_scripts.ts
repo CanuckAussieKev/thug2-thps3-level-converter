@@ -457,10 +457,52 @@ export const MESSAGE_COMMANDS = [
     "KillMessages",
     "ChangeLocalMessage",
 ] as const;
-// (round COMPS) THPS3's message text in THUG2's writing: its button glyph - THPS3's font draws the X button as "¬"
-// (0xAC - its "Press ¬ to Continue" before WaitForControllerPressedX, comp_scripts.qb / cheats.qb; helper.qb lists the
-// font's twelve button glyphs 0xA1-0xAC, ¬ the last), THUG2's text writes "\m0" (its own "Press \m0 to continue"),
-// the only one in THPS3's messages - and its line break: "|" ("Average Of Top 2 Runs Is | Your Final Score",
+// (round T3TUT3) THPS3's button glyphs in THUG2's writing. THPS3 draws a text's byte as its font's glyph of that byte
+// (the font's own map - Data\fonts\small.fnt / large.fnt: count, height, base, then a (width, character) pair a glyph,
+// read by the font loader the panel text uses, THPS3.exe 0x004AB3A0; no code of THPS3.exe compares a text byte with
+// 0xA1-0xAC), and its small font draws twelve of them as the pad's buttons - helper.qb's line of every button glyph
+// "\xa1...\xac", and what its texts say each one is: 0xA1-0xA8 the d-pad's eight directions clockwise from up (the
+// tutorials' "left (\xa7) or right (\xa3)", "Hold Down (\xa5)", "up-down (\xa1\xa5)"; the glyphs are arrows that way
+// round), 0xA9 the flip button ("the flip trick button plus left (\xa9+\xa7)"; its glyph an F), 0xAA the grind button
+// ("the grind button (\xaa)"), 0xAB the grab button ("the grab trick button plus left (\xab+\xa7)"; a G), 0xAC the
+// ollie / accept button ("the ollie button (\xac)", "Press \xac to Continue"; an O); and five more - 0xBC the X
+// button's cross (the park editor's "\xbc Change Piece"), 0xBD R1, 0xBE R2, 0xBF L1, 0xBA L2 (pictures of their names;
+// the park editor's "\xbd/\xbe/\xbf/\xba Scale Gap"). THPS3 wrote the PlayStation's buttons: X ollie, square flip,
+// circle grab, triangle grind. THUG2's text names the same buttons by their place, drawn in the player's own layout
+// (src/engine/gfx/glyphs.h: the glyph style's pad, or the key bound to it): "\b0" grind, "\b1" flip, "\b2" grab,
+// "\b3" ollie, "\b7" up, "\b5" right, "\b4" down, "\b6" left, "\bd" up-right, "\ba" down-right, "\bc" down-left,
+// "\bb" up-left (THUG2's own texts: "No Comply (\b7 + \b3)", "TAP DOWN (\b4)", goal_tetris.qb's Air_SquareUL
+// "\bb + \b1"), "\be" L2, "\bf" R2, "\bg" L1, "\bh" R1 (the buttons 14-17); and its accept button "\m0" ("Press \m0
+// to continue" - every meta map gives it the ollie's button). One rule for every THPS3 string the port writes, free
+// skate's and the career's (core TranslatorOptions.text). Before, only 0xAC in a message statement was written (as
+// "\m0"); the others - in the tutorials' TutorialText lines, given to the message as a parameter - drew THUG2's font's
+// accented letters of those bytes.
+export const BUTTON_GLYPHS: Readonly<Record<string, string>> = {
+    "\xa1": "\\b7",
+    "\xa2": "\\bd",
+    "\xa3": "\\b5",
+    "\xa4": "\\ba",
+    "\xa5": "\\b4",
+    "\xa6": "\\bc",
+    "\xa7": "\\b6",
+    "\xa8": "\\bb",
+    "\xa9": "\\b1",
+    "\xaa": "\\b0",
+    "\xab": "\\b2",
+    "\xac": "\\m0",
+    "\xbc": "\\b3",
+    "\xbd": "\\bh",
+    "\xbe": "\\bf",
+    "\xbf": "\\bg",
+    "\xba": "\\be",
+};
+const BUTTON_BYTES = new RegExp(`[${Object.keys(BUTTON_GLYPHS).join("")}]`, "g");
+export function buttonText(text: string): string {
+    return text.replace(BUTTON_BYTES, (b) => BUTTON_GLYPHS[b]!);
+}
+
+// (round COMPS) THPS3's message text in THUG2's writing: its button glyphs (buttonText - round COMPS wrote only 0xAC,
+// "Press \xac to Continue", as "\m0") and its line break: "|" ("Average Of Top 2 Runs Is | Your Final Score",
 // "Congratulations! | You Won The GOLD Medal!"), THUG2's "\n" (its texts' "...\nSony Computer Entertainment Inc.").
 // (round CAREERSKATER2) And its colour codes: "&c<digit>" (THPS3.exe 0x004C85D0, either case of c) draws what
 // follows in the message's colour of that index (its style's `colors`, the index taken modulo their count; 0 the
@@ -468,15 +510,11 @@ export const MESSAGE_COMMANDS = [
 // style's colours (PortedStyle.table, given to LoadFont by PANEL_MESSAGE's script - colourCodes).
 export const colourCodes = (text: Buffer): boolean => /&c[0-9]/i.test(text.toString("latin1"));
 export function messageText(text: Buffer): Buffer {
-    if (!text.includes(0xac) && !text.includes(0x7c) && !colourCodes(text)) return text;
-    return Buffer.from(
-        text
-            .toString("latin1")
-            .replaceAll("\xac", "\\m0")
-            .replaceAll("|", "\\n")
-            .replace(/&c([0-9])/gi, "\\c$1"),
-        "latin1",
-    );
+    const was = text.toString("latin1");
+    const now = buttonText(was)
+        .replaceAll("|", "\\n")
+        .replace(/&c([0-9])/gi, "\\c$1");
+    return now === was ? text : Buffer.from(now, "latin1");
 }
 export const DEFAULT_STYLE = "message_prop_default";
 export const CREATE_PANEL_MESSAGE = "create_panel_message";

@@ -2417,6 +2417,8 @@ export function portScripts(
         {
             // (round CAREERGLOBALS: a global of THUG2's name is THPS3's own copy)
             scopeGlobals: "thps3",
+            // (round T3TUT3: THPS3's button glyphs as THUG2's button tags - careerScripts.buttonText)
+            text: careerScripts.buttonText,
             // (round T4GOALS5: THPS3's exception commands are its objects' members, THPS3.exe 0x0048D9C0 - core
             // OBJECT_EXCEPTION_RENAMES)
             objectExceptions: true,
@@ -2578,6 +2580,7 @@ export function portScripts(
                 names,
                 {
                     scopeGlobals: "thps3", // (round CAREERGLOBALS)
+                    text: careerScripts.buttonText, // (round T3TUT3: THPS3's button glyphs - buttonText)
                     objectExceptions: true, // (round T4GOALS5: core OBJECT_EXCEPTION_RENAMES)
                     // (round PUSHPED, D-108: THPS3's skater states - Ped_FallForSkater's SkaterPushPed - are the career's
                     // skater layer's, by name - core skaterGotoRewrite's comment)

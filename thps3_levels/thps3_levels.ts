@@ -2970,7 +2970,9 @@ export function portScripts(
         worst
             .slice(0, 12)
             .map(([k, v]) => `${k} x${v}`)
-            .join(", ");
+            .join(", ") +
+        // (round T3TUT3: the pause menu's items the port has no system for in free skate - thps3_pause.ts UNMAPPED)
+        (pause !== null && pause.unmapped.length ? `; pause items not made: ${pause.unmapped.join(", ")}` : "");
     // (TPN-THPS3: the globals THUGPRO's scripts name - THPS3's brought along, THUGPRO's own written; THUG2's kept)
     let tpGlobals = "";
     if (extra.tp !== undefined) {
@@ -2991,8 +2993,8 @@ export function portScripts(
     return [out, setup, tr.globalsNs() + port.levelStylesNs + menusText + pauseText + tpGlobals, report];
 }
 
-// (round T3TUT2) The level's own pause menu in free skate (thps3_pause.ts), from game.qb's RefreshGameMenu: null for a
-// level without a branch of its own there (THUG2's free-skate pause menu stays).
+// (round T3TUT2) The level's own pause menu in free skate (thps3_pause.ts), from game.qb's RefreshGameMenu (round
+// T3TUT3: every level's, and its end of a run's from Refresh_EndofRunMenu): null only without game.qb's menu.
 export function levelPauseOf(
     sources: readonly scriptPort.Source[],
     levelsQ: QbFile,
@@ -3005,7 +3007,7 @@ export function levelPauseOf(
         if (command === qb.checksum("CareerStartLevel") && args.has(qb.checksum("level")))
             levelNum = args.get(qb.checksum("level"))!;
     }
-    if (game === undefined || levelNum === null) return null;
+    if (game === undefined) return null;
     const flagNumber = (name: number): number | undefined => {
         for (const s of sources) {
             const v = s.globals.get(name);
@@ -3013,7 +3015,8 @@ export function levelPauseOf(
         }
         return undefined;
     };
-    return thps3Pause.levelPause(game, levelNum, flagNumber, (n) => qb.nameText(n, names));
+    // (round T3TUT3: every level - one with no LevelNum_ of its own takes none of the levels' branches)
+    return thps3Pause.levelPause(game, levelNum ?? 0, flagNumber, (n) => qb.nameText(n, names), flagNumber);
 }
 
 // TPN-THPS3: what portScripts takes from THUGPRO's new content - the script names it adds to the file (a trigger script

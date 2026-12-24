@@ -1528,6 +1528,10 @@ export class Port {
     careerQ: QbFile | null = null;
     careerStartNodes: string[] = [];
     careerStartReport = "";
+    // (round T3INTRO: the level's intro scripts brought for free skate - {once_on_startup / once_on_exit: script} - and
+    // a report line; portScripts)
+    levelIntro: Record<string, string> = {};
+    levelIntroReport = "";
     careerTrickNames: string[] = []; // (THUG2's tricks' names - careerScripts.thug2TrickNames, the gap trick watch's)
     // (round T3CAS5: a career level's unlock flag -> its open flag in the career copy's names - careerFlagRenames; and
     // THPS3's SecretScripts, the secrets the career copy's Goal_UnlockingSecrets gives)
@@ -2283,6 +2287,19 @@ export function planWaypointSpawns(
     return { ...plan, standIn };
 }
 
+// (round T3INTRO) A level's intro scripts: the fields of its levels.qb master_level_list entry that THPS3's game flow
+// spawns with SpawnLevelScript target=<field> (gameflow.qb: GameFlow_Startup's once_on_startup, GameFlow_End's
+// once_on_exit - THPS3.exe 0x00422620 reads the entry's field), [field, script] for each the entry has.
+export const INTRO_FIELDS = ["once_on_startup", "once_on_exit"] as const;
+export function introScripts(entry: Struct | null): [string, number][] {
+    const out: [string, number][] = [];
+    for (const field of INTRO_FIELDS) {
+        const script = entry?.get(field);
+        if (script instanceof Name) out.push([field, script.value]);
+    }
+    return out;
+}
+
 // (round T3TUT) The THPS3 script files that are a level's own besides the level designers' (DEFAULT_SOURCES): a file
 // whose scripts the master_level_list entries name - a load script's calls, an entry's once_on_startup / once_on_exit -
 // for this level's entry alone. The tutorials' tutorials.qb is one (Load_Tut's Tut_Startup, the entry's
@@ -2337,6 +2354,9 @@ export function portScripts(
     extra: ExtraScripts = { provided: [], roots: [], replacing: new Map() },
     shown: readonly string[] = [],
     collisionOnly: Iterable<number> = [], // (PC-THPS3-17: their Create / Kill kept)
+    // (round T3INTRO: the level's intro scripts - its master_level_list entry's once_on_startup / once_on_exit: [field,
+    // script])
+    intro: readonly (readonly [string, number])[] = [],
 ): [Map<number, Buffer>, string | null, string, string, string[]] {
     // The level's scripts brought along (thug2-level-converter-core/level_port/script_port.ts) from its nodes' trigger scripts - the
     // sectors' and rails' (run by the skater), the made objects' (run by them) - and its start scripts: the scripts
@@ -2405,61 +2425,69 @@ export function portScripts(
                   ]),
               )
             : null;
-    let freeTr: scriptPort.Translator | null = null;
-    const tr = new scriptPort.Translator(
-        sources,
-        port.thug2,
-        (label) => allowed.has(label) || (ownPedAnims !== null && careerScripts.PED_SOURCES.includes(label)),
-        nodeNames,
-        allNames,
-        names,
-        // (THPS3's rotation deceleration in THUG2's terms - thps3_rotation.ts)
-        // (THPS3's ProximNodes are THUG2's: their scripts' `if inside` is THUG2's Inside command - proximInside; a
-        // script called without arguments gets none, as THPS3 and THUGPRO call them - no inherited parameters since
-        // round TPGOALS)
-        {
-            // (round CAREERGLOBALS: a global of THUG2's name is THPS3's own copy)
-            scopeGlobals: "thps3",
-            // (round T3TUT3: THPS3's button glyphs as THUG2's button tags - careerScripts.buttonText)
-            text: careerScripts.buttonText,
-            // (round T3TUT3: a THPS3 trick handed on by name - the tutorials' Remap_Trickslot - is THPS3's, playing THPS3's
-            // skater clips retargeted onto THUG2's skater by the content pipeline: core trick_clips.ts)
-            trickClip: (clip) => trickClips.trickClipName("thps3", clip),
-            // (round T4GOALS5: THPS3's exception commands are its objects' members, THPS3.exe 0x0048D9C0 - core
-            // OBJECT_EXCEPTION_RENAMES)
-            objectExceptions: true,
-            provided,
-            proximInside: true,
-            undrawn,
-            collisionOnly,
-            rewrites: careerScripts.freeSkateRewrites(
-                new Map([
-                    ...ROTATION_REWRITES,
-                    ...createOnce,
-                    ...PAUSE_REWRITES,
-                    ...(ownPedAnims !== null ? careerScripts.animRewrites(ownPedAnims) : []),
-                    [qb.checksum("MakeSkaterGoto"), skaterGoto(() => freeTr?.translating ?? null)],
-                    ...thps3Menus.menuRewrites(menus, menuNames),
-                ]),
-                freeStyles,
-                port.levelCameras,
-                // (round T3TUT2: the flags are the THPS3 career's - careerScripts.freeSkateFlagRewrites; the level's
-                // stat point and deck bits by the career's names, as its career copy's)
-                new Map(thps3Save.levelFlagConstants(level, true, true).map(([k, f]) => [qb.checksum(k), f])),
-            ),
-            shownPrefixes: shown,
-            auditPart: "free skate",
-            keptIn: [
-                ...FREE_SKATE_KEPT,
-                ...(ownPedAnims !== null ? careerScripts.PED_ANIM_COMMANDS : []),
-                ...careerScripts.FREE_SKATE_FLAG_COMMANDS, // (round T3TUT2: rewritten to the career's flags)
-            ],
-            // (round NODROP: a game object's stream commands kept - writeLevelQb's nodes.supportStreams gives the objects
-            // that run them the component)
-            components: { [scriptPort.OBJECT]: ["stream"] },
-        },
-    );
-    freeTr = tr;
+    // (round T3INTRO: `files` - more THPS3 script files whose scripts it may bring: the files of the level's intro
+    // scripts, for their own translation - introOut below)
+    const freeTranslator = (files: readonly string[] = []): scriptPort.Translator => {
+        const running: { tr: scriptPort.Translator | null } = { tr: null };
+        running.tr = new scriptPort.Translator(
+            sources,
+            port.thug2,
+            (label) =>
+                allowed.has(label) ||
+                files.includes(label) ||
+                (ownPedAnims !== null && careerScripts.PED_SOURCES.includes(label)),
+            nodeNames,
+            allNames,
+            names,
+            // (THPS3's rotation deceleration in THUG2's terms - thps3_rotation.ts)
+            // (THPS3's ProximNodes are THUG2's: their scripts' `if inside` is THUG2's Inside command - proximInside; a
+            // script called without arguments gets none, as THPS3 and THUGPRO call them - no inherited parameters since
+            // round TPGOALS)
+            {
+                // (round CAREERGLOBALS: a global of THUG2's name is THPS3's own copy)
+                scopeGlobals: "thps3",
+                // (round T3TUT3: THPS3's button glyphs as THUG2's button tags - careerScripts.buttonText)
+                text: careerScripts.buttonText,
+                // (round T3TUT3: a THPS3 trick handed on by name - the tutorials' Remap_Trickslot - is THPS3's, playing THPS3's
+                // skater clips retargeted onto THUG2's skater by the content pipeline: core trick_clips.ts)
+                trickClip: (clip) => trickClips.trickClipName("thps3", clip),
+                // (round T4GOALS5: THPS3's exception commands are its objects' members, THPS3.exe 0x0048D9C0 - core
+                // OBJECT_EXCEPTION_RENAMES)
+                objectExceptions: true,
+                provided,
+                proximInside: true,
+                undrawn,
+                collisionOnly,
+                rewrites: careerScripts.freeSkateRewrites(
+                    new Map([
+                        ...ROTATION_REWRITES,
+                        ...createOnce,
+                        ...PAUSE_REWRITES,
+                        ...(ownPedAnims !== null ? careerScripts.animRewrites(ownPedAnims) : []),
+                        [qb.checksum("MakeSkaterGoto"), skaterGoto(() => running.tr?.translating ?? null)],
+                        ...thps3Menus.menuRewrites(menus, menuNames),
+                    ]),
+                    freeStyles,
+                    port.levelCameras,
+                    // (round T3TUT2: the flags are the THPS3 career's - careerScripts.freeSkateFlagRewrites; the level's
+                    // stat point and deck bits by the career's names, as its career copy's)
+                    new Map(thps3Save.levelFlagConstants(level, true, true).map(([k, f]) => [qb.checksum(k), f])),
+                ),
+                shownPrefixes: shown,
+                auditPart: "free skate",
+                keptIn: [
+                    ...FREE_SKATE_KEPT,
+                    ...(ownPedAnims !== null ? careerScripts.PED_ANIM_COMMANDS : []),
+                    ...careerScripts.FREE_SKATE_FLAG_COMMANDS, // (round T3TUT2: rewritten to the career's flags)
+                ],
+                // (round NODROP: a game object's stream commands kept - writeLevelQb's nodes.supportStreams gives the objects
+                // that run them the component)
+                components: { [scriptPort.OBJECT]: ["stream"] },
+            },
+        );
+        return running.tr;
+    };
+    const tr = freeTranslator();
     const roots: [number, scriptPort.Context][] = [];
     for (const node of converted) {
         const script = node.get("TriggerScript");
@@ -2504,6 +2532,48 @@ export function portScripts(
     // list: core keptRoots)
     const triggerContexts = new Map(made.triggers.map(([, script, context]) => [script, context] as const));
     const out = tr.run(roots, tr.keptRoots(scriptPort.TRIGGER_SCRIPTS, triggerContexts));
+    // (round T3INTRO) The level's intro scripts - its levels.qb master_level_list entry's once_on_startup / once_on_exit,
+    // which THPS3's game flow spawns on the skater (gameflow.qb GameFlow_Startup / GameFlow_End: SpawnLevelScript,
+    // THPS3.exe 0x00422620) and steps until they end (IntroScriptFinished): brought with their own files allowed - the
+    // career levels' StartRunScript / EndRunScript are goal_scripts.qb's, a file every career level's entry names, so not
+    // one of the level's own (levelOwnFiles) - in a translation of their own, so nothing else of those files comes into
+    // free skate. The level structure names the ones brought (port.levelIntro -> levels.json -> core ported_levels.ts),
+    // the engine runs them (src/game/skate/level_intro_script.h).
+    port.levelIntro = {};
+    port.levelIntroReport = "";
+    if (intro.length) {
+        const files = [
+            ...new Set(
+                intro.flatMap(([, s]) => {
+                    const file = sources.find((source) => source.scripts.has(s));
+                    return file === undefined ? [] : [file.label];
+                }),
+            ),
+        ];
+        const introTr = freeTranslator(files);
+        const introRoots = intro
+            .filter(([, s]) => introTr.canBring(s))
+            .map(([, s]): [number, scriptPort.Context] => [s, scriptPort.SKATER]);
+        const introOut = introTr.run(introRoots);
+        let conflicts = 0;
+        for (const [k, code] of introOut) {
+            const there = out.get(k);
+            if (there !== undefined && !there.equals(code)) conflicts += 1;
+            else out.set(k, code);
+        }
+        for (const g of introTr.usedGlobals) tr.usedGlobals.add(g);
+        for (const [k, v] of introTr.trickClips) if (!tr.trickClips.has(k)) tr.trickClips.set(k, v);
+        for (const [k, v] of introTr.leftOut) tr.leftOut.set(k, (tr.leftOut.get(k) ?? 0) + v);
+        const named: string[] = [];
+        for (const [field, s] of intro) {
+            const text = qb.nameText(s, menuNames);
+            if (out.has(s)) {
+                port.levelIntro[field] = text;
+                named.push(`${field}=${text}`);
+            } else named.push(`${field}=${text} (not brought)`);
+        }
+        port.levelIntroReport = `intro scripts: ${named.join(", ")} (${introOut.size} scripts, files ${files.join(" ") || "none"}${conflicts ? `, ${conflicts} translated otherwise kept as the level's` : ""})`;
+    }
     // (round CASSETTE3) the animations the own-script peds' scripts play, per set: the level's set scripts load them
     // (round ANIMAUDIT: and the scripts the waypoints of their paths run on them - Cruise Ship's loungers lie down to
     // sunbathe at one)
@@ -2978,7 +3048,8 @@ export function portScripts(
             .map(([k, v]) => `${k} x${v}`)
             .join(", ") +
         // (round T3TUT3: the pause menu's items the port has no system for in free skate - thps3_pause.ts UNMAPPED)
-        (pause !== null && pause.unmapped.length ? `; pause items not made: ${pause.unmapped.join(", ")}` : "");
+        (pause !== null && pause.unmapped.length ? `; pause items not made: ${pause.unmapped.join(", ")}` : "") +
+        (port.levelIntroReport ? `; ${port.levelIntroReport}` : "");
     // (TPN-THPS3: the globals THUGPRO's scripts name - THPS3's brought along, THUGPRO's own written; THUG2's kept)
     let tpGlobals = "";
     if (extra.tp !== undefined) {
@@ -4087,6 +4158,8 @@ export function convertNodeArray(
     pc: PortChanges = thps3PortChanges(),
     // (the nodes whose geometry or model has collision faces - levelCollides; THUGPRO's edits judged by it)
     collides: (node: number) => boolean = () => true,
+    // (round T3INTRO: the level's intro scripts - portScripts' `intro`)
+    intro: readonly (readonly [string, number])[] = [],
 ): [string, Set<number>, Set<number>, string, Map<number, Buffer>, boolean, string[]] {
     // port: a Port (the level's scripts brought along, its game objects, waypoints, peds...) or null (static: only
     // the geometry's nodes, restarts, rails and kill zones). Returns [NeverScript text, sectors left out, sectors
@@ -4420,6 +4493,7 @@ export function convertNodeArray(
             thugproNew.extraScripts(tpNew, names),
             shownPrefixes(pc, base), // (PC-THPS3-1)
             collisionOnly,
+            intro,
         );
     }
     // (after the scripts: their trigger scripts are THUG2's Team_Flag, not THPS3 scripts to bring along)
@@ -5055,6 +5129,7 @@ export function cmdConvert(args: Args): void {
                 new Map([...globalQbs.flatMap((g) => [...g.names]), ...q.names]),
                 solidMovers.map((m) => qb.checksum(m.name)),
             ),
+            introScripts(entryStruct),
         );
         let text = nodeText;
         let hasSetup = hadSetup; // (round GLOBALSFX2: a level without a setup script gets one for its sounds)
@@ -5359,6 +5434,9 @@ export function cmdConvert(args: Args): void {
             lighting: lighting(lightsQ, lightsScript),
         };
         if (hasSetup) entry.setup_script = `${name}_setup`;
+        // (round T3INTRO: its intro scripts as brought - the engine's SpawnLevelScript reads them off the level structure)
+        for (const field of INTRO_FIELDS)
+            if (port?.levelIntro[field] !== undefined) entry[field] = port.levelIntro[field];
         if (goals !== null) entry.goals_script = goals.goalsScript; // (TP-73)
         const lock = sourceLock(entryStruct, levelsQ.names, flagRenames);
         if (lock !== null) entry.source_lock = lock;

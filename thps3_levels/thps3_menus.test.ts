@@ -108,9 +108,26 @@ test("THPS3's menu commands rewritten: shown by the menu's script, selection as 
         ...set("target", word("tut_chpt_1")),
     ]);
     assert.equal(head(deselect), qb.checksum("FireEvent"));
-    // (no menus: nothing rewritten, nothing provided)
-    assert.equal(menus.menuRewrites(new Map(), names).size, 0);
+    // (no menus: only SwitchToMenu - the pause lists' menus -, nothing provided)
+    assert.deepEqual([...menus.menuRewrites(new Map(), names).keys()], [qb.checksum("SwitchToMenu")]);
     assert.deepEqual(menus.providedScripts(new Map(), names), []);
+});
+
+test("THPS3's SwitchToMenu of its pause / end-of-run menu: the new front end's lists (round T3INTRO2)", () => {
+    for (const level of [new Map(), new Map([[menus.menuOf(chapterMenu())!.id, menus.menuOf(chapterMenu())!]])]) {
+        const rewrite = menus.menuRewrites(level, new Map()).get(qb.checksum("SwitchToMenu"))!;
+        const names = (toks: scriptPort.Tok[] | null): (number | null)[] | null => toks?.map((t) => t.name()) ?? null;
+        assert.deepEqual(names(rewrite([word("SwitchToMenu"), ...set("menu", word("end_run_menu"))])), [
+            qb.checksum("ported_level_switch_to_menu"),
+            qb.checksum("end_run"),
+        ]);
+        assert.deepEqual(names(rewrite([word("SwitchToMenu"), ...set("menu", word("game_menu"))])), [
+            qb.checksum("ported_level_switch_to_menu"),
+        ]);
+        // (another of THPS3's menus, or THPS3's other flags: left out)
+        assert.equal(rewrite([word("SwitchToMenu"), ...set("menu", word("other"))]), null);
+        assert.equal(rewrite([word("SwitchToMenu"), ...set("menu", word("game_menu")), word("DoNotPause")]), null);
+    }
 });
 
 test("THPS3's menu as a THUG2 themed menu: items choose the shared script, a target nothing runs is dropped", () => {

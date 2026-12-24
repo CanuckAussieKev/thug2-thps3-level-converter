@@ -1185,10 +1185,39 @@ export function freeSkateRewrites(
         ...freeSkateFlagRewrites(levelFlags),
         ...panelRewrites(),
         ...slotTrickRewrites(), // (round T3TUT3)
+        ...freeSkateCareerStateRewrites(), // (round T3INTRO2)
     ]);
     for (const m of MESSAGE_COMMANDS) out.set(c(m), messageRewrite(styles));
     return out;
 }
+
+// (round T3INTRO2) THPS3's career-module commands that run in every mode, as free skate runs them - the engine keeps
+// THPS3's state for each (NOT ORIGINAL commands, src/game/skate/career_cheats.h, ported_career.h):
+//   CareerLevelIs <n>  (THPS3.exe 0x00420720) whether the career module's level (+0x138) is n. Every load script sets it
+//                      (levels.qb Load_<x>: `CareerStartLevel level=LevelNum_<x>`, 0x004205E0), in every mode, so in
+//                      free skate a level's own `if CareerLevelIs LevelNum_<x>` branch runs - StartRunScript's,
+//                      GameStart's, CompIntroSequence's, the levels' own. -> PortedCareer_CareerLevelIs <n>: the level
+//                      structure's source_career_level (the converter writes the load script's number), set as the level
+//                      loads. Before, THUG2's CareerLevelIs answered by THUG2's story mode, never a THPS3 level.
+//   SetScoreGoal Score=<n> GoalScript=<s> goal=<g> / ClearScoreGoals (0x00421630 / 0x004215C0) a slot of the skate
+//                      module's score-goal table (+0x15C: 64 slots of score, script, goal, by goal number) written /
+//                      every slot's score 0. Read only by the score test (0x0049A420), which returns at once outside
+//                      the career (the game mode's is_career: free skate's is 0) - so in free skate the table is set
+//                      and never tested, nothing shown. -> PortedCareer_SetScoreGoal / PortedCareer_ClearScoreGoals, the
+//                      same parameters (THPS3's goal number - the engine keeps the slot by it outside a career).
+export const CAREER_LEVEL_IS = "PortedCareer_CareerLevelIs";
+export function freeSkateCareerStateRewrites(): Map<number, (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null> {
+    const renamed =
+        (to: string) =>
+        (toks: scriptPort.Tok[]): scriptPort.Tok[] => [scriptPort.nameTok(c(to), toks[0]!.i), ...toks.slice(1)];
+    return new Map([
+        [c("CareerLevelIs"), renamed(CAREER_LEVEL_IS)],
+        [c("SetScoreGoal"), renamed(SET_SCORE_GOAL)],
+        [c("ClearScoreGoals"), renamed(CLEAR_SCORE_GOALS)],
+    ]);
+}
+// (the THPS3 commands those rewrite that THUG2 hasn't - the translator checks a statement under the source's name)
+export const FREE_SKATE_STATE_COMMANDS: readonly string[] = ["SetScoreGoal", "ClearScoreGoals"];
 
 // (round T3TUT2) The career whose flags THPS3's levels' free skate changes and reads (thps3_career.ts careerJson's id).
 export const FLAG_CAREER = "thps3";

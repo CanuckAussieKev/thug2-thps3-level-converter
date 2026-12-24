@@ -2300,6 +2300,29 @@ export function introScripts(entry: Struct | null): [string, number][] {
     return out;
 }
 
+// (round T3INTRO2) The THPS3 script files an intro translation brings from: the file of each script its roots reach,
+// through every script they name (a call, a parameter's value - GoalScript=Got_HighScore), whatever file it is in -
+// goal_scripts.qb's StartRunScript / EndRunScript reach comp_scripts.qb's CompIntroSequence / CompEndSequence. A script
+// is the first source's that has it, as the translator finds it (Translator where). The translator still brings only
+// what its roots reach; the files only allow it. Before (round T3INTRO) only the roots' own files were allowed, and the
+// competition levels' CompIntroSequence / CompEndSequence were left out.
+export function introFiles(sources: readonly scriptPort.Source[], roots: readonly number[]): string[] {
+    const fileOf = (name: number): scriptPort.Source | undefined => sources.find((s) => s.scripts.has(name));
+    const files = new Set<string>();
+    const seen = new Set<number>();
+    const todo = [...roots];
+    while (todo.length) {
+        const name = todo.pop()!;
+        if (seen.has(name)) continue;
+        seen.add(name);
+        const source = fileOf(name);
+        if (source === undefined) continue;
+        files.add(source.label);
+        for (const t of source.scripts.get(name) ?? []) if (t.t === 0x16 && !seen.has(t.name()!)) todo.push(t.name()!);
+    }
+    return [...files].sort();
+}
+
 // (round T3TUT) The THPS3 script files that are a level's own besides the level designers' (DEFAULT_SOURCES): a file
 // whose scripts the master_level_list entries name - a load script's calls, an entry's once_on_startup / once_on_exit -
 // for this level's entry alone. The tutorials' tutorials.qb is one (Load_Tut's Tut_Startup, the entry's
@@ -2396,6 +2419,11 @@ export function portScripts(
         // (round T3TUT2: TogglePanel - rewritten to THUG2's HUD scripts, careerScripts.panelRewrites; the translator
         // checks it under its own name)
         qb.checksum(careerScripts.TOGGLE_PANEL),
+        // (round T3INTRO2: THPS3's score-goal commands - rewritten to the engine's (careerScripts
+        // freeSkateCareerStateRewrites) - and SwitchToMenu, rewritten to the new front end's lists or a level menu
+        // (thps3Menus.menuRewrites); the translator checks them under their own names)
+        ...careerScripts.FREE_SKATE_STATE_COMMANDS.map((m) => qb.checksum(m)),
+        qb.checksum("SwitchToMenu"),
     ]);
     const createOnce = createOnceRewrite(objectNodeNames(converted, names));
     // (round LEFTOUT34B: free skate's messages in THPS3's styles and its cut scenes' cameras, as the career's)
@@ -2542,14 +2570,10 @@ export function portScripts(
     port.levelIntro = {};
     port.levelIntroReport = "";
     if (intro.length) {
-        const files = [
-            ...new Set(
-                intro.flatMap(([, s]) => {
-                    const file = sources.find((source) => source.scripts.has(s));
-                    return file === undefined ? [] : [file.label];
-                }),
-            ),
-        ];
+        const files = introFiles(
+            sources,
+            intro.map(([, s]) => s),
+        );
         const introTr = freeTranslator(files);
         const introRoots = intro
             .filter(([, s]) => introTr.canBring(s))
@@ -2572,7 +2596,16 @@ export function portScripts(
                 named.push(`${field}=${text}`);
             } else named.push(`${field}=${text} (not brought)`);
         }
-        port.levelIntroReport = `intro scripts: ${named.join(", ")} (${introOut.size} scripts, files ${files.join(" ") || "none"}${conflicts ? `, ${conflicts} translated otherwise kept as the level's` : ""})`;
+        port.levelIntroReport = `intro scripts: ${named.join(", ")} (${introOut.size} scripts, files ${files.join(" ") || "none"}${conflicts ? `, ${conflicts} translated otherwise kept as the level's` : ""}; left out ${[
+            ...introTr.leftOut.values(),
+        ].reduce((a, b) => a + b, 0)}${
+            introTr.leftOut.size
+                ? `: ${[...introTr.leftOut]
+                      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+                      .map(([k, v]) => `${k} x${v}`)
+                      .join(", ")}`
+                : ""
+        })`;
     }
     // (round CASSETTE3) the animations the own-script peds' scripts play, per set: the level's set scripts load them
     // (round ANIMAUDIT: and the scripts the waypoints of their paths run on them - Cruise Ship's loungers lie down to
@@ -3075,6 +3108,19 @@ export function portScripts(
         report,
         [...tr.trickClips.keys()].sort(),
     ];
+}
+
+// (round T3INTRO2) The career level number the level's load script starts - levels.qb Load_<base>'s
+// `CareerStartLevel level=LevelNum_<x>` (THPS3.exe 0x004205E0, run in every mode), LevelNum_<x>'s value in levels.qb -
+// or null (no such statement, or the constant isn't a number there).
+export function sourceCareerLevel(levelsQ: QbFile, base: string): number | null {
+    for (const [command, args] of statementsOf(levelsQ.scripts.get(qb.checksum(`Load_${base}`)) ?? [])) {
+        if (command !== qb.checksum("CareerStartLevel") || !args.has(qb.checksum("level"))) continue;
+        const constant = args.get(qb.checksum("level"))!;
+        const value = levelsQ.globals.find(([k]) => k.value === constant)?.[1];
+        return typeof value === "number" && Number.isInteger(value) ? value : null;
+    }
+    return null;
 }
 
 // (round T3TUT2) The level's own pause menu in free skate (thps3_pause.ts), from game.qb's RefreshGameMenu (round
@@ -5437,6 +5483,10 @@ export function cmdConvert(args: Args): void {
         // (round T3INTRO: its intro scripts as brought - the engine's SpawnLevelScript reads them off the level structure)
         for (const field of INTRO_FIELDS)
             if (port?.levelIntro[field] !== undefined) entry[field] = port.levelIntro[field];
+        // (round T3INTRO2: the career level its load script starts - the engine's THPS3 CareerStartLevel as it loads,
+        // which free skate's PortedCareer_CareerLevelIs answers by; core ported_levels.ts)
+        const sourceLevelNum = sourceCareerLevel(levelsQ, base);
+        if (sourceLevelNum !== null) entry.source_career_level = sourceLevelNum;
         if (goals !== null) entry.goals_script = goals.goalsScript; // (TP-73)
         const lock = sourceLock(entryStruct, levelsQ.names, flagRenames);
         if (lock !== null) entry.source_lock = lock;

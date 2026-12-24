@@ -1121,3 +1121,72 @@ test("the start: THPS3's first restart that lists Player1 in its restart_types, 
     assert.deepEqual(levels.startRestart(array.slice(0, 1), names)?.get("Name"), n("TRG_Restart_Start"));
     assert.equal(levels.startRestart([], names), null);
 });
+
+// (round T3INTRO2) a compiled script file: `script <name> ... endscript`; names 0x16 + checksum, `=` 0x07, line ends 0x01
+const scriptFile = (scripts: [string, string[][]][]): Buffer => {
+    const w = (text: string): Buffer => {
+        if (text === "=") return Buffer.from([0x07]);
+        const b = Buffer.alloc(5);
+        b[0] = 0x16;
+        b.writeUInt32LE(qb.checksum(text), 1);
+        return b;
+    };
+    return Buffer.concat([
+        ...scripts.flatMap(([name, lines]) => [
+            Buffer.from([0x23]),
+            w(name),
+            Buffer.from([0x01]),
+            ...lines.flatMap((l) => [...l.map(w), Buffer.from([0x01])]),
+            Buffer.from([0x24, 0x01]),
+        ]),
+        Buffer.from([0x00]),
+    ]);
+};
+
+test("an intro translation's files: every file its roots reach, through calls and parameters (T3INTRO2)", () => {
+    const goals = new scriptPort.Source(
+        scriptFile([
+            ["StartRunScript", [["ClearScoreGoals"], ["CompIntroSequence", "SICompParams"]]],
+            ["EndRunScript", [["SetScoreGoal", "GoalScript", "=", "Got_HighScore"]]],
+            ["Got_HighScore", [["PlaySound", "goaldone"]]],
+        ]),
+        "goal_scripts.qb",
+    );
+    const comp = new scriptPort.Source(
+        scriptFile([
+            ["CompIntroSequence", [["CompIntroSequence2"]]],
+            ["CompIntroSequence2", [["Judges_Start"]]],
+        ]),
+        "comp_scripts.qb",
+    );
+    const judges = new scriptPort.Source(scriptFile([["Judges_Start", [["wait"]]]]), "judges.qb");
+    const other = new scriptPort.Source(scriptFile([["Unreached", [["wait"]]]]), "other.qb");
+    const sources = [goals, comp, judges, other];
+    assert.deepEqual(levels.introFiles(sources, [qb.checksum("StartRunScript")]), [
+        "comp_scripts.qb",
+        "goal_scripts.qb",
+        "judges.qb",
+    ]);
+    assert.deepEqual(levels.introFiles(sources, [qb.checksum("EndRunScript")]), ["goal_scripts.qb"]);
+});
+
+test("a level's source career level: its load script's CareerStartLevel, the constant's number (T3INTRO2)", () => {
+    const global = (name: string, value: number): Buffer => {
+        const b = Buffer.alloc(12);
+        b[0] = 0x16;
+        b.writeUInt32LE(qb.checksum(name), 1);
+        b[5] = 0x07;
+        b[6] = 0x17;
+        b.writeInt32LE(value, 7);
+        b[11] = 0x01;
+        return b;
+    };
+    const scripts = scriptFile([
+        ["Load_Foun", [["CareerStartLevel", "level", "=", "LevelNum_Foundry"], ["LoadTerrain"]]],
+        ["Load_Foo", [["LoadTerrain"]]],
+    ]);
+    const data = Buffer.concat([global("LevelNum_Foundry", 1), scripts]);
+    const q = new qb.QbFile(data, "levels.qb");
+    assert.equal(levels.sourceCareerLevel(q, "Foun"), 1);
+    assert.equal(levels.sourceCareerLevel(q, "Foo"), null);
+});

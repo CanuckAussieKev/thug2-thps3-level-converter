@@ -67,6 +67,14 @@ export const UNMAPPED: ReadonlyMap<number, string> = new Map([
 // The menus evaluated: the pause menu and (round T3TUT3) the end of a run's.
 export const END_RUN_SCRIPT = "Refresh_EndofRunMenu";
 const END_RUN_MENU = c("end_run_menu");
+// (round T3INTRO2) THPS3's `SwitchToMenu menu=<menu>` of the menus these lists are (THPS3.exe 0x00421A40: the menu made
+// the root, the front end opened, the game paused): the port's way to show the list - core LEVEL_SWITCH_TO_MENU with
+// these flags (end_run: the end-of-run list). goal_scripts.qb's StartRunScript (`if GotParam From_menu` - game.qb
+// View_Goal_movies), EndGameGoalsComplete and MidLevel_GoalCheck call them.
+export const SWITCHED_MENUS: ReadonlyMap<number, readonly string[]> = new Map([
+    [MENU, []],
+    [END_RUN_MENU, ["end_run"]],
+]);
 
 // The tests decided for free skate (true / false); CareerLevelIs is the level's.
 const DECIDED: ReadonlyMap<number, boolean> = new Map([

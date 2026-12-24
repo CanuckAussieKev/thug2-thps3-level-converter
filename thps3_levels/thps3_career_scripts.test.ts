@@ -964,3 +964,22 @@ test("freeSkateFlagRewrites and panelRewrites", () => {
     assert.deepEqual(names(toggle([word("TogglePanel"), int(0)])!), [qb.checksum("hide_panel_stuff")]);
     assert.deepEqual(names(toggle([word("TogglePanel"), int(1)])!), [qb.checksum("show_panel_stuff")]);
 });
+
+test("free skate's career-module commands: CareerLevelIs and the score goals the engine's THPS3 state (T3INTRO2)", () => {
+    const rewrites = cs.freeSkateCareerStateRewrites();
+    const w = (text: string): scriptPort.Tok => scriptPort.nameTok(qb.checksum(text), 0);
+    const heads = (toks: scriptPort.Tok[] | null): (number | null)[] => (toks ?? []).map((t) => t.name());
+    assert.deepEqual(heads(rewrites.get(qb.checksum("CareerLevelIs"))!([w("CareerLevelIs"), w("LevelNum_Foundry")])), [
+        qb.checksum(cs.CAREER_LEVEL_IS),
+        qb.checksum("LevelNum_Foundry"),
+    ]);
+    const set = [w("SetScoreGoal"), w("Score"), new scriptPort.Tok(0x07, Buffer.alloc(0), 0), w("x")];
+    assert.equal(heads(rewrites.get(qb.checksum("SetScoreGoal"))!(set))[0], qb.checksum(cs.SET_SCORE_GOAL));
+    assert.equal(
+        heads(rewrites.get(qb.checksum("ClearScoreGoals"))!([w("ClearScoreGoals")]))[0],
+        qb.checksum(cs.CLEAR_SCORE_GOALS),
+    );
+    // (and free skate's rewrites carry them)
+    const free = cs.freeSkateRewrites(new Map(), new cs.MessageStyles(new Map(), String), new Set());
+    for (const m of ["CareerLevelIs", "SetScoreGoal", "ClearScoreGoals"]) assert.ok(free.has(qb.checksum(m)), m);
+});

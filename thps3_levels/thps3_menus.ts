@@ -22,7 +22,7 @@
 // THPS3's button hint bar (the show handlers' helper_* calls - its front end's helper.qb) is not brought: the new front
 // end draws its own hints for every menu.
 
-import { LEVEL_SWITCH_TO_MENU } from "thug2-level-converter-core/level_port/level_pause.ts";
+import { switchToMenuRewrite } from "thug2-level-converter-core/level_port/level_pause.ts";
 import * as qb from "thug2-level-converter-core/level_port/qb.ts";
 import * as scriptPort from "thug2-level-converter-core/level_port/script_port.ts";
 import { decodeLatin1 } from "thug2-level-converter-core/lib/text.ts";
@@ -186,19 +186,8 @@ export function menuRewrites(
     // (round T3INTRO2) SwitchToMenu to a menu the level's pause lists are (thps3_pause.ts SWITCHED_MENUS - its pause menu,
     // its end of a run's): shown by the new front end through core's LEVEL_SWITCH_TO_MENU, in every level. A statement with
     // THPS3's other flags (DoNotPause, DoNotMakeRoot...) - none in THPS3's scripts - is left out (the record names it).
-    const switched = (toks: readonly scriptPort.Tok[]): scriptPort.Tok[] | null => {
-        const words = toks.filter((t) => !scriptPort.EOL.includes(t.t));
-        const at = words.findIndex((t, k) => t.t === 0x16 && t.name() === c("menu") && words[k + 1]?.t === 0x07);
-        const menu = at < 0 ? undefined : words[at + 2];
-        const flags = menu?.t === 0x16 ? SWITCHED_MENUS.get(menu.name()!) : undefined;
-        if (flags === undefined || words.length !== 4) return null;
-        const i = toks[0]!.i;
-        return [
-            scriptPort.nameTok(c(LEVEL_SWITCH_TO_MENU), i),
-            ...flags.map((f) => scriptPort.nameTok(c(f), i)),
-            ...toks.filter((t) => scriptPort.EOL.includes(t.t)),
-        ];
-    };
+    // (round T3INTRO3: the rule is core's switchToMenuRewrite - the pipeline's THPS3 level layer runs it too)
+    const switched = switchToMenuRewrite(SWITCHED_MENUS);
     out.set(c("SwitchToMenu"), switched);
     if (!menus.size) return out;
     const argOf = (toks: readonly scriptPort.Tok[], key: string): scriptPort.Tok | undefined => {

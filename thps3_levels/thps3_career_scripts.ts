@@ -19,6 +19,7 @@
 //   0x004AF677 / 0x00456140; a bail clears them) as thps3_career_start_gap_trick: THUG2's StartGapTrick is another
 //   mechanism (a gap's trick, marked done by its EndGap - gap_entry.cpp start_gap_trick / note_gap_trick), so the
 //   career's script watches the combo instead (GetNumberOfTrickOccurrences, the skater's score pot, IsInBail).
+import { SOURCE_CAREER_LEVEL_IS } from "thug2-level-converter-core/level_port/ported_levels.ts";
 import * as qb from "thug2-level-converter-core/level_port/qb.ts";
 import * as scriptPort from "thug2-level-converter-core/level_port/script_port.ts";
 import { Float } from "thug2-level-converter-core/lib/numbers.ts";
@@ -175,8 +176,11 @@ export const CLEAR_SCORE_GOALS = "PortedCareer_ClearScoreGoals";
 export const JUST_GOT_FLAG = "PortedCareer_JustGotFlag";
 export const JUST_GOT_LEVEL_FLAG = "PortedCareer_JustGotLevelFlag";
 // THPS3's run: its level's once_on_startup script (levels.qb master_level_list: StartRunScript - GameStart, its goals'
-// cameras, its score goals) at the level's first run and after each run that ended (THPS3.exe 0x00422AD0
-// ShouldRunIntroScript: a one-shot flag set by CalculateFinalScores 0x00422790 - not on a retry), then on every run
+// cameras, its score goals) once per level load, at the first run after a load that changed level (gameflow.qb
+// GameFlow_Startup's `if ShouldRunIntroScript` - THPS3.exe 0x00422AD0, a one-shot flag set only by that load,
+// 0x00438BA0, and by ReinsertSkaters 0x00422880; CalculateFinalScores 0x00422790 doesn't write it, and a retry, which
+// runs GameFlow_Startup again, finds it spent - round T3INTRO3: the pipeline's career asks the engine's
+// ShouldRunIntroScript), then on every run
 // gameflow.qb GameFlow_StartRun's `if IsCareerMode` block (KillTrickPoints, SetUpSkaterDefaults, CreateTrickPoints2,
 // CreateSkateLines2, CreateDeckIcon, CreatePhotoGuy...); at a run's end its once_on_exit script (EndRunScript - EndGame).
 // The career copy has the block as a script of its own (RUN_START_SCRIPT: runStartSource) and names the three in the
@@ -1205,7 +1209,8 @@ export function freeSkateRewrites(
 //                      the career (the game mode's is_career: free skate's is 0) - so in free skate the table is set
 //                      and never tested, nothing shown. -> PortedCareer_SetScoreGoal / PortedCareer_ClearScoreGoals, the
 //                      same parameters (THPS3's goal number - the engine keeps the slot by it outside a career).
-export const CAREER_LEVEL_IS = "PortedCareer_CareerLevelIs";
+// (round T3INTRO3: core's name - the THPS4 / THUG1 layers run their CareerLevelIs as it too)
+export const CAREER_LEVEL_IS = SOURCE_CAREER_LEVEL_IS;
 export function freeSkateCareerStateRewrites(): Map<number, (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null> {
     const renamed =
         (to: string) =>

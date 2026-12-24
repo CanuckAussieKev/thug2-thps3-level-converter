@@ -390,16 +390,6 @@
     },
     {
       "kind": "unreached script",
-      "mechanism": "comp_scripts: in the career's source scripts, nothing in the port reaches it",
-      "max": {
-        "rio": 2,
-        "si": 2,
-        "tok": 2
-      },
-      "reason": "GAP: the port's entry point that runs it (a call, a node field, an engine hook) as THPS3's"
-    },
-    {
-      "kind": "unreached script",
       "mechanism": "cpf_scripts: defined in the port, nothing reaches it",
       "max": {
         "thps3_la": 1

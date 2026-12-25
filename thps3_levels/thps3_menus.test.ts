@@ -124,6 +124,16 @@ test("THPS3's SwitchToMenu of its pause / end-of-run menu: the new front end's l
         assert.deepEqual(names(rewrite([word("SwitchToMenu"), ...set("menu", word("game_menu"))])), [
             qb.checksum("ported_level_switch_to_menu"),
         ]);
+        // (round T3CEND: GameFlow_End's stats and save menus)
+        assert.deepEqual(names(rewrite([word("SwitchToMenu"), ...set("menu", word("stats_menu"))])), [
+            qb.checksum("ported_level_switch_to_menu"),
+            qb.checksum("stats"),
+        ]);
+        assert.deepEqual(names(rewrite([word("SwitchToMenu"), ...set("menu", word("savegame_yesno_menu"))])), [
+            qb.checksum("ported_level_switch_to_menu"),
+            qb.checksum("save"),
+            qb.checksum("end_run"),
+        ]);
         // (another of THPS3's menus, or THPS3's other flags: left out)
         assert.equal(rewrite([word("SwitchToMenu"), ...set("menu", word("other"))]), null);
         assert.equal(rewrite([word("SwitchToMenu"), ...set("menu", word("game_menu")), word("DoNotPause")]), null);

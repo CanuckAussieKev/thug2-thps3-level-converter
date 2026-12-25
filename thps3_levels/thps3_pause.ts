@@ -71,9 +71,15 @@ const END_RUN_MENU = c("end_run_menu");
 // the root, the front end opened, the game paused): the port's way to show the list - core LEVEL_SWITCH_TO_MENU with
 // these flags (end_run: the end-of-run list). goal_scripts.qb's StartRunScript (`if GotParam From_menu` - game.qb
 // View_Goal_movies), EndGameGoalsComplete and MidLevel_GoalCheck call them.
+// (round T3CEND) And gameflow.qb GameFlow_End's in the career: stats_menu (a stat point got this run - `stats`: the career's
+// stats screen, the game flow held until it is done) and savegame_yesno_menu (a goal got this run, PROMPT_FOR_SAVE -
+// `save`: the career saved, then the end-of-run list, where its Yes and No both went) - the content pipeline's
+// career_pause.ts flowEndScripts.
 export const SWITCHED_MENUS: ReadonlyMap<number, readonly string[]> = new Map([
     [MENU, []],
     [END_RUN_MENU, ["end_run"]],
+    [c("stats_menu"), ["stats"]],
+    [c("savegame_yesno_menu"), ["save", "end_run"]],
 ]);
 
 // The tests decided for free skate (true / false); CareerLevelIs is the level's.

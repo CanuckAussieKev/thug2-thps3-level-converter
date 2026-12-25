@@ -1056,7 +1056,7 @@ test("sourceLock: the unlock flag, renamed for a career level, special flag and 
 
 // (round T3NODES) THPS3's GenericNodes of every Type are brought whole - its network game modes' nodes (Control Zone's
 // ZONE / ZONE_KEY with Zone_Multiplier, capture the flag's CTF_1 / CTF_2 bases) beside King of the Hill's crowns
-test("genericNodes: every GenericNode kept whole by convertNodes, its fields as THPS3 has them", async () => {
+test("inertNodes: every GenericNode kept whole by convertNodes, its fields as THPS3 has them", async () => {
     const nodes = await import("thug2-level-converter-core/level_port/nodes.ts");
     const n = (t: string): Name => new Name(qb.checksum(t));
     const names = new Map<number, string>();
@@ -1090,12 +1090,32 @@ test("genericNodes: every GenericNode kept whole by convertNodes, its fields as 
         generic("TRG_CTF_TEAM1", "CTF_1"),
         generic("TRG_Crown01", "Crown"),
     ];
-    const kept = levels.genericNodes(array, names);
-    assert.equal(kept.length, 3);
+    // (round REACH6: a class THPS3's CreateFromNodeIndex has no branch for - Canada's snowmobile - brought whole too; the
+    // converter's own placeholder of a left-out node and a class THPS3 makes something of - a GameObject - are not)
+    for (const t of ["Vehicle_Misc", "LeftOut", "GameObject", "TriggerScript"]) names.set(qb.checksum(t), t);
+    array.push(
+        new Struct([
+            [n("Position"), new Vector("vector", [4, 5, 6])],
+            [n("Name"), n("TRG_Snowmobile")],
+            [n("Class"), n("Vehicle_Misc")],
+            [null, n("CreatedAtStart")],
+            [n("TriggerScript"), n("SnowmobileScript")],
+            [n("Links"), [0]],
+        ]),
+        new Struct([[n("Class"), n("LeftOut")]]),
+        new Struct([
+            [n("Name"), n("TRG_Object")],
+            [n("Class"), n("GameObject")],
+        ]),
+    );
+    const kept = levels.inertNodes(array, names);
+    assert.equal(kept.length, 4);
     const [out] = nodes.convertNodes(array, names, null, [], kept, new Set(), false);
-    assert.equal(out.length, 4);
+    assert.equal(out.length, 5);
     assert.equal(out[1]!.get("Zone_Multiplier"), 2);
     assert.ok(out.slice(1).every((s) => s.hasFlag("CreatedAtStart")));
+    assert.equal((out[4]!.get("TriggerScript") as Name).value, qb.checksum("SnowmobileScript"));
+    assert.deepEqual(out[4]!.get("Links"), [0]);
     // (without them only the crown: core's GENERIC_TYPES)
     assert.equal(nodes.convertNodes(array, names, null, [], [], new Set(), false)[0].length, 2);
 });

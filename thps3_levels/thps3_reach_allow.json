@@ -61,14 +61,6 @@
     },
     {
       "kind": "lost node",
-      "mechanism": "bouncyobject nodes not brought",
-      "max": {
-        "thps3_la": 1
-      },
-      "reason": "GAP: port every node THPS3 reaches (bouncyobject nodes not brought)"
-    },
-    {
-      "kind": "lost node",
       "mechanism": "environmentobject nodes not brought",
       "max": {
         "ware": 19
@@ -82,14 +74,6 @@
         "ware": 4
       },
       "reason": "GAP: port every node THPS3 reaches (restart: a kept class, this node not brought)"
-    },
-    {
-      "kind": "lost node",
-      "mechanism": "vehicle_misc nodes not brought",
-      "max": {
-        "can": 1
-      },
-      "reason": "GAP: port every node THPS3 reaches (vehicle_misc nodes not brought)"
     },
     {
       "kind": "lost script",
@@ -144,16 +128,12 @@
       "reason": "GAP: bring the definitions THPS3 runs in the level (terrain script not brought)"
     },
     {
-      "kind": "prefix not passed",
-      "mechanism": "prefix user not reached",
+      "kind": "prefix finds fewer",
+      "mechanism": "prefix finds fewer nodes",
       "max": {
-        "rio": 1,
-        "shp": 4,
-        "thps3_ap": 4,
-        "tok": 2,
         "ware": 1
       },
-      "reason": "GAP: bring the code that passes the prefix in THPS3"
+      "reason": "GAP: Warehouse's dark set (SkWare_Dark*, 19 nodes) left out by PC-THPS3-1 (D-17, undecided: as per the original - both sets and JKU_Ware_RoomFlicker's switch between them); its prefix is passed since round REACH6"
     },
     {
       "kind": "thug2 stands in",
@@ -429,14 +409,6 @@
         "ware": 4
       },
       "reason": "GAP: port the restart nodes THPS3 reaches, with their scripts"
-    },
-    {
-      "kind": "unreached script",
-      "mechanism": "level: script of a vehicle_misc node the port lacks",
-      "max": {
-        "can": 1
-      },
-      "reason": "GAP: port the vehicle_misc nodes THPS3 reaches, with their scripts"
     },
     {
       "kind": "unreached script",

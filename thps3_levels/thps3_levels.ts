@@ -1861,8 +1861,13 @@ export class PortedNodes {
     private goalObject(node: Struct): Struct {
         // A goal pick-up (letter, stat point, deck icon, tape) THUG2 has no model of: the node stays, model "none", with
         // its type, flags and trigger script (TP-69).
+        return this.modelless(node, "goal objects kept without a model (model none)");
+    }
+
+    private modelless(node: Struct, what: string): Struct {
+        // An object made without a model: the node stays, model "none", with its type, flags and trigger script.
         const n = this.names;
-        this.count("goal objects kept without a model (model none)");
+        this.count(what);
         const type = node.get("Type");
         return this.made(
             [
@@ -1892,6 +1897,12 @@ export class PortedNodes {
             this.port.copies.set(name, model.value);
             return this.levelObject(node, what, bouncy);
         }
+        // (round REACH6) A model= that is no text and no model of the level's scene (a checksum the scene hasn't, or LA's
+        // TRG_BO_Cone12's `model=<BO_Tall_Cone>`, a parameter reference): THPS3 makes the object all the same, with no
+        // model - its object setup loads a text model from Data\Models, looks a checksum up among the scene's models
+        // (0x004FB640 -> 0x004C3AE0) and gets none (BouncyObject 0x004847a0, GameObject 0x00489470)
+        if (typeof model !== "string")
+            return this.modelless(node, "objects whose model THPS3 finds none of (made without one)");
         if (typeof model === "string") {
             if (GOAL_MODELS.some((g) => model.toLowerCase().startsWith(g))) {
                 // (TP-69: THUGPRO's ports keep the goal pick-ups as nodes without a model, with their trigger scripts)
@@ -1944,8 +1955,10 @@ export class PortedNodes {
             if (node.get("model") !== undefined)
                 return this.modelObject(node, clumps, "moving objects (models)", bouncy);
             if (clumps.has(name.value)) return this.levelObject(node, "moving objects", bouncy);
-            // (no geometry: nothing to show)
-            if (cls === "bouncyobject") return null;
+            // (no geometry: THPS3 makes the bouncy object all the same - 0x00418810's BouncyObject branch,
+            // 0x004847a0 - with nothing to draw; round REACH6: made so, not left out)
+            if (cls === "bouncyobject")
+                return this.modelless(node, "bouncy objects with nothing to draw (made without a model)");
             const links = this.linksToWaypoints(node);
             const tail: qb.Entry[] = links ? [[key(n, "Links"), links]] : [];
             this.count("script objects");
@@ -2373,10 +2386,8 @@ export function portScripts(
     base: string,
     player1: Struct | null,
     made: PortedNodes,
-    undrawn: Iterable<number> = [],
     extra: ExtraScripts = { provided: [], roots: [], replacing: new Map() },
     shown: readonly string[] = [],
-    collisionOnly: Iterable<number> = [], // (PC-THPS3-17: their Create / Kill kept)
     // (round T3INTRO: the level's intro scripts - its master_level_list entry's once_on_startup / once_on_exit: [field,
     // script])
     intro: readonly (readonly [string, number])[] = [],
@@ -2484,8 +2495,6 @@ export function portScripts(
                 objectExceptions: true,
                 provided,
                 proximInside: true,
-                undrawn,
-                collisionOnly,
                 rewrites: careerScripts.freeSkateRewrites(
                     new Map([
                         ...ROTATION_REWRITES,
@@ -2703,8 +2712,6 @@ export function portScripts(
                         .concat(part === SECRETS_PART ? [] : [qb.checksum(careerScripts.SECRETS_SCRIPT)]),
                     renames: port.careerRenames,
                     proximInside: true,
-                    undrawn,
-                    collisionOnly,
                     rewrites: careerScripts.careerRewrites(
                         level,
                         port.careerGoals,
@@ -4187,8 +4194,37 @@ export function vehicleScriptRoots(array: readonly QbValue[], names: Names): num
 // and capture the flag (THUG2's form made from the CTF_1 / CTF_2 bases - ctfNodes); Control Zone and Keep-Away it lacks,
 // so their nodes are brought as THPS3 has them, data no THUG2 mode reads (THUG2's create_from_node makes nothing of
 // the class either). The nodes have no Links or scripts.
-export function genericNodes(array: readonly QbValue[], names: Names): Struct[] {
-    return array.filter((n): n is Struct => n instanceof Struct && nodes.classOf(n, names) === "genericnode");
+// (round REACH6) The same holds for every class 0x00418810 has no branch for: it returns 0 and makes nothing, and no
+// other code or data of THPS3.exe names such a class (Canada's snowmobile, Class Vehicle_Misc 0xF2C5D619 - CreatedAtStart,
+// with a model, a TriggerScript and Links -; a Pedestrian_Pro). A node of one is brought whole, as THPS3 has it - data
+// nothing makes, as GenericNode - unless THUG2's engine sets the class up itself (core KEEP_CLASSES: restarts, rails...)
+// or the converter makes it (waypoints, objects: PortedNodes).
+// (the classes 0x00418810 makes something of - its switch on Class: Pedestrian, Ped, BouncyObject, ProximNode, RailNode,
+// Vehicle, AnimatingObject, EnvironmentObject, Trigger, GameObject and the two below, unnamed)
+const THPS3_CREATED_CLASSES: ReadonlySet<number> = new Set([
+    0xa0dfac98, // Pedestrian
+    0x061a741e, // Ped
+    0x395585fc, // BouncyObject
+    0x08470f2e, // ProximNode
+    0x0ae96a38,
+    0x8daad03d,
+    0x8e6b02ad, // RailNode
+    0xe47f1b79, // Vehicle
+    0xa71394a2, // AnimatingObject
+    0xdabd3086, // EnvironmentObject
+    0xe594f0a2, // Trigger
+    0xef59c100, // GameObject
+]);
+const LEFT_OUT_MARK = qb.checksum("LeftOut"); // (the converter's own placeholder of a node it leaves out)
+
+export function inertNodes(array: readonly QbValue[], names: Names): Struct[] {
+    return array.filter((n): n is Struct => {
+        if (!(n instanceof Struct)) return false;
+        const cls = n.get("Class");
+        if (!(cls instanceof Name) || cls.value === LEFT_OUT_MARK || THPS3_CREATED_CLASSES.has(cls.value)) return false;
+        const text = nodes.classOf(n, names);
+        return text === "genericnode" || !nodes.KEEP_CLASSES.has(text);
+    });
 }
 
 export function convertNodeArray(
@@ -4417,7 +4453,7 @@ export function convertNodeArray(
         names,
         kills,
         [],
-        [...(made ? made.ids : []), ...genericNodes(kept, names)],
+        [...(made ? made.ids : []), ...inertNodes(kept, names).filter((n) => !(made?.ids.has(n) ?? false))],
         wanted,
         ctfCompat.spawns === undefined && pc.on("PC-THPS3-9"),
         // (round T3TUT: THPS3's start - startRestart - put first, where THUG2 starts the skater)
@@ -4511,20 +4547,9 @@ export function convertNodeArray(
     let clips: string[] = [];
     if (port !== null && made !== null) {
         port.moving = made.moving;
-        // the geometry nodes the scene has no sector for (collision-only, or left out): their Visible / Kill...
-        // crash THUG2 (script_port Translator.withoutUndrawn)
-        const undrawn = new Set<number>();
-        // (PC-THPS3-17: the collision-only ones kept in the level - their Create / Kill are safe and kept)
-        const collisionOnly = new Set<number>();
-        for (const n of array) {
-            // (a particle system's node is a particle object - an object, not geometry: round LEFTOUT34)
-            if (isEnvironment(n) && n.get("Name") instanceof Name && !port.particles.has(nameOf(n))) {
-                const v = nameOf(n);
-                if (!port.drawn.has(v) || hidden.has(v)) undrawn.add(v);
-                if (!port.drawn.has(v) && !hidden.has(v) && port.sectors.has(v) && pc.on("PC-THPS3-17"))
-                    collisionOnly.add(v);
-            }
-        }
+        // (round REACH6: a geometry node without a scene sector needs nothing here - the engine looks the sector up
+        // checked, so Visible / Invisible / Create / Kill / Shatter of one are kept as THPS3 wrote them; PC-THPS3-17
+        // retired: its Create / Kill were the half kept, now all are)
         [scripts, setup, globalsText, scriptReport, clips] = portScripts(
             port,
             converted,
@@ -4535,10 +4560,8 @@ export function convertNodeArray(
             base,
             player1,
             made,
-            undrawn,
             thugproNew.extraScripts(tpNew, names),
             shownPrefixes(pc, base), // (PC-THPS3-1)
-            collisionOnly,
             intro,
         );
     }

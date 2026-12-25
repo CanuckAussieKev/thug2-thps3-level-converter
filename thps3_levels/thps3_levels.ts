@@ -897,7 +897,10 @@ export function setCollisionFormat(profile: compat.Profile): void {
     const data = profile.file("thps3_levels").collision_format as
         | { fixed_point?: boolean; small_faces?: boolean; bits?: Record<string, number>; terrain_off_flags?: number }
         | undefined;
-    COLLISION.format = {};
+    // (round TWINTH9) THPS3's own vertices, as its BSP has them (floats): THUG2's fixed-point grid (sixteenths of a
+    // unit) moved them - Foun's courtyard floor (y 131.99928) to 132.0 exactly, the skater's ground check a hit
+    // 0.0007 higher than THPS3's from its first frame (the twin's K 1). A profile's collision_format still decides.
+    COLLISION.format = { fixedPoint: false };
     COLLISION.bits = [];
     COLLISION.terrainOff = data?.terrain_off_flags ?? 0;
     COLLISION.edits = profile.section("thps3_levels", "hand_edits");

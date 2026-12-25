@@ -4,9 +4,14 @@
 // the same name there replaces the level's for that load. Free skate and network games never read it.
 //
 // What the career copy changes (THPS3's Data\Scripts, the level designers' files and the level's .qb):
-// - `if IsCareerMode` is decided true: the career .qb is loaded only in THPS3's career (THPS3's own career-only parts
-//   of the level scripts - goal_scripts.qb's Goal_SKATE_Letter_S `if IsCareerMode else Die`, Foundry's valve counter -
-//   run there; THUG2's IsCareerMode is its story mode's is_career, false in the ported career).
+// - `IsCareerMode` (THPS3.exe 0x00421540: the game mode's is_career) is the ported career's flag, `GameModeEquals
+//   is_ported_career` (careerRewrites; THUG2's IsCareerMode is its story mode's is_career, false in the ported career):
+//   THPS3's own career-only parts of the level scripts - goal_scripts.qb's Goal_SKATE_Letter_S `if IsCareerMode else
+//   Die`, Foundry's valve counter, the levels' GameStart goal intro (the skater moved away, the goal cameras) - run in
+//   the career. (round TWINTH8) It was decided true, as the career .qb was loaded only in the career; the THPS3 twin's
+//   free skate plays the levels in their source form too (the engine's ported_career::plays_source_levels), where
+//   THPS3's free skate runs none of them - GameStart played the goal cameras before the first run. THPS4's level
+//   scripts and the THPS3 career's layer (the pipeline's LAYER_REWRITES) ask the same flag.
 // - `if ProfileEquals trickstyle = street` is decided true and `vert` false: the career's skater is THPS3's custom
 //   skater (thps3_career.ts PickupRule) and THUG2's custom skater's trickstyle is street (THUG2's skater_profile.qb
 //   default profile `trickstyle=street`; THUG2's pros have none, so the command is false for both styles).
@@ -26,6 +31,8 @@ import { Float } from "thug2-level-converter-core/lib/numbers.ts";
 import type { FlagGoal } from "./thps3_career.ts";
 
 const c = qb.checksum;
+// (round TWINTH8) the ported career's game mode flag (the pipeline's mode_portedcareer)
+export const IS_PORTED_CAREER = "is_ported_career";
 const EOL = new Set([0x01, 0x02]);
 
 // The THPS3 goal numbers' names (goal_scripts.qb GOAL_*) -> the career's goal type (goalIds).
@@ -416,7 +423,6 @@ export function careerEdit(data: Buffer, levelNum: string | null = null): Buffer
                 return t !== undefined && t[1] === 0x16 ? t[2].readUInt32LE(0) : null;
             };
             let marker: string | null = null;
-            if (word(k) === c("IsCareerMode")) marker = scriptPort.ALWAYS;
             if (levelNum !== null && word(k) === c("CareerLevelIs") && word(k + 1) !== null)
                 marker = word(k + 1) === c(levelNum) ? scriptPort.ALWAYS : scriptPort.NEVER;
             // (round REACH-T3GOALS: the career's skater is THPS3's custom skater - PickupRule, port decision D-29 - so
@@ -1070,6 +1076,15 @@ export function careerRewrites(
     levelFlags: ReadonlyMap<number, string> = new Map(),
 ): Map<number, (toks: scriptPort.Tok[]) => scriptPort.Tok[] | null> {
     const out = new Map([...base, ...secretRewrites()]);
+    // (round TWINTH8) IsCareerMode -> GameModeEquals is_ported_career (the header's list)
+    out.set(c("IsCareerMode"), (toks) =>
+        toks.length !== 1
+            ? toks
+            : [
+                  scriptPort.nameTok(c("GameModeEquals"), toks[0]!.i),
+                  scriptPort.nameTok(c(IS_PORTED_CAREER), toks[0]!.i),
+              ],
+    );
     // (round T3CHEATS2) UnSetGoal Goal=GOAL_<x> (THPS3's goal bit cleared - game.qb ResetLevelGoals) ->
     // PortedCareer_UnSetGoal name=<level>_classic_goal_<kind>: the goal unbeaten (the engine's ported_career.h); none
     // when the career has no such goal here (THPS3 cleared a bit no goal used)

@@ -897,7 +897,10 @@ export function setCollisionFormat(profile: compat.Profile): void {
     const data = profile.file("thps3_levels").collision_format as
         | { fixed_point?: boolean; small_faces?: boolean; bits?: Record<string, number>; terrain_off_flags?: number }
         | undefined;
-    COLLISION.format = {};
+    // (round TWINTH9) THPS3's own vertices, as its BSP has them (floats): THUG2's fixed-point grid (sixteenths of a
+    // unit) moved them - Foun's courtyard floor (y 131.99928) to 132.0 exactly, the skater's ground check a hit
+    // 0.0007 higher than THPS3's from its first frame (the twin's K 1). A profile's collision_format still decides.
+    COLLISION.format = { fixedPoint: false };
     COLLISION.bits = [];
     COLLISION.terrainOff = data?.terrain_off_flags ?? 0;
     COLLISION.edits = profile.section("thps3_levels", "hand_edits");
@@ -1301,7 +1304,8 @@ export function shownPrefixes(pc: PortChanges, base: string): readonly string[] 
 // skate is neither career, nor a goal, nor a multiplayer / network / split-screen game: those conditions are false
 // (their `not` true). Anything else - a flag, a second condition (and / or) - is not decided here. `career`: the
 // career's start (round SUBHOUSES - careerStartNodes) - no goal won and no flag set yet: GetFlag and the objects'
-// flags (Obj_FlagSet, QueryFlag) false too (IsCareerMode the career copy's careerEdit already decided).
+// flags (Obj_FlagSet, QueryFlag) false too, and IsCareerMode true (round TWINTH8: the career copy asks it at run
+// time - careerScripts.careerRewrites -, so it is decided here for the career's start).
 export function startCondition(
     cond: readonly [number, Buffer][],
     c: (name: string) => number,
@@ -1320,6 +1324,7 @@ export function startCondition(
     if (command === c(scriptPort.NEVER)) return negate;
     for (const [t] of cond.slice(i)) if (![0x16, 0x07, 0x17, 0x18, 0x1a, 0x1b, 0x1c].includes(t)) return null;
     const offline = ["IsCareerMode", "GetGoal", "InMultiPlayerGame", "InNetGame", "InSplitScreenGame"].map(c);
+    if (career && command === c("IsCareerMode")) return !negate;
     if (career) offline.push(...["GetFlag", "Obj_FlagSet", "QueryFlag"].map(c));
     return offline.includes(command) ? negate : null;
 }

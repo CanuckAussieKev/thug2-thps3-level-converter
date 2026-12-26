@@ -81,6 +81,9 @@ test("startCondition: only career / goal / network / split-screen commands are d
     const t = (token: number): [number, Buffer] => [token, Buffer.alloc(0)];
     const c = qb.checksum;
     assert.equal(startCondition([tok("IsCareerMode")], c), false);
+    // (round TWINTH8: the career's start - the career copy asks IsCareerMode at run time)
+    assert.equal(startCondition([tok("IsCareerMode")], c, true), true);
+    assert.equal(startCondition([t(NOT), tok("IsCareerMode")], c, true), false);
     assert.equal(startCondition([t(NOT), tok("InNetGame")], c), true);
     assert.equal(startCondition([tok("GetFlag"), tok("Flag"), t(EQ), tok("X")], c), null);
     assert.equal(startCondition([tok("IsCareerMode"), t(0x33), tok("InNetGame")], c), null);

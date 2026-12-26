@@ -657,6 +657,23 @@ test("CareerLevelIs is decided for the level the career copy is for", () => {
     assert.ok(cs.namesCareerLevel(data));
 });
 
+test("IsCareerMode in the career copy is the ported career's flag, asked at run time (round TWINTH8)", () => {
+    const name = (text: string): Buffer => {
+        const b = Buffer.alloc(5);
+        b[0] = 0x16;
+        b.writeUInt32LE(qb.checksum(text), 1);
+        return b;
+    };
+    const data = Buffer.concat([Buffer.from([0x01, 0x25]), name("IsCareerMode"), Buffer.from([0x01, 0x00])]);
+    // (not decided by careerEdit: the twin's free skate reads the career copy too)
+    assert.ok(cs.careerEdit(data, "LevelNum_Foundry").equals(data));
+    const rw = cs.careerRewrites("foun", new Set()).get(qb.checksum("IsCareerMode"))!([word("IsCareerMode")])!;
+    assert.deepEqual(
+        rw.map((t) => t.name()),
+        [qb.checksum("GameModeEquals"), qb.checksum(cs.IS_PORTED_CAREER)],
+    );
+});
+
 test("THPS3's X button glyph (¬) and line break (|) in a message become THUG2's \\m0 and \\n (round COMPS)", () => {
     assert.equal(
         cs.messageText(Buffer.from("Congratulations! | You Won The GOLD Medal!\0", "latin1")).toString("latin1"),

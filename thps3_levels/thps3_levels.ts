@@ -80,7 +80,6 @@ import * as thps3Menus from "./thps3_menus.ts";
 import * as thps3Movies from "./thps3_movies.ts";
 import * as thps3Music from "./thps3_music.ts";
 import * as thps3Particles from "./thps3_particles.ts";
-import * as thps3Pause from "./thps3_pause.ts";
 import { Thps3Peds } from "./thps3_peds.ts";
 import * as thps3Prefixes from "./thps3_prefixes.ts";
 import { ROTATION_REWRITES } from "./thps3_rotation.ts";
@@ -2553,10 +2552,8 @@ export function portScripts(
     // (round T3TUT: the scripts the level's menus run - its items' targets, the show handlers -, run as THPS3's menu
     // runs them: by no object)
     for (const s of thps3Menus.menuRoots(menus)) if (tr.canBring(s)) roots.push([s, scriptPort.NONE]);
-    // (round T3TUT2: the level's own pause menu in free skate - thps3_pause.ts: its items' scripts, run as THPS3's menu
-    // ran them)
-    const pause = levelPauseOf(sources, port.levelsQ, base, menuNames);
-    for (const s of thps3Pause.pauseRoots(pause)) if (tr.canBring(s)) roots.push([s, scriptPort.NONE]);
+    // (round FSMENUS, D-189: no pause list of the level's own in free skate - THUG2's pause menu; the T3TUT2 / T3TUT3
+    // lists' item scripts are no roots)
     // (TPN-THPS3: the THPS3 scripts THUGPRO's new nodes and scripts use)
     for (const [s, context] of extra.roots) if (tr.canBring(s)) roots.push([s, context]);
     // The waypoints' SpawnObjScript (round SHPPED, as THAW's - core path_spawns.ts): kept for the scripts that can run
@@ -3092,8 +3089,6 @@ export function portScripts(
             .slice(0, 12)
             .map(([k, v]) => `${k} x${v}`)
             .join(", ") +
-        // (round T3TUT3: the pause menu's items the port has no system for in free skate - thps3_pause.ts UNMAPPED)
-        (pause !== null && pause.unmapped.length ? `; pause items not made: ${pause.unmapped.join(", ")}` : "") +
         (port.levelIntroReport ? `; ${port.levelIntroReport}` : "");
     // (TPN-THPS3: the globals THUGPRO's scripts name - THPS3's brought along, THUGPRO's own written; THUG2's kept)
     let tpGlobals = "";
@@ -3104,19 +3099,11 @@ export function portScripts(
     }
     // (round T3TUT: the level's menus - thps3_menus.ts; an item runs its script where it was brought, or THUG2 has it)
     const menusText = thps3Menus.menusNs(menus, menuNames, (s) => out.has(s) || port.thug2.scripts.has(s));
-    const pauseText =
-        pause === null
-            ? ""
-            : thps3Pause.levelPauseNs(
-                  pause,
-                  (s) => out.has(s),
-                  (n) => qb.nameText(n, menuNames),
-              );
     const globalsText = tr.globalsNs(); // (before trickClips is read: the globals' definitions name the clips)
     return [
         out,
         setup,
-        globalsText + port.levelStylesNs + menusText + pauseText + tpGlobals,
+        globalsText + port.levelStylesNs + menusText + tpGlobals,
         report,
         [...tr.trickClips.keys()].sort(),
     ];
@@ -3133,32 +3120,6 @@ export function sourceCareerLevel(levelsQ: QbFile, base: string): number | null 
         return typeof value === "number" && Number.isInteger(value) ? value : null;
     }
     return null;
-}
-
-// (round T3TUT2) The level's own pause menu in free skate (thps3_pause.ts), from game.qb's RefreshGameMenu (round
-// T3TUT3: every level's, and its end of a run's from Refresh_EndofRunMenu): null only without game.qb's menu.
-export function levelPauseOf(
-    sources: readonly scriptPort.Source[],
-    levelsQ: QbFile,
-    base: string,
-    names: ReadonlyMap<number, string>,
-): thps3Pause.LevelPause | null {
-    const game = sources.find((s) => s.label === thps3Pause.PAUSE_SOURCE);
-    let levelNum: number | null = null;
-    for (const [command, args] of statementsOf(levelsQ.scripts.get(qb.checksum(`Load_${base}`)) ?? [])) {
-        if (command === qb.checksum("CareerStartLevel") && args.has(qb.checksum("level")))
-            levelNum = args.get(qb.checksum("level"))!;
-    }
-    if (game === undefined) return null;
-    const flagNumber = (name: number): number | undefined => {
-        for (const s of sources) {
-            const v = s.globals.get(name);
-            if (typeof v === "number") return v;
-        }
-        return undefined;
-    };
-    // (round T3TUT3: every level - one with no LevelNum_ of its own takes none of the levels' branches)
-    return thps3Pause.levelPause(game, levelNum ?? 0, flagNumber, (n) => qb.nameText(n, names), flagNumber);
 }
 
 // TPN-THPS3: what portScripts takes from THUGPRO's new content - the script names it adds to the file (a trigger script
@@ -5518,10 +5479,8 @@ export function cmdConvert(args: Args): void {
         if (goals !== null) entry.goals_script = goals.goalsScript; // (TP-73)
         const lock = sourceLock(entryStruct, levelsQ.names, flagRenames);
         if (lock !== null) entry.source_lock = lock;
-        // (round T3TUT2: a level THPS3's main menu starts in free skate - its Tutorials - thps3_menus.mainMenuEntry;
-        // the content pipeline's main menu has the item)
-        const mainMenu = port === null ? null : thps3Menus.mainMenuEntry(port.sources, base);
-        if (mainMenu !== null) entry.main_menu = mainMenu;
+        // (round FSMENUS, D-189: no main-menu item of a level's own - round T3TUT2's TUTORIALS; the tutorials stay in the
+        // level select)
         // (round T3TUT3: the THPS3 skater clips its brought tricks play - the pipeline retargets them: trick_clips.ts)
         if (clips.length) entry[trickClips.TRICK_CLIPS_KEY] = clips;
         manifest.levels.push(entry);

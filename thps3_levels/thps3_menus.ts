@@ -317,38 +317,3 @@ export function menusNs(
     );
     return `${lines.join("\n")}\n`;
 }
-
-// (round T3TUT2) A level THPS3's main menu starts straight in free skate - mainmenu.qb's frontend_menu item "Tutorials"
-// (target TutorialLaunch: SetGameType FreeSkate, SetCurrentGameType, LevelSelectStartGame level=Load_Tut - no skater
-// or level select): the item's text and the texts of the items after it, in order (where the content pipeline's main
-// menu puts it: before the first of them it has). Null: the main menu has no such item for the level.
-export const MAIN_MENU = "frontend_menu";
-export interface MainMenuEntry {
-    text: string;
-    later: string[];
-}
-export function mainMenuEntry(sources: readonly scriptPort.Source[], base: string): MainMenuEntry | null {
-    const main = menusOf(sources, () => true).get(c(MAIN_MENU));
-    if (main === undefined) return null;
-    const scripts = new Map<number, scriptPort.Tok[]>();
-    for (const s of sources) for (const [k, v] of s.scripts) if (!scripts.has(k)) scripts.set(k, v);
-    const items = main.items.filter((i) => !i.static);
-    for (const [k, item] of items.entries()) {
-        const body = item.target === null ? undefined : scripts.get(item.target);
-        if (body === undefined || item.link !== null) continue;
-        let freeSkate = false;
-        let level: number | null = null;
-        for (const statement of scriptPort.statements(body)) {
-            const toks = statement.filter((t) => !scriptPort.EOL.includes(t.t));
-            const head = toks[0]?.name();
-            if (head === c("SetGameType") && toks[1]?.name() === c("FreeSkate")) freeSkate = true;
-            if (head === c("LevelSelectStartGame")) {
-                const at = toks.findIndex((t, i) => t.name() === c("level") && toks[i + 1]?.t === 0x07);
-                level = at < 0 ? null : (toks[at + 2]?.name() ?? null);
-            }
-        }
-        if (freeSkate && level === c(`Load_${base}`))
-            return { text: item.text, later: items.slice(k + 1).map((i) => i.text) };
-    }
-    return null;
-}

@@ -249,12 +249,16 @@ export function providedScripts(menus: ReadonlyMap<number, Menu>, names: Readonl
 const quote = (s: string): string => `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 
 // The menus' scripts as NeverScript: one per menu, and the helpers. `runs`: whether a script is there to run (brought
-// along, or THUG2's own - THPS3's chosen_leave_server, the way back to the main menu, is THUG2's too); an item whose
-// target isn't is drawn and chooses nothing, a show handler that isn't is not run.
+// along, or THUG2's own); an item whose
+// target isn't is drawn and chooses nothing, a show handler that isn't is not run. (round FSMENUS2, D-189) `renamed`: a
+// target written under another name - a helper of THUG2's pause menu THPS3 defines, by THPS3's own name
+// (thps3_src_<name>, core menu_screens.ts ownHelperRenames): the Tutorial Menu's "Return to Main Menu" runs THPS3's
+// chosen_leave_server.
 export function menusNs(
     menus: ReadonlyMap<number, Menu>,
     names: ReadonlyMap<number, string>,
     runs: (script: number) => boolean,
+    renamed: ReadonlyMap<number, string> = new Map(),
 ): string {
     if (!menus.size) return "";
     const lines: string[] = [];
@@ -271,7 +275,8 @@ export function menusNs(
                 const choose: string[] = [];
                 if (item.killMenu) choose.push("kill_menu");
                 if (item.link !== null && menus.has(item.link)) choose.push(`link=${menuScript(item.link, names)}`);
-                if (item.target !== null && runs(item.target)) choose.push(`target=${qb.nameText(item.target, names)}`);
+                if (item.target !== null && runs(item.target))
+                    choose.push(`target=${renamed.get(item.target) ?? qb.nameText(item.target, names)}`);
                 fields.push(`pad_choose_params={${choose.join(" ")}}`);
             }
             lines.push(`    ${MENU_ADD_ITEM} ${fields.join(" ")}`);

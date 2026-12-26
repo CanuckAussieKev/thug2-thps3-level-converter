@@ -24,6 +24,7 @@ import * as careerSource from "thug2-level-converter-core/level_port/career_sour
 import * as common from "thug2-level-converter-core/level_port/common.ts";
 import { recordDrop, setDropScope } from "thug2-level-converter-core/level_port/drop_audit.ts";
 import * as geometry from "thug2-level-converter-core/level_port/geometry.ts";
+import * as menuScreens from "thug2-level-converter-core/level_port/menu_screens.ts";
 import { mipDown } from "thug2-level-converter-core/level_port/mips.ts";
 import * as movers from "thug2-level-converter-core/level_port/movers.ts";
 import * as nodes from "thug2-level-converter-core/level_port/nodes.ts";
@@ -2470,6 +2471,14 @@ export function portScripts(
             : null;
     // (round T3INTRO: `files` - more THPS3 script files whose scripts it may bring: the files of the level's intro
     // scripts, for their own translation - introOut below)
+    // (round FSMENUS2, D-189) the level's calls of a helper of THUG2's pause menu that THPS3 defines - a panel, a fade,
+    // chosen_leave_server... (core menu_screens.ts: no screen) - run THPS3's, under its own name thps3_src_<name> (the
+    // content pipeline's level layer brings it); THUG2's pause menu keeps THUG2's
+    const helperRenames = menuScreens.ownHelperRenames(
+        "thps3",
+        menuScreens.thug2MenuDefinitions(port.thug2.root),
+        (n) => port.sources.some((s) => s.scripts.has(n)),
+    );
     const freeTranslator = (files: readonly string[] = []): scriptPort.Translator => {
         const running: { tr: scriptPort.Translator | null } = { tr: null };
         running.tr = new scriptPort.Translator(
@@ -2498,6 +2507,7 @@ export function portScripts(
                 // OBJECT_EXCEPTION_RENAMES)
                 objectExceptions: true,
                 provided,
+                renames: helperRenames,
                 proximInside: true,
                 rewrites: careerScripts.freeSkateRewrites(
                     new Map([
@@ -3098,7 +3108,13 @@ export function portScripts(
         tpGlobals = thugproNew.globalsNs(extra.tp, names, { has: (k) => port.thug2.startUpDefines(k) });
     }
     // (round T3TUT: the level's menus - thps3_menus.ts; an item runs its script where it was brought, or THUG2 has it)
-    const menusText = thps3Menus.menusNs(menus, menuNames, (s) => out.has(s) || port.thug2.scripts.has(s));
+    // (round FSMENUS2: an item's target that is a helper of THUG2's pause menu by THPS3's own name - helperRenames)
+    const menusText = thps3Menus.menusNs(
+        menus,
+        menuNames,
+        (s) => out.has(s) || port.thug2.scripts.has(s),
+        new Map(Object.entries(helperRenames).map(([from, to]) => [qb.checksum(from), to])),
+    );
     const globalsText = tr.globalsNs(); // (before trickClips is read: the globals' definitions name the clips)
     return [
         out,

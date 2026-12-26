@@ -157,3 +157,19 @@ test("THPS3's menu as a THUG2 themed menu: items choose the shared script, a tar
     assert.match(text, /text="Return to Main Menu" id=return_to_main pad_choose_params=\{\}/);
     assert.doesNotMatch(text, /EndofRun_helper/);
 });
+
+test("(round FSMENUS2, D-189) an item's target that is a helper of THUG2's pause menu: THPS3's by its own name", () => {
+    const menu = menus.menuOf(chapterMenu())!;
+    const names = new Map([
+        [menu.id, "tutorial_menu"],
+        [qb.checksum("tut_chpt_1"), "tut_chpt_1"],
+        [qb.checksum("Create_Chapter_1"), "Create_Chapter_1"],
+    ]);
+    const text = menus.menusNs(
+        new Map([[menu.id, menu]]),
+        names,
+        (s) => s === qb.checksum("Create_Chapter_1"),
+        new Map([[qb.checksum("Create_Chapter_1"), "thps3_src_Create_Chapter_1"]]),
+    );
+    assert.match(text, /pad_choose_params=\{kill_menu target=thps3_src_Create_Chapter_1\}/);
+});

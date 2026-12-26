@@ -15,7 +15,8 @@ const c = checksum;
 // root, the front end opened, the game paused): the port's way to show it - core LEVEL_SWITCH_TO_MENU with these flags
 // (end_run: no way back into the run). goal_scripts.qb's StartRunScript (`if GotParam From_menu` - game.qb
 // View_Goal_movies), EndGameGoalsComplete and MidLevel_GoalCheck call them; in the career the career's lists show, in
-// free skate (round FSMENUS) THUG2's own pause menu.
+// free skate (round FSMENUS) THUG2's own pause menu - (round FSMENUS3) no menu: outside a career the content pipeline's
+// script opens nothing (THUG2's own flow opens no menu at a run's end).
 // (round T3CEND) And gameflow.qb GameFlow_End's in the career: stats_menu (a stat point got this run - `stats`: the career's
 // stats screen, the game flow held until it is done) and savegame_yesno_menu (a goal got this run, PROMPT_FOR_SAVE -
 // `save`: the career saved, then the end-of-run list, where its Yes and No both went) - the content pipeline's

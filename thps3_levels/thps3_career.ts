@@ -755,7 +755,8 @@ export interface PortedLevel {
 // GOAL_SCRIPTED1-3), completed by the level scripts' calls to Got_TrickSpot / Got_Scripted<n>.
 export type FlagGoal = "TrickSpot" | "Scripted1" | "Scripted2" | "Scripted3";
 export const FLAG_GOALS: readonly FlagGoal[] = ["TrickSpot", "Scripted1", "Scripted2", "Scripted3"];
-// (the trick spot's text: the street one - the custom skater's trickstyle, PICKUP_RULE)
+// (the trick spot's text in the goal record: the street one - made at load, before a skater's trickstyle can be asked;
+// LEFT_OUT, D-29)
 export const FLAG_GOAL_TEXT: Readonly<Record<FlagGoal, string>> = {
     TrickSpot: "Goal_TrickspotStreet_Text",
     Scripted1: "Goal_Scripted1_Text",
@@ -784,11 +785,14 @@ export function statPointFlag(thug2Level: string, n: number): string {
 }
 export const NO_GOALS: LevelGoals = { skate: null, tape: null, flags: [] };
 
-// Which of a level's pick-ups the career uses. THPS3 picks them by skater (goal_scripts.qb SetUpSkaterDefaults: each
-// pro's SKATE_LINE1-3 / DECK_ICON1-3 / STAT_SET_A-D flags; CreateSkateLines2 creates the letter line of the set flag,
-// `Create prefix="TRG_Goal_Letter<A-C>"`; CreateSecretTape creates its one tape). The ported career runs with THUG2's
-// skaters, none of them THPS3's pros: the custom skater's set (`if ProfileEquals is_custom`) is the one - THPS3's own
-// rule for a skater who isn't one of its pros. (The goals script runs at load, before there's a skater to ask.)
+// Whether a level has the career's pick-ups, read from the custom skater's set. THPS3 picks them by skater
+// (goal_scripts.qb SetUpSkaterDefaults: each pro's SKATE_LINE1-3 / DECK_ICON1-3 / STAT_SET_A-D flags; CreateSkateLines2
+// creates the letter line of the set flag, `Create prefix="TRG_Goal_Letter<A-C>"`; CreateSecretTape creates its one
+// tape). (round TWINTH25, port decision D-29) The career does too: every set's nodes are ported (careerLevelQb's
+// `creates`) and the career copy leaves ProfileEquals to the engine, so the player's pro takes its own set at each run's
+// start. The goals script runs at load, before there's a skater to ask: the goal records and the save's flags need
+// only whether the level has letters, stat points and a deck, which every set answers alike - the custom skater's
+// (`if ProfileEquals is_custom`) is the one read.
 // The custom skater's stat point set (STAT_SET_D): CreateTrickPoints2 creates `TRG_Stat_Point_<set><n>` unless its
 // GOAL_STAT_POINT<n> flag is set - five per level, in that order (round C3STATS).
 export interface PickupRule {
@@ -1356,14 +1360,17 @@ export function careerJson(
 // THPS3's career pieces this port doesn't carry yet (round CAREER3's record has the evidence).
 export const LEFT_OUT: readonly { what: string; reason: string; source: string }[] = [
     {
-        what: "the stat points' bob and the pros' named points (Possession / Demerit / Mullet... Points)",
-        reason: "the pick-ups spin as THPS3's (Obj_RotX 90, Obj_RotZ 250) without the Obj_MoveToRelPos bob; the named points are the pros' and secret skaters' - the custom skater's are Stat Points",
-        source: "scripts/goal_scripts.qb Goal_STAT_POINT, Got_STAT_POINT",
+        what: "the stat points' bob",
+        reason: "the pick-ups spin as THPS3's (Obj_RotX 90, Obj_RotZ 250) without the Obj_MoveToRelPos bob",
+        source: "scripts/goal_scripts.qb Goal_STAT_POINT",
     },
     {
-        what: "the pro skaters' own letter lines, trick spots and pick-up sets",
-        reason: "THPS3 picks them by its pro (SetUpSkaterDefaults, ProfileEquals trickstyle); THUG2's skaters aren't THPS3's pros - the custom skater's set and the street trick spot are used",
-        source: "scripts/goal_scripts.qb SetUpSkaterDefaults; StartRunScript (ProfileEquals trickstyle)",
+        // (round TWINTH25, D-29: the pros' own letter lines, decks, stat point sets, named points and trick spots are
+        // THPS3's - SetUpSkaterDefaults / Got_STAT_POINT / the trick spot scripts ask ProfileEquals at run time; only
+        // the goal list's text is fixed when the level loads)
+        what: "the vert pros' trick spot text in the goal list (View Goals)",
+        reason: "the career's goal record is made when the level loads, before there is a skater to ask: it carries the street trick spot's text (Goal_TrickspotStreet_Text); THPS3's own goal message (Goal_Trickspot_Start_Script) shows the vert one for a vert pro",
+        source: "scripts/goal_scripts.qb Goal_Trickspot_Start_Script (ProfileEquals trickstyle)",
     },
     {
         what: "pro videos and movies (Goal_CheckProVideoUnlock)",

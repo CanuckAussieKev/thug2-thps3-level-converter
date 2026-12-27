@@ -12,9 +12,12 @@
 //   free skate plays the levels in their source form too (the engine's ported_career::plays_source_levels), where
 //   THPS3's free skate runs none of them - GameStart played the goal cameras before the first run. THPS4's level
 //   scripts and the THPS3 career's layer (the pipeline's LAYER_REWRITES) ask the same flag.
-// - `if ProfileEquals trickstyle = street` is decided true and `vert` false: the career's skater is THPS3's custom
-//   skater (thps3_career.ts PickupRule) and THUG2's custom skater's trickstyle is street (THUG2's skater_profile.qb
-//   default profile `trickstyle=street`; THUG2's pros have none, so the command is false for both styles).
+// - `ProfileEquals` is left to the engine (round TWINTH25, port decision D-29): the career's skater is the player's
+//   THPS3 pro or custom skater, and the THPS3 career's engine fact profile_equals_as_source asks it as THPS3.exe did
+//   (0x00421440: with no skater object, the current profile; 0x004AD590: is_pro, is_custom, trickstyle, is_named,
+//   stance, body_type) - goal_scripts.qb's SetUpSkaterDefaults sets the pro's own SKATE_LINE / DECK_ICON / STAT_SET,
+//   Got_STAT_POINT names its own points, StartRunScript's trick spot follows its trickstyle. (Before, the career copy
+//   decided `is_custom` true, `is_named` false and `trickstyle = street` true: every skater took the custom set.)
 // - `GetGoal Goal=GOAL_<x>` asks THUG2's goal manager about the career's goal of that kind (GoalManager_HasWonGoal
 //   name=<level>_classic_goal_<kind>); a THPS3 goal the career hasn't (medals, deck, stat points) is false.
 // - Got_TrickSpot / Got_Scripted1-3 (goal_scripts.qb: SetGoal of GOAL_TRICKSPOT / GOAL_SCRIPTED1-3) are kept as
@@ -425,15 +428,7 @@ export function careerEdit(data: Buffer, levelNum: string | null = null): Buffer
             let marker: string | null = null;
             if (levelNum !== null && word(k) === c("CareerLevelIs") && word(k + 1) !== null)
                 marker = word(k + 1) === c(levelNum) ? scriptPort.ALWAYS : scriptPort.NEVER;
-            // (round REACH-T3GOALS: the career's skater is THPS3's custom skater - PickupRule, port decision D-29 - so
-            // goal_scripts.qb's SetUpSkaterDefaults / Got_STAT_POINT take their `ProfileEquals is_custom` branch and no
-            // `is_named = <pro>` one)
-            if (word(k) === c("ProfileEquals") && word(k + 1) === c("is_custom")) marker = scriptPort.ALWAYS;
-            if (word(k) === c("ProfileEquals") && word(k + 1) === c("is_named")) marker = scriptPort.NEVER;
-            if (word(k) === c("ProfileEquals") && word(k + 1) === c("trickstyle") && line[k + 2]?.[1] === 0x07) {
-                if (word(k + 3) === c("street")) marker = scriptPort.ALWAYS;
-                else if (word(k + 3) === c("vert")) marker = scriptPort.NEVER;
-            }
+            // (ProfileEquals is not decided here: round TWINTH25, port decision D-29 - the file's header)
             if (marker !== null && tok !== undefined) out.writeUInt32LE(c(marker), tok[0] + 1);
         }
         line = [];

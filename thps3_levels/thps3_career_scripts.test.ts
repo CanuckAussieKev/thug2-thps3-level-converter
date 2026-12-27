@@ -657,6 +657,33 @@ test("CareerLevelIs is decided for the level the career copy is for", () => {
     assert.ok(cs.namesCareerLevel(data));
 });
 
+test("ProfileEquals in the career copy is asked at run time, not decided (round TWINTH25, D-29)", () => {
+    const name = (text: string): Buffer => {
+        const b = Buffer.alloc(5);
+        b[0] = 0x16;
+        b.writeUInt32LE(qb.checksum(text), 1);
+        return b;
+    };
+    const equals = Buffer.from([0x07]);
+    const data = Buffer.concat([
+        Buffer.from([0x01, 0x25]),
+        name("ProfileEquals"),
+        name("is_named"),
+        equals,
+        name("hawk"),
+        Buffer.from([0x01, 0x25]),
+        name("ProfileEquals"),
+        name("is_custom"),
+        Buffer.from([0x01, 0x25]),
+        name("ProfileEquals"),
+        name("trickstyle"),
+        equals,
+        name("street"),
+        Buffer.from([0x01, 0x00]),
+    ]);
+    assert.ok(cs.careerEdit(data, "LevelNum_Foundry").equals(data));
+});
+
 test("IsCareerMode in the career copy is the ported career's flag, asked at run time (round TWINTH8)", () => {
     const name = (text: string): Buffer => {
         const b = Buffer.alloc(5);

@@ -18,7 +18,6 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { archiveExists } from "thug2-level-converter-core/level_port/archive_files.ts";
 import { FormatError } from "thug2-level-converter-core/level_port/binio.ts";
-import { rewriteBouncyObjects } from "thug2-level-converter-core/level_port/bouncy_object.ts";
 import * as careerSave from "thug2-level-converter-core/level_port/career_save.ts";
 import * as careerSource from "thug2-level-converter-core/level_port/career_source.ts";
 import * as common from "thug2-level-converter-core/level_port/common.ts";
@@ -1480,6 +1479,7 @@ export class Port {
     readonly modelsDir: string;
     level: scriptPort.Source | null = null;
     clumps = new Set<number>();
+    clumpOf = new Map<number, thps3.Clump>(); // (round TWINTH27) the level's clumps by name (the bouncy objects' boxes)
     moving = new Set<number>();
     vehicles = new Map<number, string>(); // node name -> model name (the level's vehicles made LevelObjects of their models)
     carModels = new Map<string, string>(); // (round T3CARS) lower-case model name -> THPS3 name: the vehicles made Vehicles (thps3_vehicles.ts writes their models)
@@ -1843,14 +1843,21 @@ export class PortedNodes {
         // pumpkins' pieces, Cruise Ship's chunks): THUG2's Bouncy flag, which makes a LevelObject a rigid body
         // (create_node_object 0x00468EC0 - as the THPS4 converter's bouncy props; round THPS3GOALS. Before, a static
         // LevelObject: a bin made by `Create Links` stood still).
+        // (round TWINTH27) With THPS3's own parameters (SourceBouncy - sourceBouncy) the engine makes THPS3's bouncy
+        // object (game/world/bouncy_object.h) in the rigid body's place: THPS3's knock, flight and bounces.
         const n = this.names;
         this.moving.add(nameOf(node));
-        this.count(bouncy ? `${what}, bouncy (THUG2 rigid bodies)` : what);
+        this.count(bouncy ? `${what}, bouncy (THPS3's bouncy objects)` : what);
         const links = this.linksToWaypoints(node);
         return this.made(
             [
                 ...this.base(node, "LevelObject"),
-                ...(bouncy ? ([[null, key(n, "Bouncy")]] as qb.Entry[]) : []),
+                ...(bouncy
+                    ? ([
+                          [null, key(n, "Bouncy")],
+                          [key(n, "SourceBouncy"), this.sourceBouncy(node)],
+                      ] as qb.Entry[])
+                    : []),
                 [key(n, "Type"), key(n, "Normal")],
                 ...this.flags(node),
                 [key(n, "SuspendDistance"), 0],
@@ -1861,6 +1868,54 @@ export class PortedNodes {
             node,
             bouncy ? scriptPort.BOUNCY : scriptPort.OBJECT,
         );
+    }
+
+    // (round TWINTH27) A bouncy object's THPS3 parameters as its node has them (THPS3.exe 0x00483320 reads them: its
+    // integers - ConstRot, BounceRot, RestOrientationType... - only as integers, so each value is kept with its own
+    // type, not made a float), and the box of what draws it (its clump of the level or its model of Data\Models, as
+    // THPS3's 0x004FB390 measures it - thps3Vehicles.contactBox).
+    private sourceBouncy(node: Struct): Struct {
+        const n = this.names;
+        const fields = [
+            "BounceMult",
+            "MinBounceVel",
+            "ConstRot",
+            "BounceRot",
+            "RestOrientationType",
+            "Gravity",
+            "Bounciness",
+            "BounceSound",
+            "HitSound",
+            "UpMagnitude",
+            "MinInitialVel",
+        ];
+        const own = new Set(fields.map((f) => qb.checksum(f)));
+        // (two parameters with no name in THPS3's scripts: the bounce's turn spread and the flag that keeps it)
+        own.add(0x767f323f);
+        own.add(0x65ba5a75);
+        const entries: qb.Entry[] = node.entries.filter(([k, v]) =>
+            k === null ? v instanceof Name && own.has(v.value) : own.has(k.value),
+        );
+        const clump = this.drawnClump(node);
+        if (clump !== null) {
+            const [lo, hi] = thps3Vehicles.contactBox(clump);
+            entries.push([key(n, "ContactBoxMin"), new Vector("vector", lo)]);
+            entries.push([key(n, "ContactBoxMax"), new Vector("vector", hi)]);
+        }
+        return new Struct(entries);
+    }
+
+    // The clump that draws a LevelObject: its copy's (model=<clump>), its own (a clump of its name) or its model's.
+    private drawnClump(node: Struct): thps3.Clump | null {
+        const port = this.port;
+        if (port === null) return null;
+        const name = nameOf(node);
+        const copy = port.copies.get(name);
+        const own = port.clumpOf.get(copy ?? name);
+        if (own !== undefined) return own;
+        const model = port.vehicles.get(name);
+        const found = model !== undefined ? port.model(model) : null;
+        return found !== null ? found[0] : null;
     }
 
     private goalObject(node: Struct): Struct {
@@ -4271,10 +4326,9 @@ export function convertNodeArray(
                 false,
             );
         const [sources, r] = thps3Links.expandLinks([...port.sources, port.level], array, names, triggers);
-        // (THPS3's BouncyObj_Go as the rigid body's RigidBody_SetVelocities - core bouncy_object.ts)
-        let bouncyGo: number;
-        [port.levelSources, bouncyGo] = rewriteBouncyObjects(sources);
-        if (port.careerLevelSources !== null) [port.careerLevelSources] = rewriteBouncyObjects(port.careerLevelSources);
+        // (round TWINTH27: THPS3's BouncyObj_Go / BouncyObj_PlayerCollisionOff / On stay THPS3's - the engine's bouncy
+        // object, game/world/bouncy_object.h, has them. Before, core bouncy_object.ts made them the rigid body's.)
+        port.levelSources = sources;
         // (round LEFTOUT34: THPS3's SetParticleSysVisibility as THUG2's Visible / Invisible of the particle object -
         // thps3_particles.ts)
         let particleSwitches: number;
@@ -4307,7 +4361,7 @@ export function convertNodeArray(
             port.careerLevel?.names.set(k, v);
         }
         linksReport =
-            `${thps3Links.reportText(r)}; BouncyObj_Go: ${bouncyGo} made RigidBody_SetVelocities; ` +
+            `${thps3Links.reportText(r)}; ` +
             `SetParticleSysVisibility: ${particleSwitches} made Visible / Invisible; vehicles' own scripts THUG2 also ` +
             `has: ${ownRenames.size} (${ownRenamed} references) under ${thps3Vehicles.OWN_PREFIX} names` +
             (ownRenames.size ? ` - ${[...ownRenames.values()].sort(compareStr).join(", ")}` : "");
@@ -5053,6 +5107,7 @@ export function cmdConvert(args: Args): void {
             port.levelSources = null;
             port.careerLevelSources = null;
             port.clumps = new Set(clumps.map((c) => c.checksum));
+            port.clumpOf = new Map(clumps.map((c) => [c.checksum, c]));
             port.moving = new Set();
             port.vehicles = new Map();
             port.copies = new Map();

@@ -2441,6 +2441,14 @@ export function portScripts(
         ...careerScripts.FREE_SKATE_STATE_COMMANDS.map((m) => qb.checksum(m)),
         qb.checksum("SwitchToMenu"),
     ]);
+    // (round T1STATS) THPS3's menu commands as the port shows them (thps3Menus.menuRewrites: SwitchToMenu of the pause /
+    // end-of-run / stats / save menus -> core switchToMenuRewrite with thps3_pause.ts SWITCHED_MENUS; the level's own
+    // menus), in every translation of the level's scripts - free skate's and the career copy's: `provided` above, which
+    // both take, keeps SwitchToMenu in either. Before, only free skate's had the rewrite: the career copy
+    // (<level>_career.qb) kept THPS3's raw `SwitchToMenu menu=end_run_menu` - a command THUG2 hasn't, so nothing ran -
+    // in StartRunScript (`if GotParam From_menu`, back from View Goal Movies) and EndGameGoalsComplete (`From_movies`) of
+    // the 6 career levels that have them (can foun shp sub thps3_ap thps3_la).
+    const menuCommandRewrites = thps3Menus.menuRewrites(menus, menuNames);
     const createOnce = createOnceRewrite(objectNodeNames(converted, names));
     // (round LEFTOUT34B: free skate's messages in THPS3's styles and its cut scenes' cameras, as the career's)
     const freeStyleGlobals = new Map<number, qb.QbValue>();
@@ -2516,7 +2524,7 @@ export function portScripts(
                         ...PAUSE_REWRITES,
                         ...(ownPedAnims !== null ? careerScripts.animRewrites(ownPedAnims) : []),
                         [qb.checksum("MakeSkaterGoto"), skaterGoto(() => running.tr?.translating ?? null)],
-                        ...thps3Menus.menuRewrites(menus, menuNames),
+                        ...menuCommandRewrites,
                     ]),
                     freeStyles,
                     port.levelCameras,
@@ -2734,6 +2742,7 @@ export function portScripts(
                             ...(ped !== null ? careerScripts.animRewrites(ped) : []),
                             ...careerScripts.cameraRewrites(port.careerCameras),
                             [qb.checksum("MakeSkaterGoto"), skaterGoto(() => running.tr?.translating ?? null)],
+                            ...menuCommandRewrites, // (round T1STATS: as free skate's)
                         ]),
                         styles,
                         port.careerTrickNames,

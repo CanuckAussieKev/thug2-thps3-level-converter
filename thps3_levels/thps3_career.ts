@@ -589,8 +589,14 @@ const GOAL_FRAMES: Readonly<Partial<Record<GoalCameraKind, number>>> = {
 };
 
 // ` view_goals_cameras=[...] view_goals_frames=<n>` for a goal whose camera the level has ("" for none).
-function viewCameras(level: CareerLevel, kind: GoalCameraKind, cameras: ReadonlyMap<string, CareerCamera>): string {
-    const name = goalCameraName(level, kind);
+// (`cameraKey`: THPS3's goal parameter naming the camera, when not the kind's own - TRICKSPOT_VERT_CAMERA)
+function viewCameras(
+    level: CareerLevel,
+    kind: GoalCameraKind,
+    cameras: ReadonlyMap<string, CareerCamera>,
+    cameraKey: string = GOAL_CAMERA[kind],
+): string {
+    const name = level.texts.get(cameraKey) ?? null;
     const camera = name === null ? undefined : cameras.get(name.toLowerCase());
     return camera === undefined
         ? ""
@@ -683,19 +689,35 @@ export function goalsScript(
     // ending in THPS3's SetGoal (PortedCareer_SetGoalWon). The goal manager keeps each as a record of its own: the goal's
     // id (<level>_classic_goal_<kind>: the save's goal bits, the level menus, View Goals), its text and cameras, one flag
     // nothing sets (THUG2's gaps goal - its classic goals' record without a test of its own).
-    const record = (kind: GoalCameraKind, textKey: string | null, rawText = ""): void => {
+    const record = (
+        kind: GoalCameraKind,
+        textKey: string | null,
+        rawText = "",
+        cameraKey = GOAL_CAMERA[kind],
+    ): void => {
         const text = nsString(goalText(textKey === null ? rawText : (level.texts.get(textKey) ?? "")));
         lines.push(
             `    GoalManager_CreateGoalName goal_type="${kind}" classic_mode_goal`,
             `    GoalManager_AddGoal name=<goal_id> {`,
-            `        params={Goal_Gaps_GenericParams unlimited_time classic_mode_goal goal_text=${text} view_goals_text=${text} goal_flags=[got_1]${viewCameras(level, kind, cameras)}${scripts(kind)}}`,
+            `        params={Goal_Gaps_GenericParams unlimited_time classic_mode_goal goal_text=${text} view_goals_text=${text} goal_flags=[got_1]${viewCameras(level, kind, cameras, cameraKey)}${scripts(kind)}}`,
             `    }`,
         );
     };
     for (const s of level.scores) record(s.kind, null, s.text);
     if (goals.skate !== null) record("Skate", "Goal_SKATE_Text");
     if (goals.tape !== null) record("SecretTape", "Goal_Tape_Text");
-    for (const kind of goals.flags) record(kind, FLAG_GOAL_TEXT[kind]);
+    for (const kind of goals.flags) {
+        const vert = kind === "TrickSpot" ? level.texts.get(TRICKSPOT_VERT_TEXT) : undefined;
+        if (vert === undefined) {
+            record(kind, FLAG_GOAL_TEXT[kind]);
+            continue;
+        }
+        lines.push("    if ProfileEquals trickstyle=vert {");
+        record(kind, TRICKSPOT_VERT_TEXT, "", TRICKSPOT_VERT_CAMERA);
+        lines.push("    } else {");
+        record(kind, FLAG_GOAL_TEXT[kind]);
+        lines.push("    }");
+    }
     const c = level.competition;
     if (c !== null) {
         lines.push(
@@ -755,14 +777,24 @@ export interface PortedLevel {
 // GOAL_SCRIPTED1-3), completed by the level scripts' calls to Got_TrickSpot / Got_Scripted<n>.
 export type FlagGoal = "TrickSpot" | "Scripted1" | "Scripted2" | "Scripted3";
 export const FLAG_GOALS: readonly FlagGoal[] = ["TrickSpot", "Scripted1", "Scripted2", "Scripted3"];
-// (the trick spot's text in the goal record: the street one - made at load, before a skater's trickstyle can be asked;
-// LEFT_OUT, D-29)
+// (the trick spot's text in the goal record: the street one, and the vert one for a vert skater -
+// TRICKSPOT_VERT_TEXT; round TWINTH26, D-29)
 export const FLAG_GOAL_TEXT: Readonly<Record<FlagGoal, string>> = {
     TrickSpot: "Goal_TrickspotStreet_Text",
     Scripted1: "Goal_Scripted1_Text",
     Scripted2: "Goal_Scripted2_Text",
     Scripted3: "Goal_Scripted3_Text",
 };
+
+// (round TWINTH26, D-29) The trick spot goal's text for a vert skater. THPS3's goal scripts pick the trick spot's text
+// by the skater's trickstyle wherever they show it (goal_scripts.qb: the goal message, the goal list, the got-goal
+// list - `if ProfileEquals trickstyle = vert ... Goal_TrickspotVert_Text`, `trickstyle = street ...
+// Goal_TrickspotStreet_Text`). The career's goals script asks the same when it makes the goal record: ProfileEquals
+// asks the current profile while there's no skater object yet (engine fact profile_equals_as_source, THPS3.exe
+// 0x00421440 / 0x004AD590), so the record - and View Goals - carries the career skater's text.
+export const TRICKSPOT_VERT_TEXT = "Goal_TrickspotVert_Text";
+// (and its camera: THPS3's GameStart plays CameraTrickspotVert for a vert skater, CameraTrickspotStreet for a street one)
+export const TRICKSPOT_VERT_CAMERA = "CameraTrickspotVert";
 
 export interface LevelGoals {
     skate: string[] | null; // the career's letter nodes, S K A T E
@@ -1363,14 +1395,6 @@ export const LEFT_OUT: readonly { what: string; reason: string; source: string }
         what: "the stat points' bob",
         reason: "the pick-ups spin as THPS3's (Obj_RotX 90, Obj_RotZ 250) without the Obj_MoveToRelPos bob",
         source: "scripts/goal_scripts.qb Goal_STAT_POINT",
-    },
-    {
-        // (round TWINTH25, D-29: the pros' own letter lines, decks, stat point sets, named points and trick spots are
-        // THPS3's - SetUpSkaterDefaults / Got_STAT_POINT / the trick spot scripts ask ProfileEquals at run time; only
-        // the goal list's text is fixed when the level loads)
-        what: "the vert pros' trick spot text in the goal list (View Goals)",
-        reason: "the career's goal record is made when the level loads, before there is a skater to ask: it carries the street trick spot's text (Goal_TrickspotStreet_Text); THPS3's own goal message (Goal_Trickspot_Start_Script) shows the vert one for a vert pro",
-        source: "scripts/goal_scripts.qb Goal_Trickspot_Start_Script (ProfileEquals trickstyle)",
     },
     {
         what: "pro videos and movies (Goal_CheckProVideoUnlock)",

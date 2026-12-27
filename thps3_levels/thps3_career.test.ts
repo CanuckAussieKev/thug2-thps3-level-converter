@@ -83,6 +83,42 @@ test("the goals' cameras: THPS3's GameStart cameras as view_goals_cameras, loade
     assert.equal(career.loadCamerasScript("foun", []), "");
 });
 
+test("the trick spot goal's text follows the skater's trickstyle, as THPS3's goal scripts (round TWINTH26, D-29)", () => {
+    const l = level({
+        scores: [],
+        texts: new Map([
+            ["Goal_TrickspotStreet_Text", "Street spot"],
+            ["Goal_TrickspotVert_Text", "Vert spot"],
+            ["CameraTrickspotStreet", "Cam_Goal_05street"],
+            ["CameraTrickspotVert", "Cam_Goal_05vert"],
+        ]),
+    });
+    const cameras = new Map([
+        ["cam_goal_05street", { name: "Cam_Goal_05street", frames: 150 }],
+        ["cam_goal_05vert", { name: "Cam_Goal_05vert", frames: 150 }],
+    ]);
+    const text = career.goalsScript(l, "foun_career_goals", { skate: null, tape: null, flags: ["TrickSpot"] }, cameras);
+    assert.match(text, /"Vert spot" goal_flags=\[got_1\] view_goals_cameras=\[\{name=Cam_Goal_05vert /);
+    assert.match(text, /"Street spot" goal_flags=\[got_1\] view_goals_cameras=\[\{name=Cam_Goal_05street /);
+    // (the vert record inside `if ProfileEquals trickstyle=vert`, the street one in its else)
+    const vertAt = text.indexOf('view_goals_text="Vert spot"');
+    const elseAt = text.indexOf("} else {");
+    const streetAt = text.indexOf('view_goals_text="Street spot"');
+    assert.ok(text.indexOf("if ProfileEquals trickstyle=vert {") < vertAt);
+    assert.ok(vertAt < elseAt && elseAt < streetAt);
+    // (no vert text in the level: the street record alone)
+    const street = career.goalsScript(
+        level({ scores: [], texts: new Map([["Goal_TrickspotStreet_Text", "S"]]) }),
+        "x",
+        {
+            skate: null,
+            tape: null,
+            flags: ["TrickSpot"],
+        },
+    );
+    assert.ok(!street.includes("ProfileEquals"));
+});
+
 test("a competition level: THUG2's Competition goal with THPS3's medal rules and 60-second runs", () => {
     // (SIScoreParams: Bronze 85 Silver 90 Gold 93 Bail 0.35 - a 32-bit float in the qb)
     const l = level({

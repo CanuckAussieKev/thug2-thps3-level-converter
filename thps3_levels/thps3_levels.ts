@@ -2487,6 +2487,16 @@ export function portScripts(
         menuScreens.thug2MenuDefinitions(port.thug2.root),
         (n) => port.sources.some((s) => s.scripts.has(n)),
     );
+    // (round TWINTH26) THPS3's member functions the decomp's engine adds to THUG2's, kept where THPS3's scripts call them
+    // (THUG2 has neither): Obj_StopMovingAndRotating (THPS3.exe 0x0048E306 - every moving object's motion stopped; the
+    // engine's motion component) and the pedestrians' Ped_AvoidSkater (0x00494710 - the dodge; the engine's ped
+    // component, game/world/ped_avoid.h). Before, both statements were dropped: THPS3's peds walked on through
+    // Ped_GettingReadyToAvoidSkater / Ped_AvoidSkaterScript where THPS3's stopped and jumped aside.
+    const addedMembers: Partial<Record<scriptPort.Context, readonly string[]>> = {
+        [scriptPort.PED]: ["Obj_StopMovingAndRotating", "Ped_AvoidSkater"],
+        [scriptPort.OBJECT]: ["Obj_StopMovingAndRotating"],
+        [scriptPort.VEHICLE]: ["Obj_StopMovingAndRotating"],
+    };
     const freeTranslator = (files: readonly string[] = []): scriptPort.Translator => {
         const running: { tr: scriptPort.Translator | null } = { tr: null };
         running.tr = new scriptPort.Translator(
@@ -2506,6 +2516,7 @@ export function portScripts(
             {
                 // (round CAREERGLOBALS: a global of THUG2's name is THPS3's own copy)
                 scopeGlobals: "thps3",
+                byName: addedMembers, // (round TWINTH26)
                 // (round T3TUT3: THPS3's button glyphs as THUG2's button tags - careerScripts.buttonText)
                 text: careerScripts.buttonText,
                 // (round T3TUT3: a THPS3 trick handed on by name - the tutorials' Remap_Trickslot - is THPS3's, playing THPS3's
@@ -2718,6 +2729,7 @@ export function portScripts(
                 names,
                 {
                     scopeGlobals: "thps3", // (round CAREERGLOBALS)
+                    byName: addedMembers, // (round TWINTH26)
                     text: careerScripts.buttonText, // (round T3TUT3: THPS3's button glyphs - buttonText)
                     objectExceptions: true, // (round T4GOALS5: core OBJECT_EXCEPTION_RENAMES)
                     // (round PUSHPED, D-108: THPS3's skater states - Ped_FallForSkater's SkaterPushPed - are the career's

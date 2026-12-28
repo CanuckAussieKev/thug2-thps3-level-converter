@@ -4669,7 +4669,7 @@ export function convertNodeArray(
                     : "");
         }
     }
-    let text = nodes.nodeArrayNs(`${name}_NodeArray`, converted, names, kills) + ctfScripts;
+    let text = nodes.nodeArrayNs(`${name}_NodeArray`, converted, names, kills, scripts.values()) + ctfScripts;
     // (round T3LA: the prefix= texts THPS3's scripts pass that THUG2's prefix rule misses - thps3_prefixes.ts)
     let prefixReport = "";
     if (port !== null) {

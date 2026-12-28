@@ -1837,7 +1837,7 @@ export class PortedNodes {
             .map((f): qb.Entry => [null, key(this.names, f)]);
     }
 
-    private levelObject(node: Struct, what: string, bouncy = false): Struct {
+    private levelObject(node: Struct, what: string, bouncy = false, drawn = true): Struct {
         // A LevelObject (moved by its scripts; drawn with the sector of its name - movingSector). `bouncy`: THPS3's
         // BouncyObject class - THPS3 knocks it about when the skater hits it (Suburbia's bins, the fence's and the
         // pumpkins' pieces, Cruise Ship's chunks): THUG2's Bouncy flag, which makes a LevelObject a rigid body
@@ -1845,8 +1845,10 @@ export class PortedNodes {
         // LevelObject: a bin made by `Create Links` stood still).
         // (round TWINTH27) With THPS3's own parameters (SourceBouncy - sourceBouncy) the engine makes THPS3's bouncy
         // object (game/world/bouncy_object.h) in the rigid body's place: THPS3's knock, flight and bounces.
+        // (round TWINTH28) `drawn` false: an object THPS3 makes with nothing to draw (modelless) - model "none", no
+        // sector of its name moved.
         const n = this.names;
-        this.moving.add(nameOf(node));
+        if (drawn) this.moving.add(nameOf(node));
         this.count(bouncy ? `${what}, bouncy (THPS3's bouncy objects)` : what);
         const links = this.linksToWaypoints(node);
         return this.made(
@@ -1860,6 +1862,7 @@ export class PortedNodes {
                     : []),
                 [key(n, "Type"), key(n, "Normal")],
                 ...this.flags(node),
+                ...(drawn ? [] : ([[key(n, "Model"), "none"]] as qb.Entry[])),
                 [key(n, "SuspendDistance"), 0],
                 [key(n, "lod_dist1"), 10000],
                 [key(n, "lod_dist2"), 10001],
@@ -1924,8 +1927,13 @@ export class PortedNodes {
         return this.modelless(node, "goal objects kept without a model (model none)");
     }
 
-    private modelless(node: Struct, what: string): Struct {
+    private modelless(node: Struct, what: string, bouncy = false): Struct {
         // An object made without a model: the node stays, model "none", with its type, flags and trigger script.
+        // (round TWINTH28) A BouncyObject so is THPS3's bouncy object all the same (0x004847A0 -> 0x00483320: its box
+        // measured only when it has a model, 0x0048F1C0 / 0x004FB390 - else none, a radius of 0 - and its knock,
+        // flight and bounces as any other's): the bouncy LevelObject with nothing to draw. Before, a GameObject: LA's
+        // TRG_BO_Cone12 (model=<BO_Tall_Cone>, a parameter reference) never flew.
+        if (bouncy) return this.levelObject(node, what, true, false);
         const n = this.names;
         this.count(what);
         const type = node.get("Type");
@@ -1962,7 +1970,7 @@ export class PortedNodes {
         // model - its object setup loads a text model from Data\Models, looks a checksum up among the scene's models
         // (0x004FB640 -> 0x004C3AE0) and gets none (BouncyObject 0x004847a0, GameObject 0x00489470)
         if (typeof model !== "string")
-            return this.modelless(node, "objects whose model THPS3 finds none of (made without one)");
+            return this.modelless(node, "objects whose model THPS3 finds none of (made without one)", bouncy);
         if (typeof model === "string") {
             if (GOAL_MODELS.some((g) => model.toLowerCase().startsWith(g))) {
                 // (TP-69: THUGPRO's ports keep the goal pick-ups as nodes without a model, with their trigger scripts)
@@ -2018,7 +2026,7 @@ export class PortedNodes {
             // (no geometry: THPS3 makes the bouncy object all the same - 0x00418810's BouncyObject branch,
             // 0x004847a0 - with nothing to draw; round REACH6: made so, not left out)
             if (cls === "bouncyobject")
-                return this.modelless(node, "bouncy objects with nothing to draw (made without a model)");
+                return this.modelless(node, "bouncy objects with nothing to draw (made without a model)", true);
             const links = this.linksToWaypoints(node);
             const tail: qb.Entry[] = links ? [[key(n, "Links"), links]] : [];
             this.count("script objects");

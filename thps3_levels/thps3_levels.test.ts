@@ -1163,33 +1163,6 @@ const scriptFile = (scripts: [string, string[][]][]): Buffer => {
     ]);
 };
 
-test("an intro translation's files: every file its roots reach, through calls and parameters (T3INTRO2)", () => {
-    const goals = new scriptPort.Source(
-        scriptFile([
-            ["StartRunScript", [["ClearScoreGoals"], ["CompIntroSequence", "SICompParams"]]],
-            ["EndRunScript", [["SetScoreGoal", "GoalScript", "=", "Got_HighScore"]]],
-            ["Got_HighScore", [["PlaySound", "goaldone"]]],
-        ]),
-        "goal_scripts.qb",
-    );
-    const comp = new scriptPort.Source(
-        scriptFile([
-            ["CompIntroSequence", [["CompIntroSequence2"]]],
-            ["CompIntroSequence2", [["Judges_Start"]]],
-        ]),
-        "comp_scripts.qb",
-    );
-    const judges = new scriptPort.Source(scriptFile([["Judges_Start", [["wait"]]]]), "judges.qb");
-    const other = new scriptPort.Source(scriptFile([["Unreached", [["wait"]]]]), "other.qb");
-    const sources = [goals, comp, judges, other];
-    assert.deepEqual(levels.introFiles(sources, [qb.checksum("StartRunScript")]), [
-        "comp_scripts.qb",
-        "goal_scripts.qb",
-        "judges.qb",
-    ]);
-    assert.deepEqual(levels.introFiles(sources, [qb.checksum("EndRunScript")]), ["goal_scripts.qb"]);
-});
-
 test("a level's source career level: its load script's CareerStartLevel, the constant's number (T3INTRO2)", () => {
     const global = (name: string, value: number): Buffer => {
         const b = Buffer.alloc(12);

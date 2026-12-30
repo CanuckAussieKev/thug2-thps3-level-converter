@@ -127,7 +127,6 @@ export const GOAL_COUNT_COMMANDS: ReadonlyMap<string, boolean> = new Map([
 // + its index) isn't set gets it set and its script run at once (spawned and updated: 0x00428510, 0x00427940). The
 // career copy's UNLOCK_NEXT_SECRET does the same over the career's flags (unlockNextSecretNs).
 export const SECRETS_SCRIPT = "Goal_UnlockingSecrets";
-export const SECRETS_SOURCE = "goal_scripts.qb";
 export const UNLOCK_NEXT_SECRET = "thps3_unlock_next_secret";
 export const SECRETS_LIST = "SecretScripts";
 export const SECRET_FLAG_BASE = "SECRET_UNLOCKED_01";
@@ -1052,7 +1051,6 @@ export function styleLines(script: string, keys: readonly qb.QbValue[]): string[
 // ... text="Reset Level Goals" target="ResetLevelGoals" kill_menu`) - brought into each career level's copy (its
 // CareerLevelIs branches decided for the level - careerEdit) and named in the career's json (reset_goals_script).
 export const RESET_GOALS_SCRIPT = "ResetLevelGoals";
-export const RESET_GOALS_SOURCE = "game.qb";
 // THPS3's level-flag commands and the career's of the same meaning
 // (a named flag's - the stat point and deck bits -, and any other bit's: the career's level flag of that number)
 const LEVEL_FLAG_COMMANDS: readonly [string, string, string][] = [
@@ -1486,16 +1484,6 @@ export function gotCalls(scripts: ReadonlyMap<number, Uint8Array>): Map<FlagGoal
 // TRG_Grommet_Counter, whose handler counts them and wins the goal) - reaches a goal's Got_ script. Read over the
 // career copy's translated scripts (what would run), not THPS3's.
 
-// THPS3's script files of its people's behaviours (Data\Scripts\sk3_pedscripts.qb: SK3_ImpressMePed, the
-// ImpressPed_* states, the generic ped reactions), which a goal ped's own script calls - Canada's grommets
-// (AJC_Can_Script_Grommet: SK3_ImpressMePed, which praises the skater and sends the goal's counter its exception).
-// The free-skate port leaves them out (THUG2's ped AI runs its peds - script_port.DEFAULT_SOURCES); a career ped that
-// keeps its THPS3 script keeps these too (round THPS3GOALS).
-// (round SHPPED: and bdj_pedscripts.qb, Cruise Ship's people's - BDJ_SHP_PowerGuy and its states, which the power box
-// man's own script runs; he became a goal ped when the ferry goal's SendException to him was followed. THPS3's Scripts
-// folder has no other people's-behaviour file.)
-export const PED_SOURCES: readonly string[] = ["sk3_pedscripts.qb", "bdj_pedscripts.qb"];
-
 // The statements' commands that start another ped's script running: Create name=<ped> (the ped made, its
 // TriggerScript run) - also as the translation writes it, thps3_levels.ts CREATE_ONCE (IsAlive first: round SUBHOUSES;
 // before round THPS3GOALS this list missed it, and every ped made by a Create lost its own script in the career:
@@ -1707,8 +1695,6 @@ export const CAREER_KEPT: readonly string[] = [
 // (SpawnSkaterScript Comp_Wait_RunStart) - as THPS4's career keeps them for its goals (thps4_career.ts KEPT_IN). THUG2
 // has each. The skater's state is THUG2's again after each step: the flow resets it (ResetSkaters), as THPS3's
 // GameFlow_StartRun does after the heat's wait.
-// (and their file: THPS3's competition sequences - comp_scripts.qb - are brought into a competition level's career copy)
-export const COMP_SOURCES: readonly string[] = ["comp_scripts.qb"];
 export const COMP_KEPT: readonly string[] = [
     "MakeSkaterGoto",
     "SpawnSkaterScript",

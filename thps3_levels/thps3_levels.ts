@@ -2381,30 +2381,22 @@ export function introScripts(entry: Struct | null): [string, number][] {
     return out;
 }
 
-// (round T3INTRO2) The THPS3 script files an intro translation brings from: the file of each script its roots reach,
-// through every script they name (a call, a parameter's value - GoalScript=Got_HighScore), whatever file it is in -
-// goal_scripts.qb's StartRunScript / EndRunScript reach comp_scripts.qb's CompIntroSequence / CompEndSequence. A script
-// is the first source's that has it, as the translator finds it (Translator where). The translator still brings only
-// what its roots reach; the files only allow it. Before (round T3INTRO) only the roots' own files were allowed, and the
-// competition levels' CompIntroSequence / CompEndSequence were left out.
-export function introFiles(sources: readonly scriptPort.Source[], roots: readonly number[]): string[] {
-    const fileOf = (name: number): scriptPort.Source | undefined => sources.find((s) => s.scripts.has(name));
-    const files = new Set<string>();
-    const seen = new Set<number>();
-    const todo = [...roots];
-    while (todo.length) {
-        const name = todo.pop()!;
-        if (seen.has(name)) continue;
-        seen.add(name);
-        const source = fileOf(name);
-        if (source === undefined) continue;
-        files.add(source.label);
-        for (const t of source.scripts.get(name) ?? []) if (t.t === 0x16 && !seen.has(t.name()!)) todo.push(t.name()!);
-    }
-    return [...files].sort();
-}
+// The THPS3 script files whose menus (CreateAndAttachMenu) are a level's own, besides its own .qb and levelOwnFiles: the
+// level designers' shared files (THPS3's Data\Scripts <initials>_scripts.qb, sk3_scripts.qb, skutils.qb). (Round PORTGAP:
+// what a level's scripts bring is every file's - core gameScriptFile; this list was core's DEFAULT_SOURCES.)
+export const LEVEL_MENU_FILES: readonly string[] = [
+    "cjr_scripts.qb",
+    "jku_scripts.qb",
+    "ajc_scripts.qb",
+    "alf_scripts.qb",
+    "bdj_scripts.qb",
+    "cpf_scripts.qb",
+    "js_scripts.qb",
+    "sk3_scripts.qb",
+    "skutils.qb",
+];
 
-// (round T3TUT) The THPS3 script files that are a level's own besides the level designers' (DEFAULT_SOURCES): a file
+// (round T3TUT) The THPS3 script files that are a level's own besides the level designers' (LEVEL_MENU_FILES): a file
 // whose scripts the master_level_list entries name - a load script's calls, an entry's once_on_startup / once_on_exit -
 // for this level's entry alone. The tutorials' tutorials.qb is one (Load_Tut's Tut_Startup, the entry's
 // CPF_Tut_LoadingScript): its game - the chapters, their texts, the menu - runs in that level only, from its nodes'
@@ -2471,11 +2463,13 @@ export function portScripts(
     if (port.level === null) throw new TypeError("no level source");
     const sources = port.levelSources ?? [...port.sources, port.level];
     const ownFiles = levelOwnFiles(port.levelsQ, port.sources, base);
-    const allowed = new Set([...scriptPort.DEFAULT_SOURCES, "level", ...ownFiles]);
-    // (round T3TUT: the menus the level's scripts make - THPS3's menu system as THUG2 menus, thps3_menus.ts)
+    // (round T3TUT: the menus the level's scripts make - THPS3's menu system as THUG2 menus, thps3_menus.ts: the level's
+    // own files' and the level designers' - LEVEL_MENU_FILES; round PORTGAP: what the scripts bring is no longer chosen by
+    // file - core gameScriptFile)
+    const menuFiles = new Set([...LEVEL_MENU_FILES, "level", ...ownFiles]);
     const menuNames = new Map<number, string>(names);
     for (const s of sources) for (const [k, v] of s.names) if (!menuNames.has(k)) menuNames.set(k, v);
-    const menus = thps3Menus.menusOf(sources, (label) => allowed.has(label));
+    const menus = thps3Menus.menusOf(sources, (label) => menuFiles.has(label));
     const allNames = new Set<number>();
     for (const n of array) if (n instanceof Struct && n.get("Name") instanceof Name) allNames.add(nameOf(n));
     const nodeNames = new Set<number>();
@@ -2530,7 +2524,7 @@ export function portScripts(
     const skaterGoto = (current: () => number | null): ((toks: scriptPort.Tok[]) => scriptPort.Tok[] | null) =>
         skaterGotoRewrite(holds, restarts, current);
     // (round CASSETTE3, D-95e: THPS3's people running their own scripts - PortedNodes.ownScriptPeds - bring THPS3's
-    // people's behaviours they call (careerScripts.PED_SOURCES) and keep THPS3's animation commands that name an
+    // people's behaviours they call (sk3_pedscripts.qb, bdj_pedscripts.qb) and keep THPS3's animation commands that name an
     // animation of their sets, as the career's goal peds - careerScripts.animRewrites / PED_ANIM_COMMANDS)
     const ownPedAnims =
         made.ownScriptPeds.size && port.peds
@@ -2540,8 +2534,6 @@ export function portScripts(
                   ]),
               )
             : null;
-    // (round T3INTRO: `files` - more THPS3 script files whose scripts it may bring: the files of the level's intro
-    // scripts, for their own translation - introOut below)
     // (round FSMENUS2, D-189) the level's calls of a helper of THUG2's pause menu that THPS3 defines - a panel, a fade,
     // chosen_leave_server... (core menu_screens.ts: no screen) - run THPS3's, under its own name thps3_src_<name> (the
     // content pipeline's level layer brings it); THUG2's pause menu keeps THUG2's
@@ -2550,15 +2542,15 @@ export function portScripts(
         menuScreens.thug2MenuDefinitions(port.thug2.root),
         (n) => port.sources.some((s) => s.scripts.has(n)),
     );
-    const freeTranslator = (files: readonly string[] = []): scriptPort.Translator => {
+    const freeTranslator = (): scriptPort.Translator => {
         const running: { tr: scriptPort.Translator | null } = { tr: null };
         running.tr = new scriptPort.Translator(
             sources,
             port.thug2,
-            (label) =>
-                allowed.has(label) ||
-                files.includes(label) ||
-                (ownPedAnims !== null && careerScripts.PED_SOURCES.includes(label)),
+            // (round PORTGAP: from every THPS3 script file but the skater's - core gameScriptFile; before, the level's own
+            // files and the designers' - DEFAULT_SOURCES -, the intro's files for its translation and the peds' files for
+            // the own-script peds)
+            scriptPort.gameScriptFile,
             nodeNames,
             allNames,
             names,
@@ -2654,19 +2646,14 @@ export function portScripts(
     const out = tr.run(roots, tr.keptRoots(scriptPort.TRIGGER_SCRIPTS, triggerContexts));
     // (round T3INTRO) The level's intro scripts - its levels.qb master_level_list entry's once_on_startup / once_on_exit,
     // which THPS3's game flow spawns on the skater (gameflow.qb GameFlow_Startup / GameFlow_End: SpawnLevelScript,
-    // THPS3.exe 0x00422620) and steps until they end (IntroScriptFinished): brought with their own files allowed - the
-    // career levels' StartRunScript / EndRunScript are goal_scripts.qb's, a file every career level's entry names, so not
-    // one of the level's own (levelOwnFiles) - in a translation of their own, so nothing else of those files comes into
-    // free skate. The level structure names the ones brought (port.levelIntro -> levels.json -> core ported_levels.ts),
+    // THPS3.exe 0x00422620) and steps until they end (IntroScriptFinished): brought - the career levels' StartRunScript /
+    // EndRunScript are goal_scripts.qb's, which reach comp_scripts.qb's CompIntroSequence / CompEndSequence - in a
+    // translation of their own roots, merged into free skate's. The level structure names the ones brought (port.levelIntro -> levels.json -> core ported_levels.ts),
     // the engine runs them (src/game/skate/level_intro_script.h).
     port.levelIntro = {};
     port.levelIntroReport = "";
     if (intro.length) {
-        const files = introFiles(
-            sources,
-            intro.map(([, s]) => s),
-        );
-        const introTr = freeTranslator(files);
+        const introTr = freeTranslator();
         const introRoots = intro
             .filter(([, s]) => introTr.canBring(s))
             .map(([, s]): [number, scriptPort.Context] => [s, scriptPort.SKATER]);
@@ -2688,7 +2675,7 @@ export function portScripts(
                 named.push(`${field}=${text}`);
             } else named.push(`${field}=${text} (not brought)`);
         }
-        port.levelIntroReport = `intro scripts: ${named.join(", ")} (${introOut.size} scripts, files ${files.join(" ") || "none"}${conflicts ? `, ${conflicts} translated otherwise kept as the level's` : ""}; left out ${[
+        port.levelIntroReport = `intro scripts: ${named.join(", ")} (${introOut.size} scripts${conflicts ? `, ${conflicts} translated otherwise kept as the level's` : ""}; left out ${[
             ...introTr.leftOut.values(),
         ].reduce((a, b) => a + b, 0)}${
             introTr.leftOut.size
@@ -2761,21 +2748,15 @@ export function portScripts(
             names: Names,
             ped: ReadonlySet<number> | null = null,
             part = "career",
-            sources: readonly string[] = [],
         ): scriptPort.Translator => {
             const running: { tr: scriptPort.Translator | null } = { tr: null };
             running.tr = new scriptPort.Translator(
                 port.careerLevelSources ?? [...port.careerSources, careerLevel],
                 port.thug2,
-                // (a goal ped's own scripts - round THPS3GOALS: THPS3's people's behaviours they call, PED_SOURCES)
-                (label) =>
-                    allowed.has(label) ||
-                    sources.includes(label) ||
-                    // (round REACH-T3GOALS, D-146: THPS3's goal layer and its run's career block)
-                    careerScripts.GOAL_SOURCES.includes(label) ||
-                    label === careerScripts.RUN_START_LABEL ||
-                    (ped !== null && careerScripts.PED_SOURCES.includes(label)) ||
-                    (port.careerCompRoots.length > 0 && careerScripts.COMP_SOURCES.includes(label)),
+                // (round PORTGAP: from every THPS3 script file but the skater's - core gameScriptFile; before, free skate's
+                // files, the goal layer's - GOAL_SOURCES, D-146 -, the run's career block, the peds' files for a goal ped's
+                // own scripts, the competitions' for a competition level and each part's own file)
+                scriptPort.gameScriptFile,
                 careerNodeNames,
                 allNames,
                 names,
@@ -2861,7 +2842,7 @@ export function portScripts(
         ]);
         // (round T3CHEATS2: THPS3's Reset Level Goals - careerScripts.RESET_GOALS_SCRIPT, from its game.qb - in every
         // career level's copy, its CareerLevelIs branches decided for this level; the pause menu's item runs it)
-        const resetTr = translator(careerNames, null, "career reset goals", [careerScripts.RESET_GOALS_SOURCE]);
+        const resetTr = translator(careerNames, null, "career reset goals");
         const resetRoot = qb.checksum(careerScripts.RESET_GOALS_SCRIPT);
         if (port.thug2.scripts.has(resetRoot))
             throw new FormatError(`${careerScripts.RESET_GOALS_SCRIPT}: THUG2 has a script of that name`);
@@ -2923,9 +2904,8 @@ export function portScripts(
             else careerOut.set(k, code);
         }
         // (round T3COMP) THPS3's level unlock - the career's unlock_script (thps3Career.UNLOCK_SCRIPT), which the pipeline
-        // runs at the run's end with the opened level's name: translated on its own with its file allowed (nothing else of
-        // goal_scripts.qb comes in with it - it calls none of its scripts) into the career's .qb
-        const unlockOut = translator(careerNames, null, "career unlock", [thps3Career.UNLOCK_SOURCE]).run([
+        // runs at the run's end with the opened level's name: translated on its own (roots of its own) into the career's .qb
+        const unlockOut = translator(careerNames, null, "career unlock").run([
             [qb.checksum(thps3Career.UNLOCK_SCRIPT), scriptPort.NONE],
         ]);
         if (!unlockOut.has(qb.checksum(thps3Career.UNLOCK_SCRIPT)))
@@ -2936,10 +2916,10 @@ export function portScripts(
             else careerOut.set(k, code);
         }
         // (round T3CAS5) THPS3's secrets - Goal_UnlockingSecrets and the scripts SecretScripts names (UnlockNextSecret runs
-        // them: careerScripts.UNLOCK_NEXT_SECRET) - translated on their own with their file allowed, into the career's
+        // them: careerScripts.UNLOCK_NEXT_SECRET) - translated on their own, into the career's
         // .qb: the competitions' gold sequences call it, and the run's end (the career's secrets_script)
         if (port.careerSecrets.length) {
-            const secretsOut = translator(careerNames, null, SECRETS_PART, [careerScripts.SECRETS_SOURCE]).run([
+            const secretsOut = translator(careerNames, null, SECRETS_PART).run([
                 [qb.checksum(careerScripts.SECRETS_SCRIPT), scriptPort.NONE],
                 ...port.careerSecrets.map((n): [number, scriptPort.Context] => [qb.checksum(n), scriptPort.NONE]),
             ]);

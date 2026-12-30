@@ -450,7 +450,6 @@ export function readCareer(qbs: readonly qb.QbFile[]): Career {
 // run's end (EndGame) and after a competition's medal (CompEndSequence_*) - never mid-run. The career names it
 // (`unlock_script`) and its levels' career .qb carry it; the pipeline's ported_career_show_unlocks runs it there.
 export const UNLOCK_SCRIPT = "UnlockNormalLvl";
-export const UNLOCK_SOURCE = "goal_scripts.qb"; // (its file)
 
 // Each UnlockNormalLvl's flag with the GoalsGreaterThan / MedalsGreaterThan conditions around it (an `else` branch's
 // condition is the negation: none of THPS3's unlocks sits in one, and a threshold read there is refused).

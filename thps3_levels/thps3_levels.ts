@@ -2559,8 +2559,11 @@ export function portScripts(
             // script called without arguments gets none, as THPS3 and THUGPRO call them - no inherited parameters since
             // round TPGOALS)
             {
-                // (round CAREERGLOBALS: a global of THUG2's name is THPS3's own copy)
+                // (round CAREERGLOBALS: a global of THUG2's name is THPS3's own copy; round PORTGAP 4: every global it
+                // brings - and the game's state, a global of THPS3's own files its scripts change, once for every level:
+                // core levelLabels, the manifest's state_globals)
                 scopeGlobals: "thps3",
+                levelLabels: ["level"],
                 // (round T3TUT3: THPS3's button glyphs as THUG2's button tags - careerScripts.buttonText)
                 text: careerScripts.buttonText,
                 // (round T3TUT3: a THPS3 trick handed on by name - the tutorials' Remap_Trickslot - is THPS3's, playing THPS3's
@@ -2762,6 +2765,7 @@ export function portScripts(
                 names,
                 {
                     scopeGlobals: "thps3", // (round CAREERGLOBALS)
+                    levelLabels: ["level"], // (round PORTGAP 4: the game's state once - core levelLabels)
                     text: careerScripts.buttonText, // (round T3TUT3: THPS3's button glyphs - buttonText)
                     objectExceptions: true, // (round T4GOALS5: core OBJECT_EXCEPTION_RENAMES)
                     // (round PUSHPED, D-108: THPS3's skater states - Ped_FallForSkater's SkaterPushPed - are the career's
@@ -3068,11 +3072,18 @@ export function portScripts(
     // (TPN-THPS3 `set` scripts: THUGPRO's versions of THPS3 scripts ours brings, in network games only - THPS3's
     // elsewhere (thugproNew.netSplit); a script ours hasn't is reported)
     const missing: string[] = [];
+    // (round PORTGAP 4: THUGPRO's scripts name THPS3's globals by the names the level declares them - scopedScript)
+    if (extra.tp !== undefined) extra.tp.scope = (code) => tr.scopeCompiled(code);
     for (const [s, code] of extra.replacing) {
         const ours = out.get(s);
         if (ours === undefined) missing.push(qb.nameText(s, names));
         else
-            for (const [k, v] of thugproNew.netSplit(s, ours, code, names)) {
+            for (const [k, v] of thugproNew.netSplit(
+                s,
+                ours,
+                thugproNew.scopedScript(code, extra.tp?.scope ?? null),
+                names,
+            )) {
                 out.set(k, v);
                 // (the names the level's file writes for its checksums: THUGPRO's are taken from here)
                 const text = names.get(k);
@@ -3167,6 +3178,7 @@ export function portScripts(
         (s) => out.has(s) || port.thug2.scripts.has(s),
         new Map(Object.entries(helperRenames).map(([from, to]) => [qb.checksum(from), to])),
     );
+    tr.scopeNodes(converted); // (round PORTGAP 4: the nodes name THPS3's globals by their declared names)
     const globalsText = tr.globalsNs(); // (before trickClips is read: the globals' definitions name the clips)
     return [
         out,
@@ -5785,6 +5797,8 @@ ${thps3Career.loadCamerasScript(name, usedCameras)}`,
     }
     // THPS3's own people the levels use: models, skeletons, animations, peds.json (thug2-level-converter-core/level_port/ped_models.ts)
     if (port?.peds) report.push(port.peds.write(out));
+    // (round PORTGAP 4: THPS3's state its levels' scripts read and change, once for them all - core takeStateGlobals)
+    portedLevels.addStateGlobals(manifest, scriptPort.takeStateGlobals());
     portedLevels.writeManifest(path.join(out, portedLevels.MANIFEST), manifest);
     // (port decision D-144, the user 2026-12-18: in the career every level exactly as THPS3's - none of the profile's
     // edits, whatever entry made them: the same levels converted again with --compat none and the difference made the

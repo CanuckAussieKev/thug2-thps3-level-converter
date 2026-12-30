@@ -183,6 +183,9 @@ export interface LevelNew {
     globals: Map<number, QbValue>;
     thps3Globals: Set<number>;
     flagGlobals: Set<number>; // THPS3's level-flag numbers THUGPRO's scripts `Change` as variables (adaptScript)
+    // (round PORTGAP 4) THPS3's globals by the names the level declares them (core Translator scopeCompiled) - set
+    // once the level's translator is made (thps3_levels portScripts), read by scopedScript
+    scope: ScopedScript | null;
     warnings: string[];
     counts: Record<string, number>;
 }
@@ -200,6 +203,7 @@ export const emptyNew = (): LevelNew => ({
     globals: new Map(),
     thps3Globals: new Set(),
     flagGlobals: new Set(),
+    scope: null,
     warnings: [],
     counts: {},
 });
@@ -634,6 +638,12 @@ export function adaptScript(
     return out;
 }
 
+// (round PORTGAP 4) A THUGPRO script's names of THPS3's globals by the names the level declares them: the level's
+// translator's scopeCompiled (core), once it is made (LevelNew.scope). The bytes keep their length.
+export type ScopedScript = (code: Buffer) => Buffer;
+
+export const scopedScript = (code: Buffer, scope: ScopedScript | null): Buffer => (scope === null ? code : scope(code));
+
 // The `Change <g>=0` / `=1` statements of a script naming one of `globals`: [offset of Change's token, g, 0 / 1].
 export function flagChanges(code: Uint8Array, globals: ReadonlySet<number>): [number, number, number][] {
     const found: [number, number, number][] = [];
@@ -713,6 +723,7 @@ export function extraScripts(
     for (const [k, { code, entry }] of n.scripts) {
         if (entry.op === "add") provided.push(k);
         else replacing.set(k, adaptScript(code, entry.replace_calls, n.flagGlobals));
+        // (scopedScript: once the level's translator is made - portScripts)
         const context = entry.context ?? "none";
         for (const r of scriptNames(code).refs) roots.push([r, context]);
     }
@@ -770,7 +781,7 @@ export function addedScripts(n: LevelNew, existing: ReadonlySet<number>): [Map<n
     for (const [k, { code, entry }] of n.scripts) {
         if (entry.op !== "add") continue;
         if (existing.has(k)) clashes.push(entry.target.name);
-        else out.set(k, adaptScript(code, entry.replace_calls, n.flagGlobals));
+        else out.set(k, scopedScript(adaptScript(code, entry.replace_calls, n.flagGlobals), n.scope));
     }
     return [out, clashes];
 }

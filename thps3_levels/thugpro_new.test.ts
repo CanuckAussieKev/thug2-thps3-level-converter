@@ -17,6 +17,7 @@ import {
     nodeBytes,
     resolveGlobals,
     rowId,
+    scopedScript,
     scriptBytes,
     scriptNames,
 } from "./thugpro_new.ts";
@@ -230,4 +231,10 @@ test("netSplit: THUGPRO's version of a THPS3 script in network games only, THPS3
         0x01,
         0x00,
     ]);
+});
+
+test("scopedScript: a THUGPRO script through the level's scope, unchanged without one (round PORTGAP 4)", () => {
+    const code = Buffer.concat([name("Cmd"), name("SI_FLAG"), nl]);
+    assert.equal(scopedScript(code, null), code);
+    assert.equal(scopedScript(code, () => Buffer.from([1])).length, 1);
 });

@@ -1027,3 +1027,16 @@ test("free skate's career-module commands: CareerLevelIs and the score goals the
     const free = cs.freeSkateRewrites(new Map(), new cs.MessageStyles(new Map(), String), new Set());
     for (const m of ["CareerLevelIs", "SetScoreGoal", "ClearScoreGoals"]) assert.ok(free.has(qb.checksum(m)), m);
 });
+
+test("free skate's MedalsGreaterThan: the THPS3 career's competition medals - the engine's goal count with career= (TWINTH29)", () => {
+    const rw = cs.freeSkateFlagRewrites();
+    const names = (toks: scriptPort.Tok[] | null): number[] => toks!.filter((t) => t.t === 0x16).map((t) => t.name()!);
+    const medals = rw.get(qb.checksum("MedalsGreaterThan"))!([word("MedalsGreaterThan"), int(2)]);
+    assert.deepEqual(
+        names(medals),
+        [cs.GOAL_COUNT, "competitions", "career", cs.FLAG_CAREER].map((n) => qb.checksum(n)),
+    );
+    assert.ok(cs.FREE_SKATE_STATE_COMMANDS.includes("MedalsGreaterThan"));
+    // (GoalsGreaterThan stays THUG2's command in free skate)
+    assert.equal(rw.get(qb.checksum("GoalsGreaterThan")), undefined);
+});

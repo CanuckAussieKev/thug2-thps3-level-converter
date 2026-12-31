@@ -2833,7 +2833,16 @@ export function portScripts(
         const goalScriptRoots: [number, scriptPort.Context][] = [
             ...port.careerGoalScripts.map((s): [number, scriptPort.Context] => [s, scriptPort.NONE]),
             ...port.careerCompRoots.map((s): [number, scriptPort.Context] => [s, scriptPort.SKATER]),
-            ...port.careerRunScripts.map((s): [number, scriptPort.Context] => [s, scriptPort.NONE]),
+            // (round TWINTH29: the level's once_on_exit, EndRunScript, runs on the skater - THPS3's game flow spawns it with
+            // SpawnLevelScript, 0x00422620, which makes the script with the current skater as its object (0x00427440's
+            // third argument, 0x004384D0), as the engine's SpawnLevelScript does (level_intro_script.cpp). Its EndGame and
+            // CPF_NewTrickspotStuff call the skater's own commands - SparksOn / SparksOff, SwitchOnBoard, DoFlash,
+            // Obj_MoveToNode - which a translation with no object left out. StartRunScript and the run start's block keep
+            // no object: the career's host runs them in a spawned script, ported_careers.ts ported_career_own_run_start)
+            ...port.careerRunScripts.map((s): [number, scriptPort.Context] => [
+                s,
+                s === qb.checksum(careerScripts.END_RUN_SCRIPT) ? scriptPort.SKATER : scriptPort.NONE,
+            ]),
             ...port.careerPickupRoots.map((s): [number, scriptPort.Context] => [s, scriptPort.OBJECT]),
         ];
         // (round CASSETTE3, ANIMAUDIT: what a person runs - its own script, a waypoint's on its path - is the career

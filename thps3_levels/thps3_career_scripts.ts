@@ -1230,7 +1230,8 @@ export function freeSkateCareerStateRewrites(): Map<number, (toks: scriptPort.To
     ]);
 }
 // (the THPS3 commands those rewrite that THUG2 hasn't - the translator checks a statement under the source's name)
-export const FREE_SKATE_STATE_COMMANDS: readonly string[] = ["SetScoreGoal", "ClearScoreGoals"];
+// (round TWINTH29: and MedalsGreaterThan - freeSkateFlagRewrites)
+export const FREE_SKATE_STATE_COMMANDS: readonly string[] = ["SetScoreGoal", "ClearScoreGoals", "MedalsGreaterThan"];
 
 // (round T3TUT2) The career whose flags THPS3's levels' free skate changes and reads (thps3_career.ts careerJson's id).
 export const FLAG_CAREER = "thps3";
@@ -1270,6 +1271,17 @@ export function freeSkateFlagRewrites(
                 ...careerArg(i),
             ];
         });
+    // (round TWINTH29) MedalsGreaterThan n reads the same career (THPS3.exe 0x0041C8E0: 0x004BB0E0 on the current skater's
+    // career, 0x00438B10, whatever the mode) - the engine's goal count of that career with career=<id> (its file's goals
+    // won, ported_career.cpp cfunc_goals_won_more_than). Its free skate copy of EndRun_CheckForLevelsOpen /
+    // Goal_CheckProVideoUnlock had it decided false (not in THUG2). GoalsGreaterThan stays THUG2's command of the name in
+    // free skate, as before.
+    out.set(c("MedalsGreaterThan"), (toks) => [
+        scriptPort.nameTok(c(GOAL_COUNT), toks[0]!.i),
+        ...toks.slice(1),
+        scriptPort.nameTok(c("competitions"), toks[0]!.i),
+        ...careerArg(toks[0]!.i),
+    ]);
     return out;
 }
 // (the commands freeSkateFlagRewrites rewrites: the translator tests a statement's own name against LEFT_OUT -

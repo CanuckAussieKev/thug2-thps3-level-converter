@@ -290,6 +290,31 @@ test("TP-13 .. TP-17: THUGPRO's node edits applied to THPS3's array in place", (
     assert.deepEqual(applyNodeEdits(array, names, undefined), ["", new Set()]);
 });
 
+test("free skate: THUGPRO's node edits reach restarts only (round NETSCOPE)", () => {
+    const names = new Map<number, string>();
+    const node = (name: string, cls: string): Struct =>
+        new Struct([
+            [n("Position"), vec(1, 2, 3)],
+            [n("Name"), n(name)],
+            [n("Class"), n(cls)],
+            [null, n("CreatedAtStart")],
+        ]);
+    const array: QbValue[] = [node("Rail", "RailNode"), node("Old", "Restart"), node("Box", "EnvironmentObject")];
+    const [, removed] = applyNodeEdits(array, names, {
+        moved: { Rail: { pos: [9, 9, 9], angles: [0, 0, 0] }, Old: { pos: [10, 20, 30], angles: [0, 0, 0] } },
+        flags: { Rail: { add: ["AbsentInNetGames"], remove: ["CreatedAtStart"] } },
+        terrain: {},
+        removed: ["Box"],
+        renamed: { Old: "New" },
+        rails: [],
+        restartsOnly: true,
+    });
+    assert.deepEqual(array[0], node("Rail", "RailNode"));
+    assert.equal(removed.size, 0);
+    assert.deepEqual((array[1] as Struct).get("Name"), n("New"));
+    assert.deepEqual((array[1] as Struct).get("Position"), vec(10, 20, -30));
+});
+
 // (round BATCH10, from SILIGHT) THUGPRO's edits that change nothing physical keep THPS3's original: TP-14 took
 // CreatedAtStart off Skater Island's SI_ParticlesOff, whose script hides THPS3's particle systems at the start (six
 // flashes 2000 units wide drew all the time); the cannons' trigger, whose script also makes and breaks things, is

@@ -25,6 +25,7 @@ import { recordDrop, setDropScope } from "thug2-level-converter-core/level_port/
 import * as geometry from "thug2-level-converter-core/level_port/geometry.ts";
 import * as menuScreens from "thug2-level-converter-core/level_port/menu_screens.ts";
 import { mipDown } from "thug2-level-converter-core/level_port/mips.ts";
+import * as modeLayers from "thug2-level-converter-core/level_port/mode_layers.ts";
 import * as movers from "thug2-level-converter-core/level_port/movers.ts";
 import * as nodes from "thug2-level-converter-core/level_port/nodes.ts";
 import * as overlayBias from "thug2-level-converter-core/level_port/overlay_bias.ts";
@@ -3410,6 +3411,7 @@ export interface NodeEditsCompat {
     removed: string[];
     renamed: Record<string, string>;
     rails: CompatRail[];
+    restartsOnly?: boolean; // (profile "free-skate": the edits to Restart nodes only - round NETSCOPE)
 }
 
 export interface CompatRail extends CompatPlacement {
@@ -3547,6 +3549,8 @@ export function applySpawns(converted: Struct[], names: Names, spawns: SpawnComp
 }
 
 export const NO_COMPAT: LevelCompat = { flags: {}, extra: {} };
+// TP-11's one restart among the team nodes (the others are the teams' flags).
+const TEAM_RESTART = "TRG_Team_Restart";
 
 // THPS3's Position (z negated in the game) or THUG2's Pos, in THUG2's world.
 function gamePosition(node: Struct): readonly number[] | null {
@@ -3700,19 +3704,19 @@ export function ctfNodes(
             extraMade.push(`TRG_Flag_${c}_Base`);
         }
     }
-    const team = compat.extra.TRG_Team_Restart;
+    const team = compat.extra[TEAM_RESTART];
     if (team !== undefined) {
         out.push(
             new Struct([
                 ...fromCompat(team),
-                [n("Name"), n("TRG_Team_Restart")],
+                [n("Name"), n(TEAM_RESTART)],
                 [n("Class"), n("Restart")],
                 [n("Type"), n("Team")],
                 [n("RestartName"), "Team: Restart"],
                 [n("restart_types"), [n("Team")]],
             ]),
         );
-        extraMade.push("TRG_Team_Restart");
+        extraMade.push(TEAM_RESTART);
     }
     if (extraMade.length) made.push(`TP-11: ${extraMade.join(" ")}`);
     const report = made.length ? `capture the flag: ${made.join(", ")}` : "capture the flag: no THPS3 flag bases";
@@ -3774,9 +3778,13 @@ export function levelCompat(profile: compat.Profile, level: string): LevelCompat
     const get = (key: string): Record<string, CompatPlacement> =>
         (profile.section("thps3_levels", key)[level] ?? {}) as Record<string, CompatPlacement>;
     const spawns = profile.section("thps3_levels", "spawns")[level] as SpawnCompat | undefined;
+    // (free skate - profile "free-skate", round NETSCOPE: of the team nodes the restart, of the node edits the restarts')
+    const restartsOnly = compat.restartsOnly(profile);
     const out: LevelCompat = {
         flags: get("ctf_flags"),
-        extra: get("team_nodes"),
+        extra: Object.fromEntries(
+            Object.entries(get("team_nodes")).filter(([name]) => !restartsOnly || name === TEAM_RESTART),
+        ),
         ...(spawns !== undefined ? { spawns } : {}),
     };
     // TP-13 .. TP-18 (each section {level: data}; a level without any keeps out.edits undefined)
@@ -3789,7 +3797,8 @@ export function levelCompat(profile: compat.Profile, level: string): LevelCompat
         renamed: of("renamed", {}),
         rails: of("rails", []),
     };
-    if (Object.values(edits).some((v) => (Array.isArray(v) ? v.length : Object.keys(v).length))) out.edits = edits;
+    if (Object.values(edits).some((v) => (Array.isArray(v) ? v.length : Object.keys(v).length)))
+        out.edits = restartsOnly ? { ...edits, restartsOnly } : edits;
     const collision = profile.section("thps3_levels", "collision")[level] as
         | Record<string, CollisionEditCompat>
         | undefined;
@@ -3858,8 +3867,10 @@ export function applyNodeEdits(
         const has = (list: string[] | undefined) => (list ?? []).some((x) => x.toLowerCase() === "absentinnetgames");
         return has(f?.add) || (node.hasFlag("AbsentInNetGames") && !has(f?.remove));
     };
+    const inScope = (node: Struct): boolean => !edits.restartsOnly || editEffects.restartNode(node);
     const physical = (name: string): boolean => {
         const node = original(name);
+        if (node !== undefined && !inScope(node)) return false;
         return node === undefined || (editEffects.physicalNode(node, names, facts) && !netAbsent(name));
     };
     for (const name of edits.removed) {
@@ -3894,7 +3905,8 @@ export function applyNodeEdits(
         const node = original(name);
         const applies = (flag: string): boolean =>
             node === undefined ||
-            (editEffects.flagEditApplies(flag, node, names, facts) &&
+            (inScope(node) &&
+                editEffects.flagEditApplies(flag, node, names, facts) &&
                 (editEffects.NET_ONLY_FLAGS.has(flag.toLowerCase()) || !netAbsent(name)));
         for (const flag of [...f.remove, ...f.add]) if (!applies(flag)) leftOut.add("flags");
         const remove = f.remove.filter(applies);
@@ -4943,6 +4955,8 @@ export interface Args {
     // converter's arguments for the second conversion, and whether to make it)
     argv?: readonly string[];
     careerSource?: boolean;
+    // (--one-view: the profile's conversion alone, no network variants - what core level_port/mode_layers.ts compares)
+    oneView?: boolean;
 }
 
 function isDir(p: string): boolean {
@@ -5214,6 +5228,10 @@ export function cmdConvert(args: Args): void {
             }
         }
         const tpNew = thugproNew.loadNew(newEntries, args.thugpro);
+        if (compat.restartsOnly(profile) && newEntries.length)
+            report.push(
+                `  free skate: of TPN-THPS3 its restarts - ${thugproNew.restartsAlone(tpNew).join(", ") || "none"}`,
+            );
         for (const line of thugproNew.resolveGlobals(tpNew, [q, ...globalQbs])) report.push(`  ${line}`);
         // (TPN-THPS3-3 only in network games - the user's decision 2026-12-14: outside them THPS3's own Vehicle)
         report.push(
@@ -5809,10 +5827,20 @@ ${thps3Career.loadCamerasScript(name, usedCameras)}`,
     // (round PORTGAP 4: THPS3's state its levels' scripts read and change, once for them all - core takeStateGlobals)
     portedLevels.addStateGlobals(manifest, scriptPort.takeStateGlobals());
     portedLevels.writeManifest(path.join(out, portedLevels.MANIFEST), manifest);
+    // (round NETSCOPE: THUGPRO's edits in network games only - the same levels converted again as every other mode plays
+    // them, --compat free-skate, their files the levels' own and those a network game has other its network variants -
+    // core level_port/mode_layers.ts)
+    if (args.compat === modeLayers.NETWORK_PROFILE && !args.oneView && args.argv !== undefined)
+        modeLayers.networkLayer(fileURLToPath(import.meta.url), args.argv ?? [], out, report);
     // (port decision D-144, the user 2026-12-18: in the career every level exactly as THPS3's - none of the profile's
     // edits, whatever entry made them: the same levels converted again with --compat none and the difference made the
     // career's layer - its nodes, scripts and collision; core level_port/career_source.ts)
-    if (args.careerSource === true && args.argv !== undefined && port !== null && args.compat !== "none")
+    if (
+        args.careerSource === true &&
+        args.argv !== undefined &&
+        port !== null &&
+        args.compat === modeLayers.NETWORK_PROFILE
+    )
         careerSource.careerFromSource(fileURLToPath(import.meta.url), args.argv, out, report);
     print(report.join("\n"));
     print(`wrote ${out} (${manifest.levels.length} levels)`);
@@ -5904,7 +5932,7 @@ export function cmdSelfcheck(args: Args): number {
 
 const USAGE =
     "usage: thps3_levels.ts [-h] [--thug2 THUG2] [--thps3 THPS3] [--out OUT] [--ns NS] [--no-objects] " +
-    "[--no-scripts] [--no-mips] [--legacy-names] [--compat {thugpro,none}] [--thugpro THUGPRO] [--no-thugpro-new] [--no-port-changes] [--no-collfix] [--collfix] [--thug2-peds] [--no-career-source] [--extra [EXTRA ...]] {convert,selfcheck,music} [levels ...]";
+    "[--no-scripts] [--no-mips] [--legacy-names] [--compat {thugpro,free-skate,identity,none}] [--thugpro THUGPRO] [--no-thugpro-new] [--no-port-changes] [--no-collfix] [--collfix] [--thug2-peds] [--no-career-source] [--extra [EXTRA ...]] {convert,selfcheck,music} [levels ...]";
 
 const HELP = `${USAGE}
 
@@ -5922,7 +5950,7 @@ options:
   --no-scripts         convert: the level's scripts, moving objects and waypoints left out (static levels)
   --no-mips            convert: no mip levels made (faster)
   --legacy-names       convert: every level named thps3_<folder> (as before THUGPRO's names)
-  --compat {thugpro,none}
+  --compat {thugpro,free-skate,identity,none}
                        convert: compatibility profile (thug2-level-converter-core/compat) - thugpro: CTF flags / team nodes,
                        spawns and hand edits as THUGPRO's (TP-10 .. TP-19; default), none: THPS3's own
   --thugpro THUGPRO    convert: THUGPRO's install, read for its new content (TPN-THPS3; default %LOCALAPPDATA%\\THUG Pro)
@@ -5935,6 +5963,7 @@ options:
   --thug2-peds         convert: THUG2's people on THPS3's peds' places (stand-ins) instead of THPS3's own
   --no-career-source   convert: no second conversion for the career (D-144: without it the career gets the
                        profile's edits)
+  --one-view           convert: the profile's levels alone, no second conversion for the modes outside network games
   --no-collfix-only NAMES
                        convert: only these overlays left out (comma-separated base names, e.g. SUB_TRamp06)
   --extra [EXTRA ...]  selfcheck: more THUG2 archives (Data\\pre\\*.prx)`;
@@ -5951,6 +5980,7 @@ const FLAG_OPTIONS = [
     "--collfix",
     "--thug2-peds",
     "--no-career-source",
+    "--one-view",
 ] as const;
 const ALL_OPTIONS = [...VALUE_OPTIONS, ...FLAG_OPTIONS, "--extra", "--help"];
 
@@ -6032,6 +6062,7 @@ export function parseCommandLine(argv: readonly string[]): Args {
         thug2Peds: flags.has("--thug2-peds"),
         argv: [...argv],
         careerSource: !flags.has("--no-career-source"),
+        oneView: flags.has("--one-view"),
         // (the user's decision 2026-10-21, all 8 spots tried by hand: our own collision covers every overlay - left out by
         // default; --collfix keeps THUGPRO's, --no-collfix-only NAMES leaves out just those)
         noCollfix: !flags.has("--collfix") || flags.has("--no-collfix") || values["--no-collfix-only"] !== undefined,

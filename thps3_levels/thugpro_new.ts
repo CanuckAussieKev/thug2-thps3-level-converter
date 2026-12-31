@@ -30,6 +30,7 @@ import * as thug2Col from "thug2-level-converter-core/level_port/thug2_col.ts";
 import * as thug2Scene from "thug2-level-converter-core/level_port/thug2_scene.ts";
 import { findPath } from "thug2-level-converter-core/lib/install.ts";
 import { hex8 } from "thug2-level-converter-core/lib/text.ts";
+import * as editEffects from "thug2-thugpro-compat/edit_effects.ts";
 import type * as compat from "thug2-thugpro-compat/profile.ts";
 import { nameOf, nodeArray } from "thug2-thugpro-compat/thugpro_nodes.ts";
 import { installPath } from "./install_path.ts";
@@ -207,6 +208,33 @@ export const emptyNew = (): LevelNew => ({
     warnings: [],
     counts: {},
 });
+
+// Free skate's share of a level's THUGPRO content (round NETSCOPE - compat profile "free-skate"): its restarts, and the
+// scripts their TriggerScripts run - nothing else is loaded outside network games. Changes `n`; returns the names left.
+export function restartsAlone(n: LevelNew): string[] {
+    n.nodes = n.nodes.filter(({ node }) => editEffects.restartNode(node));
+    const wanted = new Set<number>();
+    const queue = n.nodes.flatMap(({ node }) => {
+        const t = node.get("TriggerScript");
+        return t instanceof Name ? [t.value] : [];
+    });
+    for (let s = queue.pop(); s !== undefined; s = queue.pop()) {
+        const own = n.scripts.get(s);
+        if (own === undefined || wanted.has(s)) continue;
+        wanted.add(s);
+        queue.push(...scriptNames(own.code).refs);
+    }
+    const named = new Set([...wanted].flatMap((s) => [...scriptNames(n.scripts.get(s)!.code).refs]));
+    n.scripts = new Map([...n.scripts].filter(([k]) => wanted.has(k)));
+    n.globals = new Map([...n.globals].filter(([k]) => named.has(k)));
+    n.sets = [];
+    n.sectors = [];
+    n.materials = [];
+    n.textures = [];
+    n.collision = [];
+    n.models = [];
+    return n.nodes.map(({ entry }) => entry.target.name);
+}
 
 class Archives {
     private readonly cache = new Map<string, Map<string, Buffer> | null>();

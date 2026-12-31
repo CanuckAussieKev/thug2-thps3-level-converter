@@ -263,20 +263,23 @@ function topBlock(
 
 // The level nodes THPS3's goal layer makes (GOAL_SOURCES' scripts' `Create name=<node>` / `Create prefix="<text>"`:
 // CreateSkateLines2's letters, CreateTrickPoints2's stat points, CreateDeckIcon's decks, CreateSecretTape's tape,
-// CreatePhotoGuy's photographers) - the career's pick-ups, THPS3's own nodes (thps3_career.ts careerLevelQb).
+// CreatePhotoGuy's photographers) - the career's pick-ups, THPS3's own nodes (thps3_career.ts careerLevelQb) - and those it
+// only kills (`Kill prefix="TRG_Goal_Letter"`, CreateDeckIcon's `Kill prefix="TRG_Goal_Deck"`): the level's nodes too,
+// never made - Airport's fifteen earlier letters and deck icon beside the sets' (round NETSCOPE).
 export interface GoalLayerCreates {
     names: Set<number>;
     prefixes: string[];
 }
 export function goalLayerCreates(sources: readonly scriptPort.Source[]): GoalLayerCreates {
     const out: GoalLayerCreates = { names: new Set(), prefixes: [] };
+    const commands = new Set([c("Create"), c("Kill")]);
     for (const source of sources) {
         if (!GOAL_SOURCES.includes(source.label)) continue;
         for (const body of source.scripts.values()) {
             let line: scriptPort.Tok[] = [];
             const flush = (): void => {
                 const k = line.findIndex((t) => t.t === 0x16);
-                if (k >= 0 && line[k]!.name() === c("Create")) {
+                if (k >= 0 && commands.has(line[k]!.name()!)) {
                     line.forEach((t, j) => {
                         const v = line[j + 2];
                         if (line[j + 1]?.t !== 0x07 || v === undefined) return;

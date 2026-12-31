@@ -965,12 +965,14 @@ test("the goal layer's pick-ups and camera parameters, read from its scripts (D-
         Buffer.from([0x07, 0x1b, 0x11, 0, 0, 0]),
         Buffer.from("TRG_Goal_LetterC\0", "latin1"),
         Buffer.from([0x01]),
+        code(["Kill", "name", "=", "TRG_Goal_Deck_Icon"]), // (killed, never made: the level's node all the same)
+        code(["Wait", "name", "=", "TRG_Other"]),
         code(["PlaySkaterCamAnim", "name", "=", "<", "CameraStart"]),
         Buffer.from([0x24, 0x01, 0x00]),
     ]);
     const source = new scriptPort.Source(goals, cs.GOAL_SOURCES[0]!);
     const made = cs.goalLayerCreates([source]);
-    assert.ok(made.names.has(qb.checksum("TRG_Goal_Deck_1")));
+    assert.deepEqual([...made.names], [qb.checksum("TRG_Goal_Deck_1"), qb.checksum("TRG_Goal_Deck_Icon")]);
     assert.deepEqual(made.prefixes, ["TRG_Goal_LetterC"]);
     assert.ok(cs.goalLayerMakes(made, qb.checksum("TRG_Goal_LetterC_S"), "TRG_Goal_LetterC_S"));
     assert.ok(!cs.goalLayerMakes(made, qb.checksum("TRG_Goal_LetterA_S"), "TRG_Goal_LetterA_S"));
